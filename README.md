@@ -1,421 +1,183 @@
-# KWorld UB320-i (ASV5211) Linux DVB Driver
+# KWorld UB320-i (ASV5211) USB research
 
-Experimental Linux support for the **KWorld UB320-i**, a Japanese ISDB-T ONE SEG USB TV tuner based on the **AsicEn ASV5211**.
+> **Status: experimental research only. This repository does not currently provide a working tuner, DVB frontend, or MPEG-TS capture path. Do not use it to tune or stream the device.**
 
-> **Status: experimental — not yet demonstrated to build or operate on physical hardware.** The repository contains a Linux DVB-USB v2 kernel-driver prototype and earlier PyUSB userspace tools. Static analysis of the supplied Windows driver package confirms the USB identities and bootloader firmware-transfer layout, but it also shows that the Linux prototype's operational control protocol is not established. The immediate goal is to build the module against the target kernel and collect device evidence; this repository must not yet be treated as a working TV driver.
+The project targets the KWorld UB320-i Japanese ISDB-T ONE SEG USB tuner. The current direction is **userspace USB control**, not a Linux DVB kernel module. The operational protocol is only partially documented, and the transport-stream path remains unsolved.
 
-## Hardware and device identity
+## What this repository currently provides
+
+| Component | Purpose | Hardware impact |
+|---|---|---|
+| `load_firmware.py` | Explicit upload of the 16 KiB boot image to a cold `1738:5211` device | Writes firmware and causes re-enumeration; use only when deliberately testing firmware load |
+| `ub320i_probe.py` | Print USB device/configuration/interface/endpoint descriptors | Read-only; does not claim an interface or send vendor requests |
+| `firmware/ub320i.fw` | Firmware image used by the loader | Image identity has not been verified byte-for-byte against the vendor image |
+| `rules/99-ub320i.rules` | Optional USB-device permissions | Changes local udev permissions only |
+
+The earlier Python tuner and protocol explorer have been removed because they used unverified register requests and allowed arbitrary writes. The earlier DVB-USB kernel-module prototype and build helper have also been removed; they were based on the same incorrect operational assumptions and are not usable on the target Armbian kernel described below.
+
+## Hardware identity
 
 | Property | Value |
 |---|---|
-| Product | KWorld UB320-i USB TV tuner |
-| Chipset | AsicEn ASV5211 |
-| Reception standard | Japanese ISDB-T ONE SEG (mobile TV) |
-| Bootloader / cold USB ID | \`1738:5211\` |
-| Firmware-loaded / warm USB ID | \`1b80:b320\` |
-| Japanese UHF channel plan | Channels 13–52 |
-| Channel 13 centre frequency | 473.142857 MHz |
-| Channel 52 centre frequency | 707.142857 MHz |
-| Channel spacing | 6 MHz |
-| Channel bandwidth configured by the prototype | 6 MHz |
+| Product | KWorld UB320-i |
+| Bridge chipset | AsicEn ASV5211 |
+| Reception standard | Japanese ISDB-T ONE SEG |
+| Cold / bootloader USB ID | `1738:5211` |
+| Warm / firmware-loaded USB ID | `1b80:b320` |
+| Japanese UHF channel plan | Channels 13–52, 6 MHz raster |
 
-The cold and warm identifiers are confirmed by the Windows INF/configuration files in the driver package analysed during development. The frequency range is the Japanese UHF channel plan used by the code; it is not evidence that the device tuning protocol works.
+The USB IDs were identified from the vendor driver package. Channel-frequency arithmetic alone is not a tuner implementation: the actual tuning operation is performed through the demodulator/tuner I²C path.
 
-## Repository layout
+## Current hardware protocol findings
 
-The repository contains three related pieces of work: the Linux kernel module, an alternative direct-USB Python implementation, and tools used to load firmware and investigate the USB protocol.
+The following command families are based on the latest hardware observations supplied during the UB320-i investigation. They are **not yet a complete protocol specification**. In particular, this repository does not yet encode their request direction, exact setup-packet fields, payload formats, response lengths, ordering, or error/retry behavior.
 
-~~~text
-ub320i-driver/
-├── README.md
-├── LICENSE
-├── Makefile                       # Convenience targets for legacy userspace tools and udev rules
-├── build_dvb.sh                   # Out-of-tree Linux kernel module build/install helper
-├── driver/
-│   ├── asv5211.c                  # ASV5211 Linux DVB-USB v2 driver prototype
-│   ├── Makefile                   # Kbuild external-module rules
-│   ├── 90-ub320i.rules            # udev permissions for cold/warm USB IDs and DVB nodes
-│   └── Windows/
-│       └── Driver_UB320i_...zip   # Path reserved for the original Windows package (see note below)
-├── firmware/
-│   └── ub320i.fw                  # 16 KiB firmware image used by the loaders
-├── load_firmware.py               # Standalone PyUSB firmware uploader
-├── ub320i_driver.py               # Experimental PyUSB tuning/status/TS-capture prototype
-├── ub320i_explore.py              # Low-level USB request/register exploration utility
-└── rules/
-    └── 99-ub320i.rules            # Alternate udev rule file with the same general purpose
-~~~
-
-### File responsibilities
-
-| File or directory | Scope |
+| Request | Observed role |
 |---|---|
-| **driver/asv5211.c** | Main Linux kernel module. Registers the USB device with the DVB-USB v2 framework, requests/downloads firmware for the cold ID, allocates a DVB frontend, and implements provisional power, tuning, status, and stream callbacks. |
-| **driver/Makefile** | Standard external-module Kbuild file. Builds against a configured kernel build directory and adds the include path for the internal DVB-USB v2 header. It also provides module-install and firmware-copy targets. |
-| **build_dvb.sh** | Repository-level wrapper around Kbuild. Checks the kernel build directory, matching source header and firmware file; optionally installs the module and firmware and runs depmod. |
-| **firmware/ub320i.fw** | 16,384-byte firmware image requested by the kernel driver as **dvb-usb-asv5211.fw** after installation. The image has not been compared byte-for-byte with a firmware payload extracted from the Windows package. |
-| **load_firmware.py** | Standalone PyUSB firmware loader for a cold \`1738:5211\` device. It sends the four known segments, checks for short transfers and waits for the warm \`1b80:b320\` ID. Its \`--dry-run\` option prints the transfer plan without sending USB commands. |
-| **ub320i_driver.py** | Alternative userspace prototype for the warm device. It claims the USB interface, issues the currently assumed register requests, offers initialisation/status/tuning/channel-scan operations, and reads data from a provisional bulk endpoint. It does not use the Linux DVB frontend. |
-| **ub320i_explore.py** | Low-level PyUSB utility for reading/writing vendor requests and scanning request/register ranges. It can issue arbitrary writes; it is a reverse-engineering aid, not a normal device-management tool. Avoid write scans and interactive writes on the physical tuner until the protocol is understood. |
-| **driver/90-ub320i.rules** | udev rules for the cold and warm USB IDs and DVB device nodes. The root Makefile's \`install-rules\` target installs this file. |
-| **rules/99-ub320i.rules** | Alternate udev rule file covering the same device IDs and DVB nodes. It is retained from the userspace-tooling layout; normally install only one of the two rule files. |
-| **Makefile** | Convenience targets for udev setup and the older Python tools. It is not the kernel-module build entry point; use \`build_dvb.sh\` for the kernel module. The \`setup\` target prints suggested setup commands, while \`scan\`, \`explore\`, and \`capture\` invoke the experimental userspace code. |
-| **driver/Windows/** | Intended location for the vendor Windows reference package. The ZIP path currently present in the Git tree is only a 2-byte CRLF file, not a usable archive. The Windows findings below come from the separate vendor package supplied for analysis during development; the checked-in placeholder does not reproduce that analysis input. |
+| `0x17` | Register read |
+| `0x03`, `0x02` | I²C operations |
+| `0x08` | I/O pin operations |
+| `0x04`, `0x05` | Bridge-register operations |
+| `0x06`, `0x07` | Start and stop a pipe |
 
-## How the pieces are intended to fit together
+There are additional requests that still need to be catalogued. Do not infer transfer parameters from the request number alone, and do not send guessed commands.
 
-The intended kernel-driver path is:
+### Tuning
 
-1. The tuner is connected in bootloader mode and enumerates as **1738:5211**.
-2. The Linux DVB-USB v2 driver requests **dvb-usb-asv5211.fw** from the firmware loader and sends the image using the four segmented control transfers.
-3. The device is expected to disconnect/re-enumerate with the operational identity **1b80:b320**.
-4. The kernel driver should attach to the operational device, register one DVB adapter and an ISDB-T frontend, and expose the normal Linux DVB device nodes under **/dev/dvb/**.
-5. DVB applications would then use the Linux DVB API for tuning and transport-stream reception.
+Tuning is not a 32-bit frequency write to a bridge register. The observed path uses **three tuner I²C writes through the demodulator's I²C gate**, with tuner values selected from a **56-entry table** in the reference driver.
 
-Only the USB identity and bootloader transfer layout have Windows static-analysis support. Firmware transfer, operational probe, frontend registration, tuning, lock detection, and TS delivery have not yet been validated on the physical tuner.
+The actual table contents and the complete transaction details are not yet recorded in this repository. Until the table, tuner address, gate-open/gate-close sequence, and all three payloads are transcribed and checked, no tuning command is implemented here.
 
-The Python path is separate: it talks directly to the warm USB device through PyUSB, rather than using the kernel DVB frontend. Do not try to use the Python tool and the kernel driver against the same interface at the same time. The Python code attempts to detach an active kernel driver before claiming the interface and to restore it when it exits, but that does not make its assumed protocol correct.
+### Startup and device identification
 
-## Linux kernel driver design
+Startup requires a hardware reset pulse, timing delays, retries, and a chip-ID read. The previous prototype's writes labelled “reset” were sent through an invented register protocol; they are not a substitute for the observed hardware sequence.
 
-The kernel implementation is in **driver/asv5211.c** and uses the Linux DVB-USB v2 framework. It is an external module named **asv5211**; it does not replace or build the kernel's DVB subsystem.
+The precise reset line/polarity, pulse width, delay values, retry conditions/count, chip-ID register, and expected ID value must be captured in the protocol notes before implementation. This repository deliberately does not guess them.
 
-The current source is organised around these responsibilities:
+### USB bulk endpoints and pipes
 
-- **Device identification:** distinguishes the cold bootloader ID from the warm firmware-loaded ID.
-- **Firmware download:** validates the firmware image size, sends the four segments, detects short transfers, and requests the DVB-USB framework's reconnect path after the final transfer.
-- **DVB frontend allocation:** allocates and populates one frontend with the ISDB-T delivery system. The frontend release callback frees the allocation.
-- **Power and initialisation:** runs a provisional register-write initialisation sequence when the framework powers the device.
-- **Tuning:** accepts the Japanese channel-frequency range, applies the optional frequency offset, then writes the provisional mode, bandwidth and frequency values.
-- **Frontend status/statistics:** reads provisional status, BER, signal-strength and SNR registers. The current lock interpretation and statistics widths remain unconfirmed.
-- **Streaming:** configures a provisional bulk input endpoint and 188-byte transport-stream framing through the DVB-USB framework.
+The warm device exposes **two bulk IN endpoints**. Endpoint `0x82` is **not** established as a status endpoint. The observed bridge pipe mechanism delivers data for a selected PID; pipe start/stop is controlled separately.
 
-The source-level fixes already made include the DVB-USB v2 frontend lifecycle, the Linux 5.4 frequency-step field, the adapter-number parameter, checks for short USB transfers, and correct handling of the DVB-USB framework's power state. These are source/API corrections only; no target-kernel build or hardware test has yet been completed.
+The passive probe reports endpoint addresses and transfer types from descriptors but does not assign semantic roles to endpoints. The current code does not start a pipe or read either endpoint. A valid transport stream has not yet been captured.
 
-### Kernel module parameters
+## Why there is no kernel module
 
-| Parameter | Meaning | Default |
-|---|---|---|
-| **freq_offset** | Signed frequency correction in kHz, applied after validating the requested Japanese UHF frequency. | 0 |
-| **adapter_nr** | Requested DVB adapter number; passed to the DVB-USB framework. | -1 (framework default) |
+The retired C prototype depended on the Linux **DVB-USB v2** and DVB frontend frameworks, while the target Armbian kernel used in this project (`5.4.125-legacy-sunxi64`) has no TV/DVB support enabled. Adding an out-of-tree source file or copying the internal DVB-USB header cannot supply missing kernel frameworks or exported symbols.
 
-For example, after the protocol has been validated, a small hardware-specific correction could be supplied with a module option such as \`freq_offset=50\` ( +50 kHz ). This parameter does not compensate for an incorrect register protocol or an incorrect channel-frequency plan.
+A kernel driver is not the next step. First establish correct userspace initialization, tuning, lock detection, pipe setup, and a valid TS capture. A kernel integration can be reconsidered only after those operations work and the target kernel provides the required DVB framework.
 
-### Provisional operational protocol in the Linux code
+## Firmware upload
 
-The Linux C driver and Python prototype currently share these assumptions:
+The cold device is identified as `1738:5211`; after firmware upload it is expected to re-enumerate as `1b80:b320`.
 
-| Item | Current prototype value | Evidence status |
-|---|---|---|
-| Register write | Vendor OUT request \`0x90\` | Assumed by the prototype; not corroborated by the observed Windows control path |
-| Register read | Vendor IN request \`0x91\` | Assumed by the prototype; not corroborated by the observed Windows control path |
-| Tuner frequency register | \`0x0010\` | Provisional register map |
-| Tuner bandwidth register | \`0x0014\` | Provisional register map |
-| Tuner gain/AGC register | \`0x0018\` | Provisional register map |
-| Demodulator control/status | \`0x0020\` / \`0x0024\` | Provisional register map |
-| SNR / signal / BER | \`0x0028\` / \`0x002C\` / \`0x0030\` | Provisional register map |
-| Output / PID filter | \`0x0040\` / \`0x0044\` | Provisional register map |
-| Lock indication | Bit 0 of the assumed status register | Not confirmed |
-| TS input endpoint | Bulk IN \`0x81\` | Defined in the source, not confirmed by a live capture |
-| Status endpoint constant | \`0x82\` | Defined in the source, not confirmed by a live capture |
-| TS packet framing | 188 bytes | Assumed, not validated with a received stream |
+The loader currently uses the following transfer plan, derived from static analysis of the KWorld loader:
 
-These values explain what the current implementation attempts to do; they must not be treated as an established ASV5211 register specification. In particular, the Windows operational-driver analysis below shows a different vendor-control request path. Do not use this table as a basis for further register writes.
-
-## Firmware transfer and bootloader behaviour
-
-The firmware image in **firmware/ub320i.fw** is expected to be 0x4000 (16,384) bytes. Static disassembly of the Windows loader **AS11Loader.sys** confirms four vendor control-transfer segments:
-
-| Segment | Request | Offset / wValue | Length | wIndex |
+| Segment | Request | Offset (`wValue`) | Length | `wIndex` |
 |---:|---:|---:|---:|---:|
-| 1 | \`0xAB\` | \`0x0000\` | \`0x0C00\` | \`0x55DC\` |
-| 2 | \`0xAB\` | \`0x2000\` | \`0x0400\` | \`0x55DC\` |
-| 3 | \`0xAB\` | \`0x2800\` | \`0x1000\` | \`0x55DC\` |
-| 4 | \`0xAC\` | \`0x3800\` | \`0x0800\` | \`0x55DC\` |
+| 1 | `0xAB` | `0x0000` | `0x0C00` | `0x55DC` |
+| 2 | `0xAB` | `0x2000` | `0x0400` | `0x55DC` |
+| 3 | `0xAB` | `0x2800` | `0x1000` | `0x55DC` |
+| 4 | `0xAC` | `0x3800` | `0x0800` | `0x55DC` |
 
-The segment lengths add up to 0x4000 bytes. This table reflects parameters identified in the Windows loader's static code, not an observed live USB transaction. It does not prove that the firmware file currently in this repository is identical to the firmware payload used by the vendor loader.
+This describes the loader transfer layout, not the identity or correctness of the checked-in firmware bytes. The image has not been compared byte-for-byte with a vendor-extracted UB320-i image. A warm USB ID after upload confirms re-enumeration only; it does not confirm successful tuner initialization or reception.
 
-The kernel driver uses the Linux firmware-loader name **dvb-usb-asv5211.fw**. The standalone script takes a firmware path as an argument:
-
-~~~bash
-sudo python3 load_firmware.py firmware/ub320i.fw
-~~~
-
-To print the four planned requests without transmitting them:
+To inspect the transfer plan without writing anything:
 
 ~~~bash
 python3 load_firmware.py firmware/ub320i.fw --dry-run
 ~~~
 
-A successful return to the warm USB ID only demonstrates that the device re-enumerated. It does not prove the operational control protocol, tuning, lock status or stream path.
-
-## Windows driver reference and reverse-engineering notes
-
-The Windows driver package supplied for analysis was the KWorld UB320-i package **Driver_UB320i_V1.09.10.26.091026.zip**. Its INF/configuration material identifies the cold and warm USB IDs and reports:
-
-- **DriverVer:** 10/26/2009, 1.09.10.26
-- **AS11Loader.sys:** Windows bootloader/firmware-loader component
-- **KWORLD_UB320i.sys:** operational Windows BDA driver
-- INF and **TVDrv.ini** configuration entries associate the device with USB IDs **1738:5211** and **1b80:b320**.
-
-### What static analysis established
-
-**AS11Loader.sys — firmware loader**
-
-Static disassembly of the x64 loader binary shows the four firmware vendor-device transfers listed in the previous section: three transfers using request **0xAB**, followed by a final transfer using **0xAC**, with the corresponding offsets, lengths and **wIndex 0x55DC**. This is the basis for the firmware-segment table implemented in the Linux driver and Python loader.
-
-The supplied Windows ZIP did not contain a standalone firmware image that could be compared byte-for-byte with **firmware/ub320i.fw**. The transfer layout is therefore better supported than the exact contents/provenance of the repository firmware image.
-
-**KWORLD_UB320i.sys — operational control path**
-
-Static analysis of one operational USB control path found a vendor-device URB path with these properties:
-
-| Field | Observed value |
-|---|---|
-| URB function | \`0x17\` — URB_FUNCTION_VENDOR_DEVICE |
-| Direction | Device-to-host (IN) |
-| Vendor request | \`0x14\` |
-| wValue | \`(opcode << 8) | 0x00EE\` |
-| wIndex | \`0x0000\` |
-| Response length | 2 bytes |
-| Response handling | First byte is checked as a status value (observed expected value: \`1\`); second byte is copied as the result |
-
-The disassembly contained example command/opcode values including **01, 05, 06, 08, 09, 15, 4D, A1, A5, AC, AD, AE, AF, B9, BD, C0, C4 and C5**. The meaning and sequencing of these values have not been established.
-
-This is an observed path in the operational Windows binary, not a complete protocol reconstruction. It does not prove that every operation uses this path, and it is not sufficient to infer the meaning of the opcodes or translate the Windows driver into Linux register operations.
-
-### Why a live Windows USB capture is still required
-
-The Linux prototype assumes register read/write requests **0x91/0x90**. The observed Windows operational path instead uses vendor request **0x14**, with an opcode embedded in wValue and a two-byte response. That mismatch is a strong reason not to trust the current Linux register map or initialisation sequence.
-
-Static disassembly does not show the complete control flow and payloads for initialisation, channel tuning, status polling and stream start/stop. A USBPcap capture of the original Windows driver operating the device is needed to correlate those actions with actual USB transfers.
-
-## Alternative PyUSB userspace implementation
-
-The Python utilities predate the kernel module and provide an alternative way to experiment with the device without installing a kernel module. They currently encode the same provisional operational assumptions, so they are useful as code/history and as test scaffolding, not as a known-working driver.
-
-### Firmware loader
-
-The **load_firmware.py** script:
-
-- Requires PyUSB for actual transfers.
-- Validates that the image is exactly 16,384 bytes.
-- Builds the four-segment transfer plan.
-- Checks short writes and reports failures on non-final segments.
-- Treats a USB error on the final segment as potentially consistent with device reset, then checks whether **1b80:b320** appears.
-- Provides **--wait** to set the re-enumeration timeout and **--dry-run** to inspect the plan without sending USB requests.
-
-### Userspace tuner prototype
-
-The **ub320i_driver.py** script currently provides these command-line modes:
-
-| Option | Intended purpose |
-|---|---|
-| **--channel N** | Convert a Japanese UHF channel number (13–52) to the corresponding centre frequency |
-| **--frequency HZ** | Request a frequency in Hz |
-| **--status** | Read the prototype's status, SNR, signal and BER values |
-| **--init-only** | Run the provisional initialisation sequence and exit |
-| **--scan** | Iterate through a channel range and test the provisional lock bit |
-| **--scan-min-channel / --scan-max-channel** | Set the channel scan limits |
-| **--duration SECONDS** | Limit capture duration |
-| **--output FILE** | Write the received data or scan results to a file |
-
-The Python tuner uses PyUSB control requests **0x90** and **0x91**, the provisional register addresses listed above, and a bulk read from endpoint **0x81**. It attempts to detach an active kernel driver before claiming USB interface 0 and to release the interface/re-attach the kernel driver during cleanup.
-
-**Do not run the scan or capture modes as a hardware test yet.** Their tuning, lock and TS operations depend on the unverified operational protocol and endpoint assumptions. The fact that these options exist in the script does not mean that they have been demonstrated to work.
-
-### USB protocol explorer
-
-The **ub320i_explore.py** script exposes low-level vendor USB operations. Its read-oriented functions can inspect request responses and candidate register ranges; its write functions can transmit arbitrary vendor requests. It also offers an interactive shell.
-
-The explorer can issue writes to unknown vendor requests and may reset the tuner, alter configuration or trigger undocumented behaviour. Until the Windows control protocol has been mapped, do not run its write scan, arbitrary write commands or interactive write commands against the physical device. Prefer a passive Windows USBPcap capture for protocol discovery.
-
-## Build and install the Linux kernel module
-
-The intended hardware target is a **Banana Pi BPI-M4 Berry** running Armbian. A previously used target kernel was **5.4.125-legacy-sunxi64**, but always use the exact kernel version reported by the device being tested. Do not assume that this version is still installed.
-
-### 1. Prepare the target
-
-Run these commands on the Linux device that will host the tuner:
+A real firmware upload is explicit and writes the device:
 
 ~~~bash
-sudo apt-get update
-sudo apt-get install build-essential bc kmod usbutils
-git clone https://github.com/masterlog80/ub320i-driver.git
-cd ub320i-driver
+sudo python3 load_firmware.py firmware/ub320i.fw
 ~~~
 
-### 2. Build and install against the running kernel
+Do not run the upload merely as a way to test the operational protocol.
 
-First try the configured build directory for the running kernel:
+## Read-only USB descriptor probe
+
+Install PyUSB:
 
 ~~~bash
-set -o pipefail
-KDIR="/lib/modules/$(uname -r)/build"
-./build_dvb.sh --kdir "$KDIR" --install 2>&1 | tee build.log
+python3 -m pip install pyusb
 ~~~
 
-The driver includes the internal kernel header:
-
-**drivers/media/usb/dvb-usb-v2/dvb_usb.h**
-
-This header is not always installed with the public kernel headers. If the build reports that it is missing from KDIR, provide the matching full kernel source tree:
+Run the passive probe after the device has enumerated:
 
 ~~~bash
-./build_dvb.sh \
-    --kdir "$KDIR" \
-    --kernel-src /path/to/matching/kernel/source \
-    --install 2>&1 | tee build.log
+python3 ub320i_probe.py
 ~~~
 
-The configured build tree and full source tree must match the kernel running on the target. The target kernel must already provide the DVB-USB v2 framework and its exported symbols. The script builds this driver as an external module; it does not build or replace the kernel media subsystem.
+It lists the cold/warm USB IDs, configurations, interfaces, alternate settings, and endpoint addresses/types. It does not:
 
-With **--install**, the script installs the module under the kernel's **updates** module directory, copies **firmware/ub320i.fw** to **/lib/firmware/dvb-usb-asv5211.fw**, and runs **depmod** for the kernel release detected from KDIR.
+- detach a kernel driver;
+- claim or release an interface;
+- send vendor control requests;
+- write registers, GPIOs, I²C data, or firmware;
+- start/stop a pipe; or
+- read endpoint data.
 
-Keep **build.log**. If compilation fails, stop and retain the complete output rather than attempting device tuning.
+To save its output as JSON:
 
-### Optional: install udev permissions
+~~~bash
+python3 ub320i_probe.py --json
+~~~
 
-The udev files set access permissions for the cold USB ID, warm USB ID and DVB device nodes. If non-root USB access is required for the PyUSB utilities, install one rule file only. The root Makefile uses **driver/90-ub320i.rules**:
+Optional udev permissions can be installed with:
 
 ~~~bash
 sudo make install-rules
 ~~~
 
-Alternatively, copy that file manually:
+The rule only grants access to the two USB IDs; it does not create DVB nodes.
 
-~~~bash
-sudo install -m 0644 driver/90-ub320i.rules /etc/udev/rules.d/
-sudo udevadm control --reload-rules
-sudo udevadm trigger
-~~~
+## What is still needed before a tuner implementation
 
-Add the intended user to the **video** group if that is how device access is managed on the target, then log out and back in. udev permissions do not correct protocol or driver issues.
+The next implementation must be driven by a reproducible hardware trace or a fully transcribed, source-backed reference sequence. At minimum, record:
 
-## First Linux test: collect evidence before attempting reception
+1. **Reset/startup:** GPIO or bridge request, direction, value/mask, polarity, pulse width, delays, retry policy, chip-ID request/register, and expected bytes.
+2. **I²C gate:** demodulator address, gate enable/disable sequence, transfer direction, repeated-start/stop behavior, and status handling.
+3. **Tuner programming:** tuner address and all three writes for each entry in the 56-entry table, including the frequency/channel mapping.
+4. **Demodulator programming:** register writes required before and after tuner programming, including lock/status reads.
+5. **Pipe setup:** exact pipe number, PID selection, request parameters for start/stop, required ordering, and which bulk IN endpoint carries each pipe.
+6. **Stream validation:** a raw capture showing sustained data, 188-byte packet alignment if applicable, valid sync bytes, and valid MPEG-TS tables.
 
-The first hardware test should answer only three questions:
+Do not treat mock tests, a successful firmware upload, descriptor enumeration, or a responding control request as proof of a working stream.
 
-1. Does the module compile against the exact target kernel?
-2. Does the tuner move from the cold USB ID to the warm USB ID after firmware loading?
-3. Does Linux register a DVB frontend?
+## Current verification matrix
 
-Do not start with channel scanning or blind register experiments.
-
-### 1. Start a live kernel log
-
-With the tuner unplugged, create a test folder and start the live kernel log in **Terminal A**:
-
-~~~bash
-mkdir -p "$HOME/ub320i-test"
-sudo dmesg -wT | tee "$HOME/ub320i-test/dmesg-live.txt"
-~~~
-
-In **Terminal B**, load the module:
-
-~~~bash
-sudo modprobe asv5211
-~~~
-
-If that command succeeds, plug in the UB320-i. Leave the log running for about 20 seconds, then press **Ctrl+C** in Terminal A. If modprobe fails, preserve the error and live log and do not continue to tuning.
-
-The kernel driver should request **dvb-usb-asv5211.fw** when it sees the cold device (**1738:5211**). The firmware loader code then requests USB re-enumeration; the expected operational ID is **1b80:b320**.
-
-### 2. Collect system, USB and DVB information
-
-Run the following commands after plugging in the tuner:
-
-~~~bash
-OUT="$HOME/ub320i-test"
-uname -a > "$OUT/system.txt"
-uname -r >> "$OUT/system.txt"
-lsusb -nn > "$OUT/lsusb.txt"
-lsusb -t > "$OUT/lsusb-tree.txt"
-lsmod | grep -E 'asv5211|dvb_usb' > "$OUT/modules.txt" || true
-modinfo asv5211 > "$OUT/modinfo.txt" 2>&1 || true
-sudo dmesg -T > "$OUT/dmesg-full.txt"
-
-for id in 1738:5211 1b80:b320; do
-    sudo lsusb -v -d "$id" > "$OUT/usb-$id.txt" 2>&1 || true
-done
-
-find /dev/dvb -maxdepth 3 -ls > "$OUT/dvb-devices.txt" 2>&1 || true
-dvb-fe-tool -a 0 > "$OUT/dvb-fe-tool.txt" 2>&1 || true
-
-tar -czf "$HOME/ub320i-test.tar.gz" -C "$HOME" ub320i-test
-~~~
-
-If **dvb-fe-tool** is not installed, install **v4l-utils** and run that command again. At this stage it is only a frontend enumeration/capability check; it does not prove that tuning or reception works.
-
-### 3. Interpret the initial result
-
-| Observation | What it tells us |
+| Area | Status |
 |---|---|
-| Build creates **driver/asv5211.ko** | The source compiled for this particular kernel build |
-| Device appears as **1738:5211** and then **1b80:b320** | Firmware transfer progressed far enough for USB re-enumeration |
-| **/dev/dvb/adapter0/frontend0** appears | The Linux DVB frontend registered |
-| USB errors, repeated disconnects, or no warm ID | Firmware/probe path needs investigation |
-| Warm ID appears but no DVB frontend | Operational probe or frontend registration needs investigation |
+| Cold and warm USB IDs | Identified from vendor package; reconfirm with the probe on the target |
+| Firmware transfer layout | Static-analysis findings recorded; live success is a separate check |
+| Firmware image identity | **Unverified** |
+| Operational control request families | Hardware observations recorded; full setup-packet details incomplete |
+| Reset/retry/chip-ID sequence | Known to be required; exact values not yet transcribed |
+| Tuner I²C sequence and 56-entry table | Known in principle; data not yet recorded in this repository |
+| Endpoint descriptors | Passive probe available; endpoint roles are intentionally not hard-coded |
+| Pipe/PID setup | Not implemented |
+| Channel lock/status | Not implemented |
+| MPEG-TS capture | **Not solved / not verified** |
+| Kernel DVB support on target | Not available in the previously used Armbian 5.4.125 target |
 
-A successful build, warm USB ID or frontend node does **not** prove that the current register protocol, tuning, lock detection or transport stream works. Do not run channel scans, sustained stream captures or **ub320i_explore.py** write experiments as part of this first test.
+## Repository layout
 
-## Windows USBPcap capture: next protocol investigation
+~~~text
+ub320i-driver/
+├── README.md
+├── LICENSE
+├── Makefile
+├── firmware/
+│   └── ub320i.fw
+├── load_firmware.py
+├── ub320i_probe.py
+└── rules/
+    └── 99-ub320i.rules
+~~~
 
-The next essential evidence is a USB capture from the original Windows driver while the tuner is operating normally.
+## Licensing
 
-1. On Windows, install/use Wireshark with USBPcap available.
-2. Start USBPcap capture on the USB controller used by the tuner **before** plugging it in.
-3. Plug in the UB320-i and let the official KWorld driver load the firmware.
-4. Open the KWorld TV application, tune to a channel known to receive at your location, and view it for 20–30 seconds.
-5. Stop viewing and stop the capture.
-6. Save the capture as a **.pcapng** file.
-
-The capture should include the cold-device firmware upload, operational initialisation, channel tuning, stream start, data transfers and stream stop. For each relevant transfer, the useful fields are request type, request, value, index, payload, length, endpoint and timing. This will allow the Linux implementation to be compared with actual device traffic instead of inferred register operations.
-
-## What to provide for the next debugging round
-
-Please keep and provide:
-
-1. **build.log** — complete build output, including errors if compilation fails.
-2. **ub320i-test.tar.gz** — the Linux kernel, USB, module and DVB enumeration evidence bundle.
-3. **Windows USBPcap .pcapng** — the complete capture from firmware load through tuning and stream stop, when available.
-4. **Test conditions** — target board/kernel version, channel/frequency, antenna/signal conditions, and whether the KWorld Windows application successfully received the channel.
-
-The next work can then proceed in evidence-based order: firmware/probe, operational control requests, device initialisation, channel tuning and lock detection, then transport-stream reception.
-
-## Verification status and known limitations
-
-| Area | Current evidence | Verified on physical hardware? |
-|---|---|---|
-| Cold/warm USB IDs | Windows INF/configuration analysis | No Linux test yet |
-| Firmware request IDs, offsets, lengths and wIndex | Static disassembly of **AS11Loader.sys** | No live USB capture |
-| Firmware image identity | Repository image is 16 KiB; supplied Windows package lacked a standalone payload for comparison | No |
-| Linux module build | External-module build flow is implemented | No target-kernel build yet |
-| DVB-USB frontend lifecycle | Source-level review and Linux 5.4 API corrections | No |
-| Linux operational requests 0x90/0x91 | Existing prototype assumption only | No |
-| Register addresses and widths | Existing prototype assumption only | No |
-| Windows operational request 0x14 | One path identified by static disassembly of **KWORLD_UB320i.sys** | No live capture |
-| Initialisation and tuning sequence | Prototype sequence only | No |
-| Lock/status bit and signal statistics | Prototype interpretation only | No |
-| TS endpoint and 188-byte framing | Prototype configuration only | No |
-| DVB node creation | Requires build and target load test | No |
-| MPEG-TS reception | No validated transport-stream capture | No |
-
-A frequency plan or source-level build fix is not evidence of a working tuner. Before considering the driver functional, the project still needs a successful build on the target, a Linux probe/frontend test, a Windows USBPcap trace, and a validated TS capture with packet alignment and valid transport-stream tables.
-
-## Target hardware
-
-The original target is the **Banana Pi BPI-M4 Berry** running Armbian. A prior environment used kernel **5.4.125-legacy-sunxi64**. Other boards, architectures and kernel releases need their own matching configured kernel build tree and compatibility checks.
-
-## Licensing and source notes
-
-- **Kernel module:** source file uses SPDX identifier **GPL-2.0-or-later**.
-- **Python userspace utilities:** intended to be covered by the repository's MIT license.
-- **Firmware image:** © KWorld; included for personal use only. The repository's MIT license does not grant rights to redistribute third-party firmware.
-- **Windows reference binaries:** proprietary vendor driver components. Their presence or analysis does not relicense them or grant redistribution rights.
-
-The Windows package analysed during development is identified above for provenance. The current 2-byte file under **driver/Windows/** is not a copy of that package and cannot be used to reproduce the static analysis. Retain and distribute the original vendor package only where its licensing terms permit.
-
-## Credits
-
-This project combines Linux DVB-USB integration work, Python USB experiments, and reverse engineering of the KWorld Windows driver package.
+- Python tools and repository support files are covered by the repository license.
+- The firmware image is third-party material; the repository license does not grant rights to redistribute it.
+- Vendor Windows driver binaries are not included.
