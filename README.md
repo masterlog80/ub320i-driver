@@ -139,20 +139,9 @@ Build and installation instructions are in [kernel/README.md](kernel/README.md).
 
 The previous Armbian target used kernel `5.4.125-legacy-sunxi64` and lacked the required TV/DVB support. The current Ubuntu 24.04.5 LTS x86_64 VM is a suitable development target: the inventory reports kernel `6.8.0-151-generic`, matching headers, DVB core, DVB-USB v1/v2 modules and working USB passthrough for the cold device.
 
-Before attempting a kernel build, collect:
+The Ubuntu host inventory was collected on 2026-11-29. It reports kernel `6.8.0-151-generic`, matching kernel headers, DVB core and DVB-USB v1/v2 modules, and USB passthrough of the cold `1738:5211` device. The read-only report and repeatable inventory script are in [`docs/LINUX-HOST-INVENTORY.md`](docs/LINUX-HOST-INVENTORY.md), [`docs/UBUNTU-24-INVENTORY-2026-11-29.md`](docs/UBUNTU-24-INVENTORY-2026-11-29.md), and [`scripts/ubuntu-dvb-check.sh`](scripts/ubuntu-dvb-check.sh). These files are introduced by the separate inventory PR #5.
 
-~~~bash
-uname -a
-grep -E 'CONFIG_(MEDIA_SUPPORT|MEDIA_USB_SUPPORT|DVB_CORE|DVB_USB|DVB_USB_V2)=' \
-    /boot/config-$(uname -r) 2>/dev/null || true
-zcat /proc/config.gz 2>/dev/null | \
-    grep -E 'CONFIG_(MEDIA_SUPPORT|MEDIA_USB_SUPPORT|DVB_CORE|DVB_USB|DVB_USB_V2)=' || true
-lsmod | grep -E '^(dvb|media)' || true
-find /lib/modules/$(uname -r) -type f \
-    \( -name '*dvb-usb*' -o -name 'dvb_core*' \) -print 2>/dev/null
-~~~
-
-The presence of `CONFIG_DVB_CORE` alone is not sufficient: the exact DVB-USB v2 framework, matching kernel source/header availability and exported symbols must also be checked.
+The presence of `CONFIG_DVB_CORE` alone is not sufficient: the exact DVB-USB v2 framework API, matching kernel headers and exported symbols must still be checked against the target build tree.
 
 The old kernel prototype is retained under `research/legacy/` as a disabled reference. It must not be built or loaded: it still contains the incorrect `0x90`/`0x91` protocol and provisional tuning/status/stream logic. Continue with the new firmware-loader component and implement the warm-device side as a fresh, evidence-backed driver; use DVB-USB v2 for adapter/frontend and stream integration only after the hardware operations and decrypted transport stream are validated.
 
@@ -183,9 +172,11 @@ ub320i-driver/
 │   └── ub320i_fw.c
 ├── docs/
 │   ├── KS-PROPERTY-ID-9-AES-ANALYSIS-2026-11-29.md
+│   ├── LINUX-HOST-INVENTORY.md
 │   ├── PRESTO-PVR-APPLICATION-ANALYSIS-2026-11-29.md
 │   ├── PROTOCOL-STATUS.md
 │   ├── TUNER-CHANNEL-TABLE-2026-11-29.md
+│   ├── UBUNTU-24-INVENTORY-2026-11-29.md
 │   ├── USBPCAP-ANALYSIS-2026-11-29.md
 │   ├── WINDOWS-DRIVER-STATIC-ANALYSIS-2026-11-29.md
 │   └── WINDOWS-USBCAP-CAPTURE.md
@@ -194,7 +185,8 @@ ub320i-driver/
 ├── load_firmware.py
 ├── scripts/
 │   ├── extract_firmware.py
-│   └── inspect_ub320i_capture.py
+│   ├── inspect_ub320i_capture.py
+│   └── ubuntu-dvb-check.sh
 ├── ub320i_probe.py
 ├── driver/
 │   ├── 90-ub320i.rules
