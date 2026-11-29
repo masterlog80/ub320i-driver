@@ -121,12 +121,12 @@ The captured caller chain supplies the value that overwrites this temporary zero
 
 - At VA `0x1A8E8`, the `DL=0` branch writes literal byte `0x01` to its one-byte local source buffer.
 - It calls the retry wrapper at VA `0x1A5B8` with request selector `DL=0xEE`, `R8B=2`, one byte to copy, and mode `4`.
-- The wrapper passes mode 4 to the builder at VA `0x15E78`. The builder sets `bRequest=0x14`, `wValue=0x02EE`, copies the single `0x01` byte into `wIndex` low, leaves `wIndex` high zero, and sets `wLength=1+1=2` (one response status byte plus the one-byte operation length).
+- The wrapper passes mode 4 to the builder at VA `0x15E78`. The builder sets `bRequest=0x14`, `wValue=0x02EE`, copies the single `0x01` byte into `wIndex` low, leaves `wIndex` high zero, and sets `wLength=1+1=2` (one leading response-status byte plus one additional response byte).
 - The shared helper at VA `0x10FC0` submits this as a vendor-IN control transfer. The copied `0x01` is part of the **setup descriptor's wIndex**, not an OUT data-stage payload.
 
 This produces the capture's exact setup bytes `c0 14 ee 02 01 00 02 00`: `bmRequestType=0xC0`, `bRequest=0x14`, `wValue=0x02EE`, `wIndex=0x0001`, `wLength=2`. The x86 builder at VA `0x11574` has the same behavior: it initializes the two index bytes to zero and then copies the caller buffer starting at the low index byte. The apparent mismatch was caused by treating the initial zero writes as the final descriptor contents and overlooking the subsequent copy.
 
-The 22 captured submissions are all to the same warm tuner (USB bus 1, device address 8). Their four timestamp clusters contain 8, 8, 3 and 3 requests. This shape is consistent with the x64 driver's eight-operation sequence at VA `0x1AD80` (eight calls into the `DL=0` branch of `0x1A8E8`) being run twice, plus the three-call selector-5/6/7 sequence in the frequency routine at VA `0x1A78C` being run twice. This is a static call-path / capture-shape correlation, not a captured kernel call stack, so it establishes a strong fit rather than proving the reason for each invocation.
+The 22 captured submissions are all to the same warm tuner (USB bus 1, device address 8). Their four timestamp clusters contain 8, 8, 3 and 3 requests: 17:54:07.866–17:54:07.886, 17:54:10.123–17:54:10.142, 17:54:13.191–17:54:13.197, and 17:55:04.328–17:55:04.334 JST. This shape is consistent with the x64 driver's eight-operation sequence at VA `0x1AD80` (eight calls into the `DL=0` branch of `0x1A8E8`) being run twice, plus the three-call selector-5/6/7 sequence in the frequency routine at VA `0x1A78C` being run twice. This is a static call-path / capture-shape correlation, not a captured kernel call stack, so it establishes a strong fit rather than proving the reason for each invocation.
 
 Do not change or replace the user's installed driver as part of this investigation.
 
