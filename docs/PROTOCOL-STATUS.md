@@ -73,9 +73,9 @@ For device type `0x11`, the `bRequest=0x02` capability probe controls the transf
 
 - Probe success sets `+0x4736A=1`; the packet routine copies 188-byte packets unchanged.
 - Probe failure leaves the flag zero; the driver can normalize `0xC7` sync markers and apply the AES-128 path.
-- The AES key used by that path is `ad1e56a4e8c14cce90f733927714f8b9`. The driver preserves bytes 0–6 and processes twelve 16-byte blocks at 15-byte strides, with one-byte overlap between blocks.
+- The AES-128 key used by that path is `151c1c0a5b616f1aad6046f2d50391c7` (first 16 bytes of the constant at VA `0x289C0`). The driver preserves bytes 0–6 and processes twelve 16-byte blocks at 15-byte strides, with one-byte overlap between blocks.
 
-The offline comparison tool is `scripts/transform_ub320i_stream.py`. It accepts flat endpoint payload bytes (not pcapng) and supports `aes`, `raw`, and `normalize` modes. It has only passed synthetic tests; it is not yet validated against the original capture. See [Windows driver static analysis](WINDOWS-DRIVER-STATIC-ANALYSIS-2026-11-29.md).
+The offline comparison tool is `scripts/transform_ub320i_stream.py`. It accepts flat endpoint payload bytes (not pcapng) and supports `aes`, `raw`, and `normalize` modes. It has only passed synthetic tests; it is not yet validated against the original capture. The static `bRequest=0x13` loop also has a low-byte bit-reversed sequence matching the capture's low-byte order, but its high bytes from the vendor constant do not match the captured values. See [Windows driver static analysis](WINDOWS-DRIVER-STATIC-ANALYSIS-2026-11-29.md).
 
 ## Evidence required
 
