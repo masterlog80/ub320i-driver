@@ -9,7 +9,7 @@ This file records observed behavior without pretending that request numbers alon
 | Cold / bootloader | `1738:5211` | Vendor INF/configuration |
 | Warm / firmware-loaded | `1b80:b320` | Vendor INF/configuration |
 
-The checked-in image is 0x4000 bytes. Its byte-for-byte identity with the UB320-i vendor image is not yet established. The first Windows USBPcap session (2026-11-29) captured all four firmware OUT transfers with successful completion; see [capture analysis](USBPCAP-ANALYSIS-2026-11-29.md). The cold device descriptor itself was not captured before those transfers.
+The checked-in image is 0x4000 bytes. Its SHA-256 now matches the image recovered from the original x86/x64 vendor `AS11Loader.sys` binaries exactly (`46d0b61554f436516445a8aafbc7114de434cc7d13a8bc964cb870d68c090967`). The first Windows USBPcap session (2026-11-29) captured all four firmware OUT transfers with successful completion; see [capture analysis](USBPCAP-ANALYSIS-2026-11-29.md). The cold device descriptor itself was not captured before those transfers.
 
 ## Operational command families
 
@@ -17,19 +17,19 @@ The following roles were reported from direct UB320-i hardware investigation:
 
 | Request ID | Reported role | Missing details |
 |---|---|---|
-| `0x17` | Register read | bmRequestType, value/index encoding, length, response |
-| `0x03`, `0x02` | I²C operations | Which is read/write, payload format, address placement, stop/repeated-start semantics |
-| `0x08` | I/O pins | Value/mask encoding, pin polarity, readback |
-| `0x04`, `0x05` | Bridge-register operations | Read/write direction, address/data packing and response |
-| `0x06`, `0x07` | Pipe start/stop | Pipe number, PID configuration, endpoint mapping, ordering |
+| `0x17` | Register-read helper | Vendor IN; `wValue` is an 8-bit register selector, `wIndex=0`, `wLength=1+data length`; helper drops the first response byte. One code path expects register-2 response `16 52`, while the capture note has `11 52`; reconcile before using as chip ID. |
+| `0x03`, `0x02` | I²C-related operations | Vendor IN in the shared x64 helper; `0x02` returns status-prefixed data, `0x03` preloads a buffer but still uses IN direction. Exact bus transaction semantics and write payload encoding remain unresolved. |
+| `0x08` | I/O pins | Vendor IN; two-byte `wValue` encoding and one-byte readback cached in device state. Pin polarity/mask semantics remain incomplete. |
+| `0x04`, `0x05` | Bridge-register family | Vendor IN; `wValue` includes address/direction bits and response handling differs between the pair. Exact register semantics remain incomplete. |
+| `0x06`, `0x07` | Pipe start/stop | Vendor IN, `wIndex=0`, one-byte response; captured zero-valued start and teardown requests fit the builders. Pipe/PID mapping remains unknown. |
+| `0x13` | 16-bit parameter/register operation | Vendor IN; `wValue=(high byte << 8) | low byte`, `wIndex=0`, one-byte response. Captured values fit this packing; byte roles remain unproven. |
+| `0x14` | Generic control operation | x64 static builder uses vendor IN, `wValue=(opcode << 8) | register`, `wIndex=0`, two-second timeout. Capture has `wIndex=1`, so the observed path is not yet reconciled. |
 
 Other command IDs exist and are not fully catalogued. Do not send arbitrary values to unknown requests.
 
 ## Windows URB observation: keep two fields distinct
 
-The earlier static Windows analysis described a path with Windows URB function `0x17` (`URB_FUNCTION_VENDOR_DEVICE`) and USB setup packet `bRequest=0x14`. Other reported fields were `wValue=(opcode << 8) | 0x00EE`, `wIndex=0`, and a two-byte response.
-
-URB function and USB setup `bRequest` are different fields. Separately, the hardware command notes identify request `0x17` as register read. The Windows capture must be inspected at the setup-packet level to understand whether the paths are related, distinct, or previously conflated.
+The original loader and the operational BDA driver both use Windows URB function `0x17` (`URB_FUNCTION_VENDOR_DEVICE`); this is not the USB setup packet's `bRequest`. The operational BDA driver's shared x64 helper sets `TransferFlags=1` (vendor IN). Its static `bRequest=0x14` builder uses `wValue=(opcode << 8) | register` and `wIndex=0`, but the captured `bRequest=0x14` packets have `wIndex=1`. This discrepancy is still open and must be resolved before implementing the request. See [the Windows driver static analysis](WINDOWS-DRIVER-STATIC-ANALYSIS-2026-11-29.md).
 
 ## Startup
 
@@ -40,7 +40,7 @@ Required behavior reported from hardware:
 3. Retry handling.
 4. Chip-ID read and validation.
 
-Not yet transcribed: reset control request or GPIO, pin/value/mask, polarity, pulse width, delay values, retry conditions/count, chip-ID request/register and expected response bytes.
+One x64 code path reads register `2` using `bRequest=0x17` and expects bytes `16 52`; the capture note for a request with the same `wValue` reports `11 52`. Treat this as unresolved until the exact event/call path is matched. Not yet transcribed: reset control request or GPIO, pin/value/mask, polarity, pulse width, delay values, retry conditions/count and authoritative chip-ID response.
 
 The previous Python and C prototypes' writes labelled reset are not the hardware reset sequence: they used the unverified `0x90`/`0x91` register interface.
 
@@ -53,9 +53,9 @@ Reported sequence:
 3. Use values selected from a 56-entry table.
 4. Complete the demodulator/tuner sequence and verify lock.
 
-Missing: demodulator and tuner addresses, gate control bytes, all three payload definitions, complete 56-entry table, frequency index mapping, delay/retry handling and lock register interpretation.
+Recovered from the original x86/x64 KWorld driver: a 56-entry channel table for channels 13–68, center frequencies 473000–803000 kHz in 6 MHz steps, plus two channel-specific bytes per entry. The frequency-selection routine accepts ±1000 kHz and invokes a three-register helper sequence using selectors 5, 6 and 7 (selector 5 uses constant `0x70`; selectors 6/7 use the table bytes). See [the recovered table](TUNER-CHANNEL-TABLE-2026-11-29.md).
 
-No frequency register write should be used as a substitute.
+Still missing: confirmed tuner/demodulator I²C addresses, gate control semantics, exact on-wire data direction and payload encoding, and lock register interpretation. The shared control helper is vendor IN; do not treat its prefilled transfer buffer as a proven OUT payload.
 
 ## Endpoints and pipes
 
