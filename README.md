@@ -67,7 +67,7 @@ The precise demodulator-gate protocol and on-wire tuner data serialization are s
 
 ## Startup and device identification
 
-The device requires a hardware reset pulse, delays and retry handling. One x64 code path reads register 2 with `bRequest=0x17`: response `16 52` selects device type `0x16`; an alternate response such as the capture's `11 52` selects type `0x11` and a different stream path. The exact reset pin/request, polarity, pulse width, wait times and retry conditions still need to be recorded.
+The x64 driver now exposes a GPIO initialization sequence using `bRequest=0x08`: `wValue=0x0C00` (80 ms), `0xF4F4` (100 ms), followed by device-index-dependent values (`0xFFFF/0xFF00/0xFFFF` or `0x80FF/0x8000/0x80FF`) with 50 ms waits. It later issues `0x0400`/`0xF000` and, for index zero, `0x0808` with a 200 ms wait. Register-2 response `16 52` selects type `0x16`; an alternate response such as the capture's `11 52` selects type `0x11`. The exact GPIO pin mapping, polarity and physical reset edge remain unknown.
 
 The old prototype's writes labelled “hardware reset” were sent through an unverified register interface. They are not a substitute for the actual hardware startup sequence.
 
