@@ -29,7 +29,7 @@ USB identifiers and descriptors are useful for identifying the device. They do n
 | Streaming | Capture confirms 188-byte `0xC7` sync framing, 16-byte discontinuity and failed capability probe selecting the AES path | Recover the dynamic AES context inputs, decrypt packets and validate PAT/PMT/PES/adaptation fields |
 | Linux DVB | A new DVB-capable Linux host is available | Confirm DVB-USB v2 support, headers and exported symbols on that host |
 
-A first Windows USBPcap session was collected on 2026-11-29. It confirms the four firmware OUT transfers, warm-device enumeration, vendor control traffic and sustained reads from endpoint `0x81`. The user confirmed that the official KWorld application displayed actual live, moving TV video during this capture. This is now the successful end-to-end reference session. The capture confirms the driver's alternate `0xC7` marker at 188-byte spacing, except for one 16-byte discontinuity. The `bRequest=0x02` capability probe returned `00 11` on all 20 index-0 attempts; because the driver expects a leading `01`, its alternate AES transform path is selected. The exact AES context is dynamically derived from property/configuration data, so packet decryption and full TS validation remain outstanding. Details and unresolved fields are in [the capture analysis](docs/USBPCAP-ANALYSIS-2026-11-29.md). See [the Windows capture guide](docs/WINDOWS-USBCAP-CAPTURE.md) for repeat captures.
+A first Windows USBPcap session was collected on 2026-11-29. It confirms the four firmware OUT transfers, warm-device enumeration, vendor control traffic and sustained reads from endpoint `0x81`. The user confirmed that the official KWorld application displayed actual live, moving TV video during this capture. This is now the successful end-to-end reference session. The capture confirms the driver's alternate `0xC7` marker at 188-byte spacing, except for one 16-byte discontinuity. The `bRequest=0x02` capability probe returned `00 11` on all 20 index-0 attempts; because the driver expects a leading `01`, its alternate AES transform path is selected. The AES context is dynamically derived from two 16-byte blocks supplied through Kernel Streaming property ID 9 (a 32-byte property payload), plus device-state bytes. USBPcap does not contain that upper-layer property payload, so packet decryption and full TS validation remain outstanding. Details and unresolved fields are in [the capture analysis](docs/USBPCAP-ANALYSIS-2026-11-29.md). See [the Windows capture guide](docs/WINDOWS-USBCAP-CAPTURE.md) for repeat captures.
 
 The original KWorld Windows driver archive is present under `driver/Windows/`. Its package layout, x86/x64 driver identities, BDA filter declarations, binary hashes, firmware extraction and transfer path are documented in [the static driver analysis](docs/WINDOWS-DRIVER-STATIC-ANALYSIS-2026-11-29.md). The binaries were inspected statically only; none were executed.
 
@@ -47,7 +47,7 @@ The x64 vendor BDA driver now provides additional static details for several req
 | `0x13` | Initialization parameter operation; captured 16-entry sequence and four repeated `391E` calls exactly match the vendor's dynamic runtime array |
 | `0x14` | Generic vendor IN operation; static/capture `wIndex` mismatch remains unresolved |
 
-Other commands exist and have not been fully catalogued. Direction, `bmRequestType`, `wValue`, `wIndex`, transfer lengths, payload encodings, response semantics and ordering must be established from hardware evidence before implementation.
+Other commands exist and have not been fully catalogued. The captured `0x13` runtime initialization array matches the vendor's dynamic sequence. The `0x14` discrepancy remains: capture `wIndex=1`, supplied x86/x64 driver builders `wIndex=0`. Direction, payload encoding, response semantics and ordering must be established before implementation.
 
 ### Important distinction in the Windows disassembly notes
 
@@ -75,7 +75,7 @@ The old prototype's writes labelled “hardware reset” were sent through an un
 
 The warm device has two bulk IN endpoints, `0x81` and `0x82`. In the 2026-11-29 session, the application used only `0x81`; no transfer on `0x82` was observed. A `bRequest=0x06` call preceded endpoint `0x81` reads and `bRequest=0x07` calls appeared during teardown, consistent with the reported pipe start/stop roles.
 
-The 3,545,088-byte endpoint `0x81` payload contains `0xC7` at successive 188-byte boundaries except for one 16-byte discontinuity. The 16-byte block begins at raw offset 2,369,928 inside a 4096-byte completion at local offset 392. Diagnostic removal of those 16 bytes yields 18,856 candidate packets plus 144 trailing bytes. The capture's 20 capability probes (`0x02`, `wValue=0x095A`, `wIndex=0`) all return `00 11`; the driver expects status byte `01`, so the type-0x11 AES path is active. Header checks show no TEI but also 85 adaptation-field violations, no PID0/PAT, and no PES start codes. The dynamic AES context inputs are not included as straightforward control payloads in the capture, so this is not yet a validated TS stream. See [the capture analysis](docs/USBPCAP-ANALYSIS-2026-11-29.md) and [the static driver analysis](docs/WINDOWS-DRIVER-STATIC-ANALYSIS-2026-11-29.md).
+The 3,545,088-byte endpoint `0x81` payload contains `0xC7` at successive 188-byte boundaries except for one 16-byte discontinuity. The 16-byte block begins at raw offset 2,369,928 inside a 4096-byte completion at local offset 392. Diagnostic removal of those 16 bytes yields 18,856 candidate packets plus 144 trailing bytes. The capture's 20 capability probes (`0x02`, `wValue=0x095A`, `wIndex=0`) all return `00 11`; the driver expects status byte `01`, so the type-0x11 AES path is active. Header checks show no TEI but also 85 adaptation-field violations, no PID0/PAT, and no PES start codes. The dynamic AES context comes from a 32-byte Kernel Streaming property-ID-9 payload (two 16-byte inputs) plus device-state fields; this upper-layer property is not present in USBPcap. This is not yet a validated TS stream. See [the capture analysis](docs/USBPCAP-ANALYSIS-2026-11-29.md) and [the static driver analysis](docs/WINDOWS-DRIVER-STATIC-ANALYSIS-2026-11-29.md).
 
 ## Firmware upload
 
@@ -214,7 +214,7 @@ ub320i-driver/
 
 The next steps should be evidence-driven and independently verifiable:
 
-1. Recover the two 16-byte configuration/property inputs and device-state inputs used to derive the active AES packet context.
+1. Identify the Windows Kernel Streaming property-set caller and obtain the 32-byte property-ID-9 payload (two 16-byte blocks) and associated device-state fields used by the AES derivation helper.
 2. Apply the verified packet transform and validate adaptation fields, continuity counters, PAT/PMT and PES data on the resulting stream.
 3. Reconcile the 22 captured `bRequest=0x14` packets (`wIndex=1`) with both x86/x64 vendor builders (`wIndex=0`); identify the installed Windows driver version.
 4. Confirm the I²C-gate and tuner selector 5/6/7 operations on the wire.
