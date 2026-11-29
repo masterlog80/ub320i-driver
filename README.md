@@ -21,7 +21,7 @@ USB identifiers and descriptors are useful for identifying the device. They do n
 
 | Area | What is known | What remains |
 |---|---|---|
-| USB identity | Cold and warm IDs above | Reconfirm descriptors on the current Linux and Windows hosts |
+| USB identity | Cold and warm IDs above | Reconfirm cold and warm enumeration and descriptors on the Ubuntu Linux host |
 | Firmware upload | Vendor-embedded 16 KiB image recovered and SHA-256 verified against `firmware/ub320i.fw`; Windows capture confirms the four OUT segments and warm re-enumeration | Build/test the kernel loader against Ubuntu 24.04.5 and confirm warm enumeration on the Linux host |
 | Operational commands | Several request IDs and broad roles observed on hardware | Full setup-packet fields, payloads, return values and ordering |
 | Startup | Hardware reset pulse, delays, retries and chip-ID validation are required | Exact GPIO operation, polarity, timings, retry policy and chip-ID bytes |
@@ -138,8 +138,6 @@ Build and installation instructions are in [kernel/README.md](kernel/README.md).
 ## Linux DVB integration
 
 The previous Armbian target used kernel `5.4.125-legacy-sunxi64` and lacked the required TV/DVB support. The current Ubuntu 24.04.5 LTS x86_64 VM is a suitable development target: the inventory reports kernel `6.8.0-151-generic`, matching headers, DVB core, DVB-USB v1/v2 modules and working USB passthrough for the cold device.
-
-The Ubuntu host inventory was collected on 2026-11-29. It reports kernel `6.8.0-151-generic`, matching kernel headers, DVB core and DVB-USB v1/v2 modules, and USB passthrough of the cold `1738:5211` device. The read-only report and repeatable inventory script are in [`docs/LINUX-HOST-INVENTORY.md`](docs/LINUX-HOST-INVENTORY.md), [`docs/UBUNTU-24-INVENTORY-2026-11-29.md`](docs/UBUNTU-24-INVENTORY-2026-11-29.md), and [`scripts/ubuntu-dvb-check.sh`](scripts/ubuntu-dvb-check.sh). These files are introduced by the separate inventory PR #5.
 
 The presence of `CONFIG_DVB_CORE` alone is not sufficient: the exact DVB-USB v2 framework API, matching kernel headers and exported symbols must still be checked against the target build tree.
 
