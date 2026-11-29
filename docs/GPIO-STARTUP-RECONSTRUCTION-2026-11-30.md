@@ -49,21 +49,23 @@ Using the cross-model value/mask interpretation, the recovered `wValue` constant
 |---:|---:|---:|---|
 | `0x0C00` | `0x00` | `0x0C` | Followed by 80 ms delay |
 | `0xF4F4` | `0xF4` | `0xF4` | Followed by 100 ms delay |
-| `0xFFFF` | `0xFF` | `0xFF` | In type-0x11, device-index-zero three-step sequence; 50 ms after each call |
-| `0xFF00` | `0x00` | `0xFF` | Middle step of device-index-zero sequence; 50 ms after call |
+| `0x10FF` | `0xFF` | `0x10` | In the captured type-0x11, device-index-zero three-step sequence; 50 ms after each call |
+| `0x1000` | `0x00` | `0x10` | Middle step of the captured device-index-zero sequence; 50 ms after call |
 | `0x80FF` | `0xFF` | `0x80` | First/last step for nonzero device index; 50 ms after each call |
 | `0x8000` | `0x00` | `0x80` | Middle step for nonzero device index; 50 ms after call |
 | `0x0400` | `0x00` | `0x04` | Mode-zero helper; 30 ms between its two calls |
 | `0xF000` | `0x00` | `0xF0` | Second mode-zero call |
 | `0x0808` | `0x08` | `0x08` | Device-index-zero path; followed by 200 ms wait |
 
-The x64 startup flow recovered from VA `0x164DC` and helper VA `0x162C8` is:
+The x64 startup flow recovered from VA `0x164DC` and helper VA `0x162C8` is. The index-zero values below are corroborated by the USBPcap capture, including the returned raw GPIO bytes:
 
 1. Read register 2 and branch on the returned chip type.
 2. Invoke the mode-nonzero GPIO helper. The helper emits `0x0C00`, waits 80 ms, emits `0xF4F4`, then waits 100 ms only for device index zero; for a nonzero device index this helper performs no GPIO transfer.
-3. For type `0x11`, run the device-index-dependent pulse group:
-   - device index zero: `0xFFFF`, 50 ms; `0xFF00`, 50 ms; `0xFFFF`, 50 ms;
+3. For the non-`0x16` path (the captured device is type `0x11`), run the device-index-dependent pulse group:
+   - device index zero: `0x10FF`, 50 ms; `0x1000`, 50 ms; `0x10FF`, 50 ms;
    - nonzero device index: `0x80FF`, 50 ms; `0x8000`, 50 ms; `0x80FF`, 50 ms.
+
+   The capture records the index-zero GPIO reads as `10FF → F7`, `1000 → E7`, and `10FF → F7`. Other captured helper values include `0C00 → 03`, `F4F4 → F7`, `0400 → F3`, `F000 → 03`, and `0808 → 0B`. These are raw one-byte GPIO results, not a fixed success code.
 4. Run the capability probe (`bRequest=0x02`; index zero uses `wValue=0x095A`, nonzero uses `0x0900`), then a secondary device-state helper.
 5. Invoke the mode-zero helper. For device index zero it emits `0x0400`, waits 30 ms, then emits `0xF000`; for a nonzero device index it performs no GPIO transfer. For device index zero, also issue `0x0808` and wait 200 ms.
 6. Invoke mode nonzero again, then mode zero again. As above, these helper calls emit their `0x0C00`/`0xF4F4` and `0x0400`/`0xF000` pairs only for device index zero.
