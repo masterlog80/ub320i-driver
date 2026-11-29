@@ -18,7 +18,7 @@ The following roles were reported from direct UB320-i hardware investigation:
 | Request ID | Reported role | Missing details |
 |---|---|---|
 | `0x17` | Register-read helper | Vendor IN; `wValue` is an 8-bit register selector, `wIndex=0`, `wLength=1+data length`; helper drops the first response byte. Register-2 response `16 52` selects device type `0x16`; an alternate response such as the capture's `11 52` selects type `0x11` and a different stream path. |
-| `0x03`, `0x02` | I²C-related operations | Vendor IN in the shared x64 helper; `0x02` returns status-prefixed data and is also used for a capability probe (`wValue=0x095A` for device index 0 or `0x0900` otherwise, `wIndex=0`, `wLength=2`). `0x03` preloads a buffer but still uses IN direction. Exact bus transaction semantics and write payload encoding remain unresolved. |
+| `0x03`, `0x02` | I²C-related operations | Vendor IN in the shared x64 helper; `0x02` returns status-prefixed data and is also used for a capability probe (`wValue=0x0900` for device index 0 or `0x095A` otherwise, `wIndex=0`, `wLength=2`). `0x03` preloads a buffer but still uses IN direction. Exact bus transaction semantics and write payload encoding remain unresolved. |
 | `0x08` | I/O pins | Vendor IN; two-byte `wValue` encoding and one-byte readback cached in device state. Pin polarity/mask semantics remain incomplete. |
 | `0x04`, `0x05` | Bridge-register family | Vendor IN; `wValue` includes address/direction bits and response handling differs between the pair. Exact register semantics remain incomplete. |
 | `0x06`, `0x07` | Pipe start/stop | Vendor IN, `wIndex=0`, one-byte response; captured zero-valued start and teardown requests fit the builders. Pipe/PID mapping remains unknown. |
