@@ -1,0 +1,105 @@
+# UB320-i GPIO startup reconstruction (2026-11-30)
+
+## Purpose and safety boundary
+
+This note reconciles the GPIO request fields in the original KWorld UB320-i Windows driver with an independent implementation of the ASICEN ASV5211 control protocol. It is a static-research result; it does not add GPIO operations to the Linux module and does not authorize an experimental USB transaction.
+
+The UB320-i currently reaches the warm-device state and the Linux driver reads chip ID `11 52`. The kernel module still performs no GPIO, `0x13`, I²C, bridge, pipe, tuning or stream operation.
+
+## Direct UB320-i evidence
+
+Static analysis of the supplied x64 `KWORLD_UB320i.sys` establishes:
+
+- The common vendor-control helper at VA `0x10FC0` sets vendor-IN transfer direction.
+- The GPIO caller/helper at VA `0x11364` uses USB `bRequest=0x08`, assembles `wValue` from two caller bytes, and receives one byte that is cached in device state.
+- The request has `wIndex=0` and a one-byte data stage. No USB OUT payload is used for this operation.
+- The startup caller at VA `0x164DC` invokes the helper at VA `0x162C8` around the chip-type decision and performs further type- and device-index-dependent GPIO calls.
+- The static GPIO helper includes another state-dependent `0xFBxx` path at VA `0x13240`; it is not part of the fully reconstructed common sequence below.
+
+The original Windows driver therefore establishes the direction, request ID, pair-of-bytes input shape, one-byte reply and call ordering. It does not, by itself, explain the electrical meaning of the pair or map bits to UB320-i pins.
+
+## Independent ASV5211 cross-check of the packed word
+
+The public [`asicen-userland` implementation](https://github.com/Khronos31/asicen-userland/tree/ed215c847979634245fb6a189c582831c462cf44) targets different PLEX USB tuner boards using an ASICEN bridge; its README lists those model IDs rather than the UB320-i. It is therefore a cross-model reference, not a UB320-i board profile.
+
+Its [GPIO builder](https://github.com/Khronos31/asicen-userland/blob/ed215c847979634245fb6a189c582831c462cf44/userland/src/write_protocol.cpp) constructs the request as:
+
+- vendor IN (`bmRequestType=0xC0`),
+- `bRequest=0x08`,
+- `wValue = value | (mask << 8)`,
+- `wIndex=0`,
+- `wLength=1`.
+
+The builder's `setup_word(value, mask)` writes the value into the low byte and mask into the high byte. The companion [protocol definition](https://github.com/Khronos31/asicen-userland/blob/ed215c847979634245fb6a189c582831c462cf44/userland/include/asicen/protocol.h) assigns request `0x08` to GPIO and defines vendor-IN direction. Its [hardware validation log](https://github.com/Khronos31/asicen-userland/blob/ed215c847979634245fb6a189c582831c462cf44/HARDWARE-VALIDATION.md) records real `c0:08` transfers using the same value/mask convention, with different one-byte replies (for example `ff`, `f7`, `77`, and `67`). It explicitly does not treat the raw GPIO reply as the I²C-style status byte.
+
+This independently supports the interpretation:
+
+```text
+wValue[7:0]  = GPIO value
+wValue[15:8] = GPIO mask
+```
+
+Confidence is high for the generic ASV5211 command encoding because it matches the KWorld helper's two-byte `wValue` construction and the independent implementation. It is not proof that every electrical GPIO role or board-level polarity is shared by the PLEX products and UB320-i. The one-byte response must be retained as raw diagnostic data, not rejected unless it equals `0x01`.
+
+## Decoding the KWorld startup values
+
+Using the cross-model value/mask interpretation, the recovered `wValue` constants decode as follows. “Value” and “mask” below describe the packed GPIO operation only; they do not name a pin function.
+
+| KWorld `wValue` | Value (low byte) | Mask (high byte) | Static call-site timing |
+|---:|---:|---:|---|
+| `0x0C00` | `0x00` | `0x0C` | Followed by 80 ms delay |
+| `0xF4F4` | `0xF4` | `0xF4` | Followed by 100 ms delay |
+| `0xFFFF` | `0xFF` | `0xFF` | In type-0x11, device-index-zero three-step sequence; 50 ms after each call |
+| `0xFF00` | `0x00` | `0xFF` | Middle step of device-index-zero sequence; 50 ms after call |
+| `0x80FF` | `0xFF` | `0x80` | First/last step for nonzero device index; 50 ms after each call |
+| `0x8000` | `0x00` | `0x80` | Middle step for nonzero device index; 50 ms after call |
+| `0x0400` | `0x00` | `0x04` | Mode-zero helper; 30 ms between its two calls |
+| `0xF000` | `0x00` | `0xF0` | Second mode-zero call |
+| `0x0808` | `0x08` | `0x08` | Device-index-zero path; followed by 200 ms wait |
+
+The x64 startup flow recovered from VA `0x164DC` and helper VA `0x162C8` is:
+
+1. Read register 2 and branch on the returned chip type.
+2. Run the mode-nonzero GPIO helper: `0x0C00`, wait 80 ms; `0xF4F4`, wait 100 ms.
+3. For type `0x11`, run the device-index-dependent pulse group:
+   - device index zero: `0xFFFF`, 50 ms; `0xFF00`, 50 ms; `0xFFFF`, 50 ms;
+   - nonzero device index: `0x80FF`, 50 ms; `0x8000`, 50 ms; `0x80FF`, 50 ms.
+4. Run the capability probe (`bRequest=0x02`; index zero uses `wValue=0x095A`, nonzero uses `0x0900`), then a secondary device-state helper.
+5. Run mode zero: `0x0400`, wait 30 ms, then `0xF000`. For device index zero, also issue `0x0808` and wait 200 ms.
+6. Run mode nonzero again (`0x0C00` / 80 ms, `0xF4F4` / 100 ms), then mode zero again.
+7. Additional `0x0808` / 1-second handling is conditional on device-configuration bits.
+
+The static source confirms the constants and call order, but not a complete retry policy. Some later paths also call the separate `0xFBxx` GPIO helper at VA `0x13240`.
+
+## What this does and does not establish
+
+Established or strongly corroborated:
+
+- GPIO request direction is vendor IN, not vendor OUT.
+- Request is `0x08`, `wIndex=0`, `wLength=1`.
+- The two bytes are most consistently interpreted as low-byte value and high-byte mask.
+- The one-byte response is raw GPIO-operation output/readback; it is not a universal `status=1` acknowledgement.
+- The original vendor startup code supplies the sequence constants and delays.
+
+Still unresolved for the UB320-i:
+
+- Which GPIO bit connects to which physical reset, enable, mux or other signal.
+- Electrical polarity and whether a high or low transition asserts a given function.
+- Which exact edge in the device-index-zero sequence is the demodulator/tuner reset.
+- The purpose and preconditions of the secondary state helper and `0xFBxx` helper.
+- Full retry conditions, counts and timeout behavior.
+- Whether the PLEX and UB320-i boards share every GPIO electrical function (they must not be assumed to).
+
+The independent implementation must not be used to import PLEX-specific GPIO roles such as satellite LNB control into the UB320-i.
+
+## Linux implementation gate
+
+The next code change may add a small, DMA-safe `0x08` transfer wrapper that records the raw one-byte response. It must not run the startup sequence automatically until the entire UB320-i call path, prerequisite state helper, retry behavior and device-index mapping have been reviewed together.
+
+Do not add GPIO calls to the warm-device `.probe` path yet. Do not guess pin names, polarity, or use the old `0x90`/`0x91` prototype. No new USB command was sent for this note.
+
+## References
+
+- [UB320-i Windows driver static analysis](WINDOWS-DRIVER-STATIC-ANALYSIS-2026-11-29.md), especially the `0x08` helper and GPIO startup sequence.
+- [UB320-i protocol status](PROTOCOL-STATUS.md).
+- Independent ASV5211 implementation (different PLEX hardware): [GPIO builder](https://github.com/Khronos31/asicen-userland/blob/ed215c847979634245fb6a189c582831c462cf44/userland/src/write_protocol.cpp), [hardware validation](https://github.com/Khronos31/asicen-userland/blob/ed215c847979634245fb6a189c582831c462cf44/HARDWARE-VALIDATION.md).
