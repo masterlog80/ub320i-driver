@@ -201,9 +201,9 @@ One code path at VA `0x164DC` calls the `0x17` helper for register `2`. If the t
 
 ### Static `bRequest=0x13` sequence
 
-Within the type-0x11 initialization path, the routine at VA `0x19185` emits a 16-entry `bRequest=0x13` sequence when the capability-probe flag `+0x4736A` is zero. The low bytes of `wValue` follow the bit-reversed order `00, 10, 08, 18, 04, 14, 0C, 1C, 02, 12, 0A, 1A, 06, 16, 0E, 1E`; the high bytes are read from the second half of the 32-byte constant at `+0x17EAF` (`B7 DE 68 9A 07 47 62 5E 39 D6 7E 45 10 9D 1A C4`). The code then issues four additional `bRequest=0x13` operations using low byte `0x1E` and the final constant byte `0xC4`.
+Within the type-0x11 initialization path, the routine at VA `0x19185` emits a 16-entry `bRequest=0x13` sequence when the capability-probe flag `+0x4736A` is zero. The low bytes of `wValue` follow the bit-reversed order `00, 10, 08, 18, 04, 14, 0C, 1C, 02, 12, 0A, 1A, 06, 16, 0E, 1E`. The high bytes are read **dynamically** from a per-device runtime array at object offset `+0x17EAF`, not from the static 32-byte constant at VA `0x289C0`. The capture records those runtime bytes as `86 B1 90 80 2C 5D 7D 40 7A 54 E2 92 7A 31 3B 39`. The routine then issues four additional operations with low byte `0x1E`; it reads the repeated high byte from object offset `+0x17EBE`, which is `0x39` in the capture, yielding four repeated `0x391E` requests.
 
-The earlier USBPcap summary instead recorded high bytes `86 B1 90 80 2C 5D 7D 40 7A 54 E2 92 7A 31 3B 39` and four repeated `0x391E` values. The low-byte order resembles this static loop, but the high bytes and repeated value do not match this vendor binary's constant. Do not assume these capture packets are this exact code path; the original pcap and installed driver version need to be checked together.
+**This sequence matches the capture exactly.** All 16 initial `wValue` values and the four repeated `0x391E` values follow the vendor routine's control flow. The earlier comparison against the static bytes `B7 DE 68 ... C4` was incorrect because those bytes are not the runtime array consumed by this loop. The 32-byte static constant is used in other parts of initialization; it must not be substituted for the dynamic per-device values.
 
 ## GPIO initialization sequence and timing
 
@@ -219,7 +219,7 @@ The type-detection/initialization routine at VA `0x164DC` performs the register-
 - Device index zero: `wValue=0xFFFF`, wait 50 ms; `wValue=0xFF00`, wait 50 ms; `wValue=0xFFFF`, wait 50 ms.
 - Nonzero device index: `wValue=0x80FF`, wait 50 ms; `wValue=0x8000`, wait 50 ms; `wValue=0x80FF`, wait 50 ms.
 
-It then runs the `bRequest=0x02` capability probe (device index zero uses `wValue=0x0900`; nonzero uses `0x095A`), calls a secondary device-state helper, and performs further GPIO sequencing: mode zero (`0x0400`, 30 ms, `0xF000`); for index zero, `wValue=0x0808` followed by 200 ms; mode nonzero (`0x0C00`, 80 ms, `0xF4F4`, 100 ms); then mode zero again. Additional `0x0808`/1-second handling is conditional on device configuration bits.
+It then runs the `bRequest=0x02` capability probe (device index zero uses `wValue=0x095A`; nonzero uses `0x0900`), calls a secondary device-state helper, and performs further GPIO sequencing: mode zero (`0x0400`, 30 ms, `0xF000`); for index zero, `wValue=0x0808` followed by 200 ms; mode nonzero (`0x0C00`, 80 ms, `0xF4F4`, 100 ms); then mode zero again. Additional `0x0808`/1-second handling is conditional on device configuration bits.
 
 These are the exact request values and delays visible in the static x64 path. The driver uses `wValue` as a two-byte GPIO command, but the pin mapping, electrical polarity, and which transition is the physical reset edge are not established. Treat this as a recovered GPIO initialization sequence, not yet as a complete hardware reset specification. A separate helper at VA `0x13240` also issues `0xFBxx` GPIO commands under state-dependent conditions.
 
@@ -260,21 +260,18 @@ Consequently, the earlier statement that the raw endpoint data had no MPEG-TS sy
 The driver selects a stream path using two separate state values:
 
 1. The register-2 read described above selects device type `0x16` for response `16 52`, or type `0x11` for the alternate response (the capture's `11 52`).
-2. During initialization, VA `0x1678B` calls the capability probe at `0x1A648`. That probe retries a vendor `bRequest=0x02` read up to ten times with 10 ms delays. For device index zero, the request uses `wValue=0x0900`, `wIndex=0`, and `wLength=2`; for the nonzero index, it uses `wValue=0x095A`. The shared `0x02` helper expects a leading status byte of `1` and returns the following byte.
+2. During initialization, VA `0x1678B` calls the capability probe at `0x1A648`. That probe retries a vendor `bRequest=0x02` read up to ten times with 10 ms delays. For device index zero, the request uses `wValue=0x095A`, `wIndex=0`, and `wLength=2`; for the nonzero index, it uses `wValue=0x0900`. The shared `0x02` helper expects a leading status byte of `1` and returns the following byte.
 3. A successful probe sets device flag `+0x4736A=1`. In the packet routine, that flag selects a byte-for-byte copy path. If the probe fails, the flag remains zero; for type `0x11`, the driver selects the alternate sync-normalization and AES path.
 
-This means AES processing is **conditional**, not something to apply blindly to every capture. The existing pcap must be checked for the `0x02` probe request/response and the `0xC7` sync pattern to determine which branch was used in the successful live-TV session.
+**The supplied USBPcap capture resolves this branch.** It contains 20 `bRequest=0x02`, `wValue=0x095A`, `wIndex=0`, `wLength=2` transactions. Each returns `00 11`. The USB control transfer itself completes successfully (USB status zero); however, the helper's expected status byte is `01`, so the capability test fails on every attempt. This is a protocol-level capability failure, not a USB transport failure. The driver therefore leaves `+0x4736A=0` and selects the alternate type-`0x11` packet-processing branch. The capture also contains `0xC7` sync bytes at 188-byte packet boundaries (apart from one 16-byte discontinuity documented in the capture analysis).
 
 ### AES packet transform used by the alternate path
 
-The x64 driver contains an AES-128 context initializer at VA `0x1BE84`. For the type-0x11 path it builds a 128-bit key from the first 16 bytes of a 32-byte constant at VA `0x289C0` (file offset `0x189C0`):
+The packet AES key is **not a fixed value recoverable from the static 32-byte constant at VA `0x289C0`**. The packet routine at VA `0x19AE4` uses a per-device AES context created by the dynamic key-derivation helper at VA `0x18AD0`. The helper takes two 16-byte caller-provided blocks plus three device-state bytes at object offsets `+0x611`, `+0x5E3`, and `+0x5E5`, and incorporates fixed bytes `EF 00 EE FB`. It expands AES contexts for the inputs, extracts final-round key material, adds the resulting 16-byte pieces bytewise, stores a derived 16-byte seed at object offset `+0x17E9F`, then constructs the packet AES contexts at object offsets `+0x46ED4` (mode zero) and `+0x47104` (mode one).
 
-```
-15 1c 1c 0a 5b 61 6f 1a ad 60 46 f2 d5 03 91 c7
-b7 de 68 9a 07 47 62 5e 39 d6 7e 45 10 9d 1a c4
-```
+The routine at VA `0x1BE84` initializes AES-128 state; the mode-zero packet context dispatches through VA `0x1B72C` and its forward AES T-tables (AES encryption direction). The static 32-byte value at VA `0x289C0` is used in other initialization data, including the static code/data region that is distinct from the runtime `bRequest=0x13` array. **Do not use its first 16 bytes as the packet AES key.**
 
-The first 16 bytes become AES key `151c1c0a5b616f1aad6046f2d50391c7`. The code formats those bytes as hex, parses them back into a 16-byte key, sets a 128-bit key size and ten rounds, and expands the key. The packet routine uses mode zero, which dispatches through VA `0x1B72C` and its forward AES T-tables (AES-128 encryption direction). The second 16 bytes are separately used by the `bRequest=0x13` initialization sequence described below.
+The two 16-byte primary inputs to VA `0x18AD0` originate in the driver's configuration/property path. They are not exposed as straightforward USB control payloads in this USBPcap capture. The captured `bRequest=0x13` values reveal a separate runtime array at `+0x17EAF`, not the derived AES seed at `+0x17E9F`. Consequently, the precise packet AES key/context cannot yet be reconstructed from this capture alone.
 
 VA `0x19AE4` applies the transform to one 188-byte packet as follows:
 
@@ -284,18 +281,18 @@ VA `0x19AE4` applies the transform to one 188-byte packet as follows:
 - The 15-byte stride means adjacent 16-byte blocks overlap by one byte; the previous block's final output byte is the next block's first input byte.
 - The transform therefore covers the 180 new payload bytes using a one-byte chained/overlap layout. This is not ordinary AES-ECB over a packet.
 
-If the capability probe succeeded (`+0x4736A=1`), VA `0x19AE4` copies the packet unchanged instead. If it failed, the alternate path applies the AES transform. A separate nonzero stream-mode flag can select another routine (`0x19A2C)); that branch is not yet fully reconstructed.
+If the capability probe succeeded (`+0x4736A=1`), VA `0x19AE4` copies the packet unchanged instead. If it failed, the alternate path applies the AES transform. A separate nonzero stream-mode flag can select another routine (`0x19A2C`); that branch is not yet fully reconstructed.
 
-An experimental offline mirror has been added as `scripts/transform_ub320i_stream.py`. It accepts a flat concatenation of endpoint `0x81` payload bytes (not a pcapng file), finds eight 188-byte `0x47/0xC7` markers, and offers `aes`, `raw`, and sync-normalization modes for comparison. It has only been tested with synthetic packets; its output is **not yet validated** against the original live-TV capture.
+The former `scripts/transform_ub320i_stream.py` prototype has been removed because it incorrectly hard-coded the static `0x289C0` bytes as the active packet AES key. Use `scripts/inspect_ub320i_capture.py` for read-only PCAPNG extraction, sync-alignment and packet-header diagnostics; it deliberately does not attempt AES decryption.
 
 ## What this package adds to the reverse-engineering plan
 
-1. **Reconcile the stream branch with the original pcap.** Check for `0xC7` markers at 188-byte spacing and inspect the `bRequest=0x02` capability probe (`wValue=0x095A` or `0x0900`) to determine whether the AES path or bypass path was active during live TV.
-2. **Validate the stream transform.** Run the offline mirror against the extracted endpoint `0x81` payload and verify the resulting packet alignment and MPEG-TS structure. The current script is synthetic-test-only.
-3. **Finish the tuner control-path correlation.** Reconcile the x64 `bRequest=0x14` builder's `wIndex=0` with the capture's `wIndex=1`, and confirm the three register operations and I²C-gate serialization.
-4. **Reconstruct startup and reset.** Determine reset polarity/timing, GPIO behavior, and retry conditions.
-5. **Implement and test Linux userspace bring-up.** Use the verified image and exact four-segment transfer layout, then confirm warm enumeration, tuner lock and TS output on hardware.
-6. **Keep all conclusions evidence-labelled.** Firmware recovery and the 56-entry table are verified from static analysis; stream-mode selection and the exact on-wire tuner operations still need capture/hardware correlation.
+1. **Recover the dynamic packet-AES inputs.** Trace the configuration/property path that supplies the two 16-byte source blocks to VA `0x18AD0`, plus the device-state fields, and reconstruct the actual contexts at `+0x46ED4`/`+0x47104`. The USBPcap capture confirms the AES branch but does not expose those primary inputs directly.
+2. **Validate decoded transport packets.** After recovering the exact AES context and applying the vendor packet routine, verify sync, adaptation-field lengths, continuity counters, PAT/PMT and PES structure. Current alignment/header checks are not sufficient to claim a valid TS.
+3. **Resolve the `bRequest=0x14` discrepancy.** Both x86 and x64 binaries in this package set `wIndex=0`, while all 22 captured calls set `wIndex=1`; identify the actually installed Windows driver or alternate call path.
+4. **Finish tuner-control correlation.** The captured `bRequest=0x13` sequence matches the dynamic runtime array in the vendor routine; continue tracing the gate and selector 5/6/7 operations to determine exact hardware serialization.
+5. **Reconstruct startup and reset.** Determine GPIO pin mapping, polarity, physical reset edge and complete retry behavior.
+6. **Implement and test Linux userspace bring-up.** Use the verified image and exact four-segment transfer layout, then confirm warm enumeration, tuner lock and validated TS output on hardware.
 
 ## Safety boundary
 
