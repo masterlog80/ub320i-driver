@@ -90,6 +90,27 @@ A simple independent SHA-256 calculation over each complete SYS file with only t
 
 The checked-in `firmware/ub320i.fw` is not stored as a contiguous plaintext range in either loader binary. The loader has a separate encoded 16 KiB firmware region, recovered below. The marker's 32-byte field and SHA-256-like file-validation path remain a separate unresolved integrity mechanism; they are not required to recover the embedded firmware payload.
 
+## Package INF version versus embedded SYS file version
+
+The vendor ZIP filename and the x64 INF report `1.09.10.26` (`DriverVer=10/26/2009,1.09.10.26`). These are the package/INF version identifiers. The version resource embedded in both `KWORLD_UB320i.sys` binaries reports **FileVersion/ProductVersion `1.07.06.14`**:
+
+| Architecture | File size | Embedded FileVersion / ProductVersion | SHA-256 |
+|---|---:|---|---|
+| x64 | 107,136 bytes | `1.07.06.14` | `c6c7d0dab199d19ed77a6ab54469eeeae124de322456e81f69c977fefc8ee9d8` |
+| x86 | 87,552 bytes | `1.07.06.14` | `65972b5f8be6320a8b10d97f69b932fe84a5a6998e0e5e63dc780089cba4dc3d` |
+
+The user's read-only Windows query reports the installed service `KWORLDUSBDTV_DM011`, path `C:\\Windows\\system32\\Drivers\\KWORLD_UB320i.sys`, state `Stopped`, start mode `Manual`, file size 107,136 bytes and embedded `FileVersion=1.07.06.14`. The version and length therefore match the x64 binary in the supplied vendor ZIP. The user did not include the `Get-FileHash` output, so byte-for-byte identity is not yet confirmed. The installed driver's stopped state is only the state at the time of that query; it does not establish its state during the earlier capture.
+
+**Important correction:** the observed `1.07.06.14` file version is not evidence of a different revision from the supplied vendor binary. The ZIP/INF label `1.09.10.26` must not be compared directly to the embedded SYS FileVersion. The `bRequest=0x14` discrepancy therefore remains open: the vendor x64 builder at VA `0x15E78` constructs `bRequest=0x14` with `wIndex=0`, while all 22 capture events report `wIndex=1`. The x64 binary contains a single statically identified `bRequest=0x14` builder; it writes `Request=0x14`, caller-supplied `wValue`, and zero bytes for both `wIndex` bytes. The shared URB helper copies those two index bytes unchanged into the vendor URB. This is not explained by the INF/SYS version labels.
+
+The exact installed x64 binary SHA-256 to compare is:
+
+```
+c6c7d0dab199d19ed77a6ab54469eeeae124de322456e81f69c977fefc8ee9d8
+```
+
+A matching hash would establish that the installed file is byte-identical to the x64 SYS in the vendor ZIP. If the hashes differ, retain the installed SYS as a distinct binary for further static comparison. Do not change or replace the user's installed driver as part of this investigation.
+
 ## AS11Loader driver model, firmware recovery and USB transfer path
 
 ### Driver lifecycle
