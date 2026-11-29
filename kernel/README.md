@@ -1,9 +1,9 @@
 # UB320-i kernel bring-up: firmware loader
 
 This directory contains the first native Linux kernel component for the KWorld
-UB320-i (AsicEN ASV5211). It is intentionally limited to the verified
-cold-boot firmware upload. It is **not yet a complete DVB driver** and does
-not register a DVB adapter or frontend.
+UB320-i (AsicEN ASV5211). It performs the verified cold-boot firmware upload
+and a single read-only register-2 identification on the warm device. It is
+**not yet a complete DVB driver** and does not register a DVB adapter or frontend.
 
 ## Scope
 
