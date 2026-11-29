@@ -61,22 +61,13 @@ Both SYS files are native Windows PE drivers. Their embedded PDB paths identify 
 
 These PDB paths are build metadata, not source code and not proof of the original source tree's availability.
 
-## Firmware provenance: still unresolved
+## Firmware payload location: resolved
 
-The archive contains no standalone file whose name ends in `.fw` or `.bin`. The loader INF identifies `AS11Loader.sys` as the firmware-download driver, but the INF does not document its IOCTL protocol or identify a firmware image.
+The archive contains no standalone file whose name ends in `.fw` or `.bin`. The firmware is instead embedded in encoded form inside the `.data` section of both `AS11Loader.sys` architecture variants. The exact 16 KiB payload, decoding procedure, and hash verification are documented in [the firmware recovery section below](#embedded-firmware-payload-recovered-and-verified).
 
-**Additional loader-code finding:** static disassembly of the x64 `AS11Loader.sys` shows references to the registry value name `ImagePath`, `ZwOpenKey`, `ZwQueryValueKey`, `ZwCreateFile`, and `ZwReadFile`. The code constructs a `\\SystemRoot\\`-prefixed path and opens/reads a file in 0x1000-byte chunks, then processes the data using internal helper routines. This is strong evidence that the loader obtains an image/file from a registry-configured path rather than relying only on a firmware byte array hard-coded in the USB request routine. The registry configuration was subsequently checked on the user's Windows installation (read-only): `HKLM\\SYSTEM\\CurrentControlSet\\Services\\AS11Loader\\ImagePath` is `REG_EXPAND_SZ \\SystemRoot\\System32\\Drivers\\AS11Loader.sys`, and `sc.exe qc AS11Loader` independently reports the same `BINARY_PATH_NAME`. Thus, in this installation, the loader opens its own driver image, not a separately named firmware file. `AsicenUSBLoader` is a separate registry key containing only `DebugLevel=1` and `TrapEnable=0`; `sc.exe qc AsicenUSBLoader` reports service error 1060, so it is not an installed service. The exact image parser and the relationship between its records and the USB firmware transfers still need to be established. The loader also contains a routine whose instruction pattern matches SHA-256 block processing (16 input words followed by the SHA-256 message-schedule/round operations). Its call sites appear in the file-processing path, but the digest's purpose and the exact verification boundary have not yet been established. The file parser compares an 8-byte marker, `00 00 12 13 20 07 CD D7`, while scanning the loaded file. That marker occurs once in each loader binary: x64 file offset `0x3290`, x86 file offset `0xD5E0`; the bytes following it differ between architectures. This is a useful signature for locating the loader's embedded data record, but the marker and following bytes have not yet been decoded, and it is not yet proven that this record is the firmware image itself.
+The loader reads its own driver image using the registered `ImagePath`; the registry and Service Control Manager evidence is recorded in the following section. The separate marker/hash logic in that self-image parser appears to validate or process the driver image, but its precise digest scope remains unresolved. This does not prevent the embedded firmware payload from being recovered and independently SHA-256-verified.
 
-The checked-in `firmware/ub320i.fw` is 16,384 bytes with SHA-256 `46d0b61554f436516445a8aafbc7114de434cc7d13a8bc964cb870d68c090967` (measured in the earlier Linux dry-run session). A byte-for-byte search for this exact 16 KiB sequence in the x86/x64 loader and operational SYS files found no match.
-
-That negative result does **not** prove that the firmware is absent from the package: it could be embedded in a packed installer, compressed or transformed, or stored in the image file referenced by the loader's `ImagePath` registry value. The outer `setup.exe` and inner setup utilities have not been unpacked or reverse engineered. The loader driver's large initialized data section and the file-format parsing path also need further inspection before concluding where the firmware payload resides.
-
-Therefore:
-- the existing firmware image remains unverified;
-- the four-segment `0xAB/0xAC` transfer layout remains supported by the earlier USB capture/static loader analysis, but this package inspection has not independently established its data source;
-- do not perform a real firmware upload based solely on this analysis.
-
-## Loader image path and marker record: follow-up findings
+## Loader self-image integrity marker: follow-up findings
 
 The user queried the Windows registry and Service Control Manager without changing system state:
 
@@ -189,11 +180,11 @@ Use `Data/x86/AS11Loader.sys` instead to verify the x86 variant. No driver insta
 
 ## What this package adds to the reverse-engineering plan
 
-1. **Trace the loader driver interface.** Reverse engineer `AS11Loader.sys` dispatch routines and the IOCTL values/buffer layouts used to submit firmware data. Correlate these with the already observed vendor control transfers `0xAB` and `0xAC`.
-2. **Resolve the loader image path.** Trace how the installer populates the `ImagePath` registry value, determine the exact file opened by the loader, and document its container format. Compare any extracted payload with `firmware/ub320i.fw` byte-for-byte.
-3. **Trace the operational BDA driver.** Map its USB request construction, reset/initialization, I²C gate and tuner writes, bridge setup, pipe start/stop, and stream read path against the existing USBPcap session.
-4. **Understand the capture graph.** Determine why the Windows application displayed live video while the captured endpoint `0x81` bytes did not show conventional 188-byte MPEG-TS sync. The BDA driver may expose a transformed or framed stream to Kernel Streaming; the INF's filter/pin declarations are a useful starting point, not proof of the transformation.
-5. **Keep all conclusions evidence-labelled.** INF declarations and PE imports are static facts; runtime request semantics still require disassembly/capture correlation.
+1. **Trace the operational BDA driver.** Map its USB request construction, reset/initialization, I²C gate and tuner writes, bridge setup, pipe start/stop, and stream read path against the existing USBPcap session.
+2. **Understand the capture graph.** Determine why the Windows application displayed live video while the captured endpoint `0x81` bytes did not show conventional 188-byte MPEG-TS sync. The BDA driver may expose a transformed or framed stream to Kernel Streaming; the INF's filter/pin declarations are a useful starting point, not proof of the transformation.
+3. **Reconstruct startup and tuning.** Identify reset polarity/timing, chip-ID validation, demodulator gate operations and the full 56-entry tuner table.
+4. **Implement and test Linux userspace bring-up.** Use the now-verified image and exact four-segment transfer layout, then confirm warm enumeration and command semantics on hardware.
+5. **Keep all conclusions evidence-labelled.** Static disassembly and hash verification are strong evidence for firmware recovery; operational request semantics still require disassembly/capture correlation.
 
 ## Safety boundary
 
