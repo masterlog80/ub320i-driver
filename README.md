@@ -51,7 +51,7 @@ Other commands exist and have not been fully catalogued. The captured `0x13` run
 
 ### Important distinction in the Windows disassembly notes
 
-The Windows BDA driver uses URB function `0x17` (`URB_FUNCTION_VENDOR_DEVICE`) for vendor control transfers; this is not the USB setup packet's `bRequest`. Its x64 `bRequest=0x14` builder uses `wValue=(opcode << 8) | register` and sets `wIndex=0`, while the USBPcap capture reports repeated `bRequest=0x14` packets with `wIndex=1`. Keep these as separate facts until the capture path is reconciled. The same driver uses `bRequest=0x17` for a register-read helper.
+The Windows BDA driver uses URB function `0x17` (`URB_FUNCTION_VENDOR_DEVICE`) for vendor control transfers; this is not the USB setup packet's `bRequest`. The x64 `bRequest=0x14` builder in the supplied SYS writes `wIndex=0`, while the capture has 22 such requests with `wIndex=1`. The installed SYS reports FileVersion `1.07.06.14`, which matches the embedded SYS version resource in the package labelled `1.09.10.26`; the installed file is also 107,136 bytes, matching the package's x64 SYS. Its exact hash has not yet been supplied, so identity is not confirmed. The request discrepancy remains open and is not explained by package-version naming. The same driver uses `bRequest=0x17` for a register-read helper.
 
 See [protocol status](docs/PROTOCOL-STATUS.md) for the evidence boundary and unresolved details.
 
@@ -216,7 +216,7 @@ The next steps should be evidence-driven and independently verifiable:
 
 1. Identify the Windows Kernel Streaming property-set caller and obtain the 32-byte property-ID-9 payload (two 16-byte blocks) and associated device-state fields used by the AES derivation helper.
 2. Apply the verified packet transform and validate adaptation fields, continuity counters, PAT/PMT and PES data on the resulting stream.
-3. Reconcile the 22 captured `bRequest=0x14` packets (`wIndex=1`) with both x86/x64 vendor builders (`wIndex=0`); identify the installed Windows driver version.
+3. Compare the installed `KWORLD_UB320i.sys` SHA-256 with the package x64 SYS hash (`c6c7d0dab199d19ed77a6ab54469eeeae124de322456e81f69c977fefc8ee9d8`), then determine why the 22 captured `bRequest=0x14` packets use `wIndex=1` although the static builder writes zero.
 4. Confirm the I²C-gate and tuner selector 5/6/7 operations on the wire.
 5. Complete the GPIO pin/polarity/reset and retry interpretation.
 6. Establish pipe/PID mapping and then implement/test the Linux userspace path before DVB kernel integration.
