@@ -190,10 +190,13 @@ ub320i-driver/
 ├── docs/
 │   ├── PROTOCOL-STATUS.md
 │   ├── USBPCAP-ANALYSIS-2026-11-29.md
+│   ├── WINDOWS-DRIVER-STATIC-ANALYSIS-2026-11-29.md
 │   └── WINDOWS-USBCAP-CAPTURE.md
 ├── firmware/
 │   └── ub320i.fw
 ├── load_firmware.py
+├── scripts/
+│   └── extract_firmware.py
 ├── ub320i_probe.py
 ├── driver/
 │   ├── 90-ub320i.rules
@@ -217,7 +220,6 @@ The next steps should be evidence-driven and independently verifiable:
 
 1. Determine the framing/decoding and Windows-side processing of the captured endpoint `0x81` payload, using the confirmed live-preview session as the success reference.
 2. Reconcile the captured request fields and the `bRequest=0x14` `wIndex` discrepancy with the command families in `docs/PROTOCOL-STATUS.md`.
-3. Verify the firmware image provenance.
 4. Reconstruct and test startup, including reset and chip-ID.
 5. Reconstruct the complete tuner I²C transaction and 56-entry table.
 6. Establish pipe/PID configuration and endpoint mapping.
