@@ -13,7 +13,7 @@ The current development strategy is **userspace-first protocol reconstruction**,
 | Reception | Japanese ISDB-T ONE SEG | Product identification |
 | Cold / bootloader USB ID | `1738:5211` | Vendor INF/configuration |
 | Warm / firmware-loaded USB ID | `1b80:b320` | Vendor INF/configuration |
-| Japanese UHF channel plan | Channels 13–52, 6 MHz raster | Channel-plan information |
+| Japanese UHF channel plan | Channels 13–68, 6 MHz raster | Channel-plan information |
 
 USB identifiers and descriptors are useful for identifying the device. They do not establish that startup, tuning, lock detection or transport-stream delivery works.
 
@@ -25,39 +25,33 @@ USB identifiers and descriptors are useful for identifying the device. They do n
 | Firmware upload | Vendor-embedded 16 KiB image recovered and SHA-256 verified against `firmware/ub320i.fw`; Windows capture confirms the four OUT segments and warm re-enumeration | Test the verified image through the Linux loader, then verify warm enumeration and operation |
 | Operational commands | Several request IDs and broad roles observed on hardware | Full setup-packet fields, payloads, return values and ordering |
 | Startup | Hardware reset pulse, delays, retries and chip-ID validation are required | Exact GPIO operation, polarity, timings, retry policy and chip-ID bytes |
-| Tuning | Three tuner I²C writes through the demodulator gate | Complete I²C sequence and 56-entry table |
-| Streaming | Two bulk IN endpoints; bridge pipe commands observed | Pipe/PID parameters, endpoint mapping, correct ordering and valid TS capture |
+| Tuning | 56-entry channels 13–68 table recovered; routine selects within ±1 MHz and supplies values for selectors 5/6/7 | Reconcile the I²C-gate command sequence, USB request direction and capture fields |
+| Streaming | Bulk URB path, 188-byte `0x47`/`0xC7` sync recognition and conditional AES-128 packet transform identified | Determine capability-probe result in the capture and validate the correct transform path against TS output |
 | Linux DVB | A new DVB-capable Linux host is available | Confirm DVB-USB v2 support, headers and exported symbols on that host |
 
-A first Windows USBPcap session was collected on 2026-11-29. It confirms the four firmware OUT transfers, warm-device enumeration, vendor control traffic and sustained reads from endpoint `0x81`. The user confirmed that the official KWorld application displayed actual live, moving TV video during this capture. This is now the successful end-to-end reference session. The raw bulk payload does not show conventional MPEG-TS sync at the tested strides, so the next task is to reconstruct the Windows driver's framing/processing path rather than assume reception failed. Details and unresolved fields are in [the capture analysis](docs/USBPCAP-ANALYSIS-2026-11-29.md). See [the Windows capture guide](docs/WINDOWS-USBCAP-CAPTURE.md) for repeat captures.
+A first Windows USBPcap session was collected on 2026-11-29. It confirms the four firmware OUT transfers, warm-device enumeration, vendor control traffic and sustained reads from endpoint `0x81`. The user confirmed that the official KWorld application displayed actual live, moving TV video during this capture. This is now the successful end-to-end reference session. The earlier raw-payload scan checked conventional `0x47` sync but did not check the driver's alternate `0xC7` marker. The vendor driver explicitly recognizes both at 188-byte spacing and has a conditional packet transform; the original capture must be rechecked before concluding the stream is not TS. Details and unresolved fields are in [the capture analysis](docs/USBPCAP-ANALYSIS-2026-11-29.md). See [the Windows capture guide](docs/WINDOWS-USBCAP-CAPTURE.md) for repeat captures.
 
 The original KWorld Windows driver archive is present under `driver/Windows/`. Its package layout, x86/x64 driver identities, BDA filter declarations, binary hashes, firmware extraction and transfer path are documented in [the static driver analysis](docs/WINDOWS-DRIVER-STATIC-ANALYSIS-2026-11-29.md). The binaries were inspected statically only; none were executed.
 
 ## Operational protocol findings
 
-The following request families were reported from direct UB320-i hardware investigation. These are **request identifiers and high-level roles only**, not complete USB command definitions.
+The x64 vendor BDA driver now provides additional static details for several request families. These remain **reverse-engineering findings**, not permission to issue experimental commands; see [the full disassembly notes](docs/WINDOWS-DRIVER-STATIC-ANALYSIS-2026-11-29.md).
 
 | Request | Observed role |
 |---|---|
-| `0x17` | Register read |
-| `0x03`, `0x02` | I²C operations |
-| `0x08` | I/O pin operations |
-| `0x04`, `0x05` | Bridge-register operations |
-| `0x06`, `0x07` | Start and stop a pipe |
+| `0x17` | Register-read helper; one-byte selector in `wValue`, status-prefixed response |
+| `0x03`, `0x02` | I²C-related request family; exact write semantics remain unresolved |
+| `0x08` | I/O pin operation and one-byte readback |
+| `0x04`, `0x05` | Bridge-register family |
+| `0x06`, `0x07` | Pipe start/stop, one-byte response |
+| `0x13` | 16-bit parameter/register request (`wValue` packs two bytes) |
+| `0x14` | Generic vendor IN operation; static/capture `wIndex` mismatch remains unresolved |
 
 Other commands exist and have not been fully catalogued. Direction, `bmRequestType`, `wValue`, `wIndex`, transfer lengths, payload encodings, response semantics and ordering must be established from hardware evidence before implementation.
 
 ### Important distinction in the Windows disassembly notes
 
-The previous README described an observed Windows path with:
-
-- URB function `0x17` (`URB_FUNCTION_VENDOR_DEVICE`);
-- USB setup packet `bRequest = 0x14`;
-- `wValue = (opcode << 8) | 0x00EE`;
-- `wIndex = 0x0000`;
-- a two-byte response.
-
-The URB function is a Windows request type; it is **not** the USB setup packet's `bRequest` field. Separately, hardware investigation has identified request `0x17` as a register-read command. These observations must not be conflated. The Windows capture should show the actual setup packet fields and help correlate both paths.
+The Windows BDA driver uses URB function `0x17` (`URB_FUNCTION_VENDOR_DEVICE`) for vendor control transfers; this is not the USB setup packet's `bRequest`. Its x64 `bRequest=0x14` builder uses `wValue=(opcode << 8) | register` and sets `wIndex=0`, while the USBPcap capture reports repeated `bRequest=0x14` packets with `wIndex=1`. Keep these as separate facts until the capture path is reconciled. The same driver uses `bRequest=0x17` for a register-read helper.
 
 See [protocol status](docs/PROTOCOL-STATUS.md) for the evidence boundary and unresolved details.
 
@@ -67,13 +61,13 @@ Tuning is not a 32-bit frequency write to a guessed bridge register.
 
 The observed tuner programming path uses three writes to the tuner over I²C through the demodulator's I²C gate. The write values are selected from a 56-entry table in the reference driver.
 
-The repository does not yet contain the verified table bytes or the complete transaction definition. The tuner I²C address, gate-open/gate-close sequence, write payloads, repeated-start/stop behavior and per-operation response handling must be extracted before tuning is implemented.
+The recovered 56-record table is documented in [TUNER-CHANNEL-TABLE-2026-11-29.md](docs/TUNER-CHANNEL-TABLE-2026-11-29.md). It maps channels 13–68 to 473000–803000 kHz and provides two channel-specific bytes. The frequency routine selects a record within ±1000 kHz and invokes helper operations with selectors 5, 6 and 7; selector 5 uses constant `0x70`.
 
-Do not translate the Japanese channel raster directly into guessed register values.
+The precise demodulator-gate protocol and on-wire tuner data serialization are still unresolved. In particular, the shared x64 control helper marks these vendor requests as IN, so do not treat prefilled receive buffers as proven OUT payloads.
 
 ## Startup and device identification
 
-The device requires a hardware reset pulse, required delays, retry handling and a chip-ID read. The exact reset pin/request, polarity, pulse width, wait times, retry conditions and expected chip-ID bytes still need to be recorded from the reference driver or USB capture.
+The device requires a hardware reset pulse, delays and retry handling. One x64 code path reads register 2 with `bRequest=0x17`: response `16 52` selects device type `0x16`; an alternate response such as the capture's `11 52` selects type `0x11` and a different stream path. The exact reset pin/request, polarity, pulse width, wait times and retry conditions still need to be recorded.
 
 The old prototype's writes labelled “hardware reset” were sent through an unverified register interface. They are not a substitute for the actual hardware startup sequence.
 
@@ -81,7 +75,7 @@ The old prototype's writes labelled “hardware reset” were sent through an un
 
 The warm device has two bulk IN endpoints, `0x81` and `0x82`. In the 2026-11-29 session, the application used only `0x81`; no transfer on `0x82` was observed. A `bRequest=0x06` call preceded endpoint `0x81` reads and `bRequest=0x07` calls appeared during teardown, consistent with the reported pipe start/stop roles.
 
-The captured session contains about 3.5 MB of endpoint `0x81` data. A byte-level check did not find the regular 188-byte MPEG-TS sync pattern, so the data is not yet a validated TS capture. Pipe/PID parameters, endpoint mapping, and actual stream framing remain unresolved. See [the capture analysis](docs/USBPCAP-ANALYSIS-2026-11-29.md).
+The captured session contains about 3.5 MB of endpoint `0x81` data. The vendor driver scans for eight 188-byte sync markers, accepting both `0x47` and `0xC7`. For one device path it clears the high bit of `0xC7` sync bytes and conditionally applies a custom AES-128 transform to twelve overlapping 16-byte blocks per packet. A `bRequest=0x02` capability probe determines whether that transform is bypassed. The capture must be rechecked for `0xC7` and the probe result before the Linux stream path is implemented. See [the capture analysis](docs/USBPCAP-ANALYSIS-2026-11-29.md) and [the static driver analysis](docs/WINDOWS-DRIVER-STATIC-ANALYSIS-2026-11-29.md).
 
 ## Firmware upload
 
@@ -189,6 +183,7 @@ ub320i-driver/
 ├── Makefile
 ├── docs/
 │   ├── PROTOCOL-STATUS.md
+│   ├── TUNER-CHANNEL-TABLE-2026-11-29.md
 │   ├── USBPCAP-ANALYSIS-2026-11-29.md
 │   ├── WINDOWS-DRIVER-STATIC-ANALYSIS-2026-11-29.md
 │   └── WINDOWS-USBCAP-CAPTURE.md
@@ -196,7 +191,8 @@ ub320i-driver/
 │   └── ub320i.fw
 ├── load_firmware.py
 ├── scripts/
-│   └── extract_firmware.py
+│   ├── extract_firmware.py
+│   └── transform_ub320i_stream.py
 ├── ub320i_probe.py
 ├── driver/
 │   ├── 90-ub320i.rules
@@ -218,13 +214,13 @@ ub320i-driver/
 
 The next steps should be evidence-driven and independently verifiable:
 
-1. Determine the framing/decoding and Windows-side processing of the captured endpoint `0x81` payload, using the confirmed live-preview session as the success reference.
-2. Reconcile the captured request fields and the `bRequest=0x14` `wIndex` discrepancy with the command families in `docs/PROTOCOL-STATUS.md`.
-4. Reconstruct and test startup, including reset and chip-ID.
-5. Reconstruct the complete tuner I²C transaction and 56-entry table.
-6. Establish pipe/PID configuration and endpoint mapping.
-7. Capture a nonempty stream and validate MPEG-TS sync and tables.
-8. Reassess kernel DVB integration on the new Linux machine.
+1. Recheck the existing capture for `0xC7` sync markers and the `bRequest=0x02` capability-probe response.
+2. Validate the conditional stream transform against the original endpoint `0x81` payload.
+3. Reconcile the captured `bRequest=0x14` `wIndex=1` packets with the x64 builder that sets `wIndex=0`.
+4. Confirm the tuner-gate sequence and the three selector operations against the capture.
+5. Reconstruct and test startup/reset GPIO behavior and retries.
+6. Confirm pipe/PID configuration and validate a complete MPEG-TS stream.
+7. Reassess kernel DVB integration on the new Linux machine.
 
 A successful firmware upload, descriptor enumeration, frontend registration or mocked test is not proof of reception. The project is not a working DVB tuner until a valid transport stream has been captured and checked.
 
