@@ -49,7 +49,9 @@ The routine at HPVR VA `0x4FBE10` builds the 16-byte PC key as four 32-bit value
 3. `atoi(ProductId.Left(5)) * atoi(ProductId.Right(5))`, modulo 32 bits.
 4. `_ftol(atof(ProductId.Mid(7, 10)))`, converted to a 32-bit word.
 
-The ProductId is read from the Windows NT CurrentVersion registry key. The generated 16 bytes are stored in the HPVR object at offset `+0x13C) and passed to `NSDEV2_SetPCKey`. The analysis does not require the user to disclose the system-volume serial, ProductId, generated PC key, or any other raw identifier. A local-only helper can calculate this value in memory.
+The ProductId is read from the Windows NT CurrentVersion registry key. The generated 16 bytes are stored in the HPVR object at offset `+0x13C` and passed to `NSDEV2_SetPCKey`. The analysis does not require the user to disclose the system-volume serial, ProductId, generated PC key, or any other raw identifier. A local-only helper can calculate this value in memory.
+
+These inputs are Windows-specific. Recovering the formula does not establish that Linux `/etc/machine-id`, DMI data, filesystem UUIDs, or other Linux identifiers are equivalent inputs. A native Linux driver must not substitute them without evidence; it needs a validated way to obtain or provision the same PC-key material, or a separately validated alternative.
 
 ## Driver-side packet-context derivation
 
