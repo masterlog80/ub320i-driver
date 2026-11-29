@@ -86,6 +86,11 @@ ready to perform this test.
    lsusb -d 1b80:b320
    ```
 
+5. Check the kernel log for the read-only register-2 response. For the
+   captured UB320-i, the expected data bytes are `11 52` (preceded by status
+   byte `01`). The driver also recognizes the documented alternate `16 52`
+   device type. No GPIO or tuner initialization is performed.
+
 Do not run this test unless you are ready to upload firmware to the tuner.
 If a transfer fails part-way through, unplug/replug or power-cycle the tuner
 before retrying. This module does not attempt an undocumented recovery/reset
