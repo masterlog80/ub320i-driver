@@ -218,3 +218,15 @@ A successful firmware upload, descriptor enumeration, frontend registration or m
 - Repository support code follows the repository license.
 - The firmware image is third-party material; the repository license does not grant redistribution rights.
 - Vendor Windows binaries are proprietary and are not included as a usable package. The original ZIP path is retained as a 2-byte placeholder for reference only; see `driver/Windows/README.md`.
+
+
+## New Linux host: Ubuntu 24 inventory
+
+A read-only inventory script is available for the new Ubuntu 24 VM:
+
+~~~bash
+bash scripts/ubuntu-dvb-check.sh | tee ubuntu-dvb-inventory.txt
+~~~
+
+It checks the running kernel's DVB configuration, DVB-related modules, headers, USB enumeration and DVB device nodes. It does not load modules or send USB requests. See [Linux host inventory](docs/LINUX-HOST-INVENTORY.md) for interpretation and next steps.
+
