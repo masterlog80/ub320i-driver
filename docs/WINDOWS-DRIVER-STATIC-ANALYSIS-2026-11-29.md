@@ -193,7 +193,7 @@ The request-builder routines provide more precise fields than the earlier reques
 | `0x06`, `0x07` | `0x112A4`, `0x11304` | One-byte vendor IN requests; `wValue` comes from a caller argument and `wIndex=0`. The capture's zero-valued `wValue` start/stop calls fit these builders. |
 | `0x08` | `0x11364` | One-byte vendor IN request; `wValue` is assembled from two caller bytes; the returned byte is cached in device state. |
 | `0x13` | `0x11B88` | One-byte vendor IN request; `wValue=(high byte << 8) | low byte`; `wIndex=0`. This packing matches the shape of the captured 16-bit value sequence, but register/value byte roles are not yet proven. |
-| `0x14` | `0x15E78` mode 4 | Generic vendor IN request; `wValue=(high byte << 8) | low byte`; the x64 builder sets `wIndex=0`, uses a two-second timeout, and transfers `1+payload length` bytes. **The capture's repeated `0x14` packets have `wIndex=1`**, so the captured path is not fully reconciled with this builder. |
+| `0x14` | `0x15E78` mode 4 | Generic vendor IN request; `wValue=(high byte << 8) | low byte`; the x64 builder sets `wIndex=0`, uses a two-second timeout, and transfers `1+payload length` bytes. **Both x64 and x86 builders set `wIndex=0`, while the capture's repeated `0x14` packets have `wIndex=1`**, so the captured path is not fully reconciled with either architecture's builder. |
 | `0x17` | `0x1179C` | Register-read helper: `wValue` is the one-byte register selector, `wIndex=0`, `wLength=1+requested data length`, one-second timeout. The helper drops the first response byte and copies the rest to the caller. |
 | `0x18` | `0x11854` | Fixed `wValue=1`, `wIndex=0`, two-byte vendor IN request; checks the first response byte for `1`. |
 
