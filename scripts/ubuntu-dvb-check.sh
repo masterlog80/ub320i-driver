@@ -43,7 +43,7 @@ else
 fi
 dpkg-query -W -f='${Status} ${Version}\n' "linux-headers-$KVER" 2>/dev/null || true
 section "USB devices"
-if command -v lsusb >/dev/null 2>&1; then lsusb -nn; else echo "lsusb not installed (package: usbutils)"; fi
+if command -v lsusb >/dev/null 2>&1; then lsusb; else echo "lsusb not installed (package: usbutils)"; fi
 echo
 if command -v lsusb >/dev/null 2>&1; then lsusb -t; fi
 section "USB sysfs IDs"
