@@ -57,7 +57,7 @@ Using the cross-model value/mask interpretation, the recovered `wValue` constant
 | `0xF000` | `0x00` | `0xF0` | Second mode-zero call |
 | `0x0808` | `0x08` | `0x08` | Device-index-zero path; followed by 200 ms wait |
 
-The x64 startup flow recovered from VA `0x164DC` and helper VA `0x162C8` is. The index-zero values below are corroborated by the USBPcap capture, including the returned raw GPIO bytes:
+The x64 startup flow recovered from VA `0x164DC` and helper VA `0x162C8` is as follows. The index-zero values below are corroborated by the USBPcap capture, including the returned raw GPIO bytes:
 
 1. Read register 2 and branch on the returned chip type.
 2. Invoke the mode-nonzero GPIO helper. The helper emits `0x0C00`, waits 80 ms, emits `0xF4F4`, then waits 100 ms only for device index zero; for a nonzero device index this helper performs no GPIO transfer.
