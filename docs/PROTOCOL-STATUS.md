@@ -67,7 +67,7 @@ Still missing: endpoint-to-pipe mapping, PID programming, complete pipe command 
 
 ## Stream framing and conditional transform
 
-The type-0x11 AES context is now traced end-to-end across the Presto! PVR application and KWorld driver. The driver mixes the AES-128 round-10 keys of the selected AP key, locally generated PC key, and the captured device-information block `00 00 00 00 00 00 00 00 1B 80 B3 20 EF 00 EE FB`, adding corresponding bytes modulo 256. The captured capability response `00 11` selects mode-0 AES encryption. The only remaining per-installation selection is `[Test] DisableEncryption` from the adjacent `NsDEV.ini`; the actual PC key can be calculated locally. See [the Presto! PVR application analysis](PRESTO-PVR-APPLICATION-ANALYSIS-2026-11-29.md).
+The type-0x11 AES context derivation is now statically traced across the Presto! PVR application and KWorld driver. The driver mixes the AES-128 round-10 keys of the selected AP key, PC key, and captured device-information block `00 00 00 00 00 00 00 00 1B 80 B3 20 EF 00 EE FB`, adding corresponding bytes modulo 256. The captured capability response `00 11` selects mode-0 AES processing. The HPVR routine that generates the 16-byte PC key is also recovered, but it uses Windows-specific inputs (system-volume serial, processor fields and Windows ProductId). The formula is known; the corresponding values are not present in USBPcap, and an equivalent Linux-side source has not been established. The effective `[Test] DisableEncryption` value from `NsDEV.ini` is also absent from the supplied application bundle. Do not substitute Linux machine identifiers or choose an AP-key branch without evidence. See [the Presto! PVR application analysis](PRESTO-PVR-APPLICATION-ANALYSIS-2026-11-29.md).
 
 
 
@@ -86,7 +86,7 @@ The read-only capture inspector is `scripts/inspect_ub320i_capture.py`; it extra
 
 ## Evidence required
 
-A first Windows USBPcap recording has now been re-analyzed against the vendor driver. It confirms the alternate `0xC7` sync format, the failed `bRequest=0x02` capability check and selection of the AES packet path. The 16-byte stream discontinuity is identified. The captured `bRequest=0x13` initialization sequence exactly matches the driver's dynamic runtime-array loop. The dynamic AES context cannot yet be reproduced without the two property/configuration seed blocks. See [the 2026-11-29 analysis](USBPCAP-ANALYSIS-2026-11-29.md).
+A first Windows USBPcap recording has been re-analyzed against the vendor driver. It confirms the alternate `0xC7` sync format, the failed `bRequest=0x02` capability check and selection of the AES packet path. The 16-byte stream discontinuity is identified. The captured `bRequest=0x13` initialization sequence exactly matches the driver's dynamic runtime-array loop. The Presto! analysis identifies the two halves supplied through Kernel Streaming property ID 9 and recovers the PC-key-generation algorithm, but the capture does not contain the upper-layer property buffer or the Windows-specific local values used to create it. AP-key branch selection also depends on the absent `NsDEV.ini` setting. Therefore the exact per-installation stream context has not yet been reproduced or validated. See [the 2026-11-29 analysis](USBPCAP-ANALYSIS-2026-11-29.md) and [the Presto! analysis](PRESTO-PVR-APPLICATION-ANALYSIS-2026-11-29.md).
 
 For each control transfer, record:
 
