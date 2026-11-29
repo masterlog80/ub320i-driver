@@ -256,12 +256,12 @@ The x64 helper at VA `0x162C8` sends `bRequest=0x08` vendor IN requests and call
 
 The type-detection/initialization routine at VA `0x164DC` performs the register-2 read first, then invokes the nonzero mode. For device type `0x11`, it follows with an index-dependent three-step GPIO sequence:
 
-- Device index zero: `wValue=0xFFFF`, wait 50 ms; `wValue=0xFF00`, wait 50 ms; `wValue=0xFFFF`, wait 50 ms.
+- Device index zero on the captured type-`0x11` path: `wValue=0x10FF`, wait 50 ms; `wValue=0x1000`, wait 50 ms; `wValue=0x10FF`, wait 50 ms. The capture's one-byte GPIO replies are `F7`, `E7`, and `F7`.
 - Nonzero device index: `wValue=0x80FF`, wait 50 ms; `wValue=0x8000`, wait 50 ms; `wValue=0x80FF`, wait 50 ms.
 
 It then runs the `bRequest=0x02` capability probe (device index zero uses `wValue=0x095A`; nonzero uses `0x0900`), calls a secondary device-state helper, and performs further GPIO sequencing: mode zero (`0x0400`, 30 ms, `0xF000`); for index zero, `wValue=0x0808` followed by 200 ms; mode nonzero (`0x0C00`, 80 ms, `0xF4F4`, 100 ms); then mode zero again. Additional `0x0808`/1-second handling is conditional on device configuration bits.
 
-These are the exact request values and delays visible in the static x64 path. The driver uses `wValue` as a two-byte GPIO command, but the pin mapping, electrical polarity, and which transition is the physical reset edge are not established. Treat this as a recovered GPIO initialization sequence, not yet as a complete hardware reset specification. A separate helper at VA `0x13240` also issues `0xFBxx` GPIO commands under state-dependent conditions.
+These are the exact request values and delays visible in the static x64 path. The capture corroborates the index-zero `0x10FF/0x1000/0x10FF` replies (`F7/E7/F7`); the nonzero-index `0x80FF/0x8000/0x80FF` branch remains statically recovered but is not present in this capture. The driver uses `wValue` as a two-byte GPIO command, but the pin mapping, electrical polarity, and which transition is the physical reset edge are not established. Treat this as a recovered GPIO initialization sequence, not yet as a complete hardware reset specification. A separate helper at VA `0x13240` also issues `0xFBxx` GPIO commands under state-dependent conditions.
 
 ## Frequency selection and the 56-entry ISDB-T table
 
