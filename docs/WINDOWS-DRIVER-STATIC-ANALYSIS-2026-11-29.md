@@ -99,6 +99,31 @@ A simple independent SHA-256 calculation over each complete SYS file with only t
 
 The checked-in `firmware/ub320i.fw` still has no exact contiguous match in either loader SYS binary. The next static-analysis target is to trace where the 32-byte field is copied or consumed, and to identify the exact byte ranges passed to the SHA-256 update routine and final comparison. No driver was executed and no USB commands were sent.
 
+## AS11Loader driver model and firmware-download trigger
+
+Static disassembly of the x64 driver's entry and dispatch setup provides a more direct answer than looking for a user-mode IOCTL:
+
+- `DriverEntry` at `0x10308` assigns `DriverUnload` to `0x1047C`.
+- It installs `AddDevice` at `DriverObject->DriverExtension->AddDevice` (`0x1119C`).
+- It installs the power IRP handler at `MajorFunction[IRP_MJ_POWER]` (`0x1196C`).
+- It installs the PnP IRP handler at `MajorFunction[IRP_MJ_PNP]` (`0x10488`).
+- The entry routine does not assign a custom `IRP_MJ_DEVICE_CONTROL` handler. The loader is therefore structured as a PnP device/filter driver, not as a conventional user-facing IOCTL device interface.
+
+The `AddDevice` routine calls `IoCreateDevice` with a `0x4240`-byte device extension and attaches the created device object to the existing device stack using `IoAttachDeviceToDeviceStack`. This confirms the filter-driver model.
+
+The PnP handler contains the firmware-download sequence. In the x64 disassembly, after preparing the request/device state, it calls the file-validation/parser routine at `0x115C4`, then calls the USB-transfer helper at `0x11068` four times. The request structures set:
+
+| Segment | USB `bRequest` | `wValue` | Length |
+|---|---:|---:|---:|
+| 1 | `0xAB` | `0x0000` | `0x0C00` |
+| 2 | `0xAB` | `0x2000` | `0x0400` |
+| 3 | `0xAB` | `0x2800` | `0x1000` |
+| 4 | `0xAC` | `0x3800` | `0x0800` |
+
+This independently ties the PnP start path in the original x64 loader to the four-segment transfer layout already observed in the USB capture. The `wIndex` value is loaded from a global word at `0x172C0`; its runtime value should be confirmed against the captured `0x55DC` before treating that constant as universal. The transfer helper builds/sends the vendor request through the USB stack; no user-mode IOCTL protocol is required to explain this loader path.
+
+**Practical consequence:** stop searching for a public `AS11Loader` IOCTL as the primary firmware interface. The next reverse-engineering target is the PnP start path's file parser/validation routine and the `0x11068` USB-transfer helper, including its exact setup-packet fields, buffer source, completion/status handling, and failure path. This is static disassembly evidence; no driver was executed and no USB commands were sent.
+
 ## What this package adds to the reverse-engineering plan
 
 1. **Trace the loader driver interface.** Reverse engineer `AS11Loader.sys` dispatch routines and the IOCTL values/buffer layouts used to submit firmware data. Correlate these with the already observed vendor control transfers `0xAB` and `0xAC`.
