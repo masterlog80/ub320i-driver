@@ -212,13 +212,13 @@ ub320i-driver/
 
 ## Presto! PVR key derivation research
 
-The installed Presto! PVR 8.21.00 binaries identify the property-ID-9 application path. The driver mixes AES-128 final round keys derived from the selected AP key, the HPVR-generated PC key, and the device identity block from the existing capture. The device block and mode-0 packet-AES path are resolved; only the local `NsDEV.ini` `[Test] DisableEncryption` selection remains unknown. See [the application analysis](docs/PRESTO-PVR-APPLICATION-ANALYSIS-2026-11-29.md) and [the property-ID-9 analysis](docs/KS-PROPERTY-ID-9-AES-ANALYSIS-2026-11-29.md).
+The installed Presto! PVR 8.21.00 binaries identify the property-ID-9 application path. The driver mixes AES-128 final round keys derived from the selected AP key, the HPVR-generated PC key, and the device identity block from the existing capture. The device block and mode-0 packet-AES path are resolved; only the local `NsDEV.ini` `[Test] DisableEncryption` selection remains unknown. The DLL passes the relative filename `NsDEV.ini` to `GetPrivateProfileIntA`, so Windows resolves it against HPVR's process current working directory (typically its shortcut Start-in directory). See [the application analysis](docs/PRESTO-PVR-APPLICATION-ANALYSIS-2026-11-29.md) and [the property-ID-9 analysis](docs/KS-PROPERTY-ID-9-AES-ANALYSIS-2026-11-29.md).
 
 ## Current acceptance criteria
 
 The next steps should be evidence-driven and independently verifiable:
 
-1. Identify the Windows Kernel Streaming property-set caller and obtain the 32-byte property-ID-9 payload (two 16-byte blocks) and associated device-state fields used by the AES derivation helper.
+1. Determine the effective `NsDEV.ini` `[Test] DisableEncryption` setting for the HPVR process working directory, derive the HPVR PC key locally without disclosing machine identifiers, and verify the AP/PC/device three-round-key AES seed.
 2. Apply the verified packet transform and validate adaptation fields, continuity counters, PAT/PMT and PES data on the resulting stream.
 3. Determine the device-side meaning of the mode-4 `bRequest=0x14` operation and correlate it with the neighboring bridge/tuner-control transactions; its captured `wIndex=1` setup field is now explained by the caller-buffer copy.
 4. Confirm the I²C-gate and tuner selector 5/6/7 operations on the wire.
