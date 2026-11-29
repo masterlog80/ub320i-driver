@@ -59,6 +59,6 @@ The Ubuntu VM is suitable for subsequent development:
 - Matching kernel headers/build tree are installed.
 - USB passthrough works and the cold device is visible.
 
-The next step is a **read-only USB descriptor probe** using the repository's `ub320i_probe.py` and PyUSB. This will record configuration, interface and endpoint descriptors without claiming interfaces or sending vendor requests.
+At the time of this inventory, the next planned action was a **read-only USB descriptor probe** using the repository's `ub320i_probe.py` and PyUSB. That was a planning note for the 2026-11-29 snapshot, not the current implementation direction.
 
-Do not load a generic tuner module expecting it to bind to this unknown device. Do not upload firmware yet: first capture the cold-device descriptors, then separately review firmware-image provenance and the firmware transfer procedure. The old `0x90`/`0x91` operational prototype remains disabled.
+The project has since moved to a kernel-driver-first sequence. The verified cold-device firmware-loader implementation is tracked separately in draft PR #8; it must be compiled against this VM's exact `6.8.0-151-generic` headers and reviewed before a deliberate firmware-upload test. No successful Linux firmware upload is claimed by this inventory. The old `0x90`/`0x91` operational prototype remains disabled.
