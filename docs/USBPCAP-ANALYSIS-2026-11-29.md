@@ -50,6 +50,14 @@ Endpoint `0x82` is therefore confirmed by the warm configuration descriptor as b
 
 A vendor request `bRequest=0x0C` also returns 58 bytes containing the ASCII identity text `KWorld ISDB-T UB320-i`.
 
+## Driver binary associated with the capture
+
+The user checked the Windows installation after the capture. The service `KWORLDUSBDTV_DM011` points to `C:\\Windows\\system32\\Drivers\\KWORLD_UB320i.sys`, and the file reports version `1.07.06.14`, length 107,136 bytes. The supplied vendor ZIP is named for package version `1.09.10.26`, and its x64 INF has `DriverVer=10/26/2009,1.09.10.26`, but the x64 `KWORLD_UB320i.sys` inside that same ZIP also embeds FileVersion/ProductVersion `1.07.06.14` and is 107,136 bytes. Thus the package-label difference does **not** establish that the captured host used a different SYS version. Its state was `Stopped` and start mode `Manual` at the time of the later query; that does not establish the state at capture time.
+
+The user did not include the `Get-FileHash` result. The x64 vendor-ZIP SYS hash is `c6c7d0dab199d19ed77a6ab54469eeeae124de322456e81f69c977fefc8ee9d8`. Until the installed file hash is compared, binary identity is strongly suggested by size and version metadata but not yet proven.
+
+The `bRequest=0x14` discrepancy remains unresolved: all 22 captured transfers have `wIndex=1`, while the single statically identified x64 builder in this vendor SYS sets both `wIndex` bytes to zero before the common URB helper copies them. Do not attribute the discrepancy to the package version string.
+
 ## USB setup-packet observations
 
 For the warm device, 464 vendor-device control setup packets were captured. All use `bmRequestType=0xC0` (device-to-host, vendor, device recipient); all corresponding control completions have status zero. The Windows USBPcap URB function field is `0x0017` for these vendor control requests.
@@ -85,7 +93,7 @@ The `0x06` / `0x07` positions agree with the static vendor driver's one-byte pip
 
 ### Correction to the earlier static note for request 0x14
 
-The x64 and x86 vendor BDA binaries both contain a `bRequest=0x14` builder that sets `wIndex=0x0000`. This capture instead consistently shows `wIndex=0x0001` for its 22 observed calls, alongside `wValue=0x02EE` and `wLength=2`. The capture therefore does not match that static builder as currently understood. Do not implement either index value until the exact source path/version is identified.
+The supplied x64 vendor BDA binary's `bRequest=0x14` builder at VA `0x15E78` sets `wIndex=0x0000`. This capture instead consistently shows `wIndex=0x0001` for its 22 observed calls, alongside `wValue=0x02EE` and `wLength=2`. The installed driver file reports embedded FileVersion `1.07.06.14`, which matches the embedded version resource of the supplied x64 SYS despite the ZIP/INF package label `1.09.10.26`. The installed file has the same size (107,136 bytes), but its SHA-256 was not included in the user's output, so byte identity is not yet confirmed. Do not attribute the request discrepancy to the INF/package version label; keep its source/path unresolved.
 
 ### The bRequest=0x13 sequence
 
