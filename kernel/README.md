@@ -37,6 +37,10 @@ sudo apt install build-essential linux-headers-$(uname -r)
 make
 ```
 
+The current source has also passed a preliminary `W=1` module build against
+Linux 6.12.107 headers. It has **not** yet been built against the target
+Ubuntu 24.04.5 kernel (6.8.0-151-generic) or tested with the physical tuner.
+
 ## Install
 
 From this directory:
