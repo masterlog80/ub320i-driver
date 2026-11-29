@@ -60,7 +60,7 @@ The address is preserved as the vendor driver's encoded address byte; this note 
 - The KWorld static call chain and capture establish the exact USB setup packet and caller-provided fields.
 - The external implementation strongly corroborates that the same ASV5211 request format means I²C write without STOP.
 - The UB320-i's electrical I²C transaction and downstream device acknowledgement have not been observed independently.
-- This does not establish that KWorld `bRequest=0x03` has the same data packing. Its KWorld helper has a different recovered buffer/index construction and must be analyzed separately.
+- A subsequent direct disassembly and full-capture review established the companion standard-write request `0x03`, including its `wIndex` data packing; see [I²C read/write reconstruction](I2C-READ-WRITE-RECONSTRUCTION-2026-11-30.md).
 - This does not yet map the tuner selector 5/6/7 calls onto `0x14`; their arguments and surrounding gate sequence need their own call-site correlation.
 - A successful USB control completion is not, by itself, proof that the downstream tuner accepted a write.
 
