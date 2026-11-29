@@ -31,6 +31,8 @@ USB identifiers and descriptors are useful for identifying the device. They do n
 
 The next evidence milestone is a Windows USBPcap recording from cold plug-in through successful reception and application shutdown. See [the Windows capture guide](docs/WINDOWS-USBCAP-CAPTURE.md).
 
+The original Windows-driver reference path is retained under `driver/Windows/`. Note that the checked-in ZIP is only a 2-byte CRLF placeholder, not a usable driver archive; see [the Windows reference note](driver/Windows/README.md).
+
 ## Operational protocol findings
 
 The following request families were reported from direct UB320-i hardware investigation. These are **request identifiers and high-level roles only**, not complete USB command definitions.
@@ -180,7 +182,10 @@ ub320i-driver/
 ├── load_firmware.py
 ├── ub320i_probe.py
 ├── driver/
-│   └── 90-ub320i.rules
+│   ├── 90-ub320i.rules
+│   └── Windows/
+│       ├── README.md
+│       └── Driver_UB320i_V1.09.10.26.091026.zip
 ├── rules/
 │   └── 99-ub320i.rules
 └── research/
@@ -211,4 +216,4 @@ A successful firmware upload, descriptor enumeration, frontend registration or m
 
 - Repository support code follows the repository license.
 - The firmware image is third-party material; the repository license does not grant redistribution rights.
-- Vendor Windows binaries are proprietary and are not included in this repository.
+- Vendor Windows binaries are proprietary and are not included as a usable package. The original ZIP path is retained as a 2-byte placeholder for reference only; see `driver/Windows/README.md`.
