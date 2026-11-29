@@ -192,7 +192,7 @@ The request-builder routines provide more precise fields than the earlier reques
 | `0x05` | `0x11990` | Paired bridge-register family; `wValue` includes an address/direction bit; `wIndex=0`; used by a helper that iterates over two-byte register/value entries. Exact semantic direction still needs correlation. |
 | `0x06`, `0x07` | `0x112A4`, `0x11304` | One-byte vendor IN requests; `wValue` comes from a caller argument and `wIndex=0`. The capture's zero-valued `wValue` start/stop calls fit these builders. |
 | `0x08` | `0x11364` | One-byte vendor IN request; `wValue` is assembled from two caller bytes; the returned byte is cached in device state. |
-| `0x13` | `0x11B88` | One-byte vendor IN request; `wValue=(high byte << 8) | low byte`; `wIndex=0`. This packing matches the shape of the captured 16-bit value sequence, but register/value byte roles are not yet proven. |
+| `0x13` | `0x11B88` | One-byte vendor IN request; `wValue=(high byte << 8) | low byte`; `wIndex=0`. The captured 16-entry initialization array plus four repeated `391E` requests match the vendor routine's dynamic per-device byte array exactly. |
 | `0x14` | `0x15E78` mode 4 | Generic vendor IN request; `wValue=(high byte << 8) | low byte`; the x64 builder sets `wIndex=0`, uses a two-second timeout, and transfers `1+payload length` bytes. **Both x64 and x86 builders set `wIndex=0`, while the capture's repeated `0x14` packets have `wIndex=1`**, so the captured path is not fully reconciled with either architecture's builder. |
 | `0x17` | `0x1179C` | Register-read helper: `wValue` is the one-byte register selector, `wIndex=0`, `wLength=1+requested data length`, one-second timeout. The helper drops the first response byte and copies the rest to the caller. |
 | `0x18` | `0x11854` | Fixed `wValue=1`, `wIndex=0`, two-byte vendor IN request; checks the first response byte for `1`. |
@@ -230,6 +230,18 @@ The x64 frequency-selection routine at VA `0x1A78C` scans a 56-record table in `
 The routine accepts a requested frequency within `±1000 kHz` of a table center. It loads the two channel-specific bytes and calls a shared helper three times with register selectors `5`, `6`, and `7`: selector 5 receives constant `0x70`; selectors 6 and 7 receive the two bytes from the selected channel record. The extracted table is preserved in [TUNER-CHANNEL-TABLE-2026-11-29.md](TUNER-CHANNEL-TABLE-2026-11-29.md).
 
 This strongly supports a three-register tuner programming sequence and recovers the exact channel lookup values. However, the common vendor-control helper is IN-direction, and the `0x14` `wIndex` mismatch above remains unresolved. Treat the table values and helper arguments as static facts; do not yet assume they are transmitted as a conventional I²C OUT payload. The gate/open/close operation and actual on-wire write serialization still need to be reconciled with the capture.
+
+## Dynamic AES inputs: Kernel Streaming property path
+
+Further tracing of the caller chain identifies where the packet-AES derivation inputs enter the driver:
+
+- The property-dispatch routine at VA `0x15700` reads a property identifier from the KS property request structure at offset `+0x10`.
+- Property ID `9` takes a 32-byte input buffer. The handler passes the first 16 bytes and the second 16 bytes separately into the validator at VA `0x18EE8`.
+- The validator checks the two supplied blocks against its challenge/validation state and, on the accepted path, calls the dynamic key-derivation routine at VA `0x18AD0`.
+- The 32-byte property input is not a USB control-transfer payload: it is an upper-layer Windows Kernel Streaming/BDA property request handled within the driver stack. USBPcap therefore does not capture the property buffer itself.
+- The derivation helper combines those two property blocks with device-state bytes `+0x611`, `+0x5E3`, `+0x5E5` and fixed `EF 00 EE FB`, producing the seed at `+0x17E9F` and the two AES contexts used by packet processing.
+
+This narrows the remaining AES-key recovery task substantially: identify the caller/application that sends KS property ID 9 and obtain the 32-byte property value (or instrument the property boundary in an authorized Windows test environment). The uploaded USBPcap capture cannot supply this value because it records the USB bus, not the upper-layer KS property request. No additional USB capture is required for this particular missing input.
 
 ## Bulk-stream URBs, TS framing and conditional AES transform
 
@@ -287,7 +299,7 @@ The former `scripts/transform_ub320i_stream.py` prototype has been removed becau
 
 ## What this package adds to the reverse-engineering plan
 
-1. **Recover the dynamic packet-AES inputs.** Trace the configuration/property path that supplies the two 16-byte source blocks to VA `0x18AD0`, plus the device-state fields, and reconstruct the actual contexts at `+0x46ED4`/`+0x47104`. The USBPcap capture confirms the AES branch but does not expose those primary inputs directly.
+1. **Recover the dynamic packet-AES inputs.** Obtain the 32-byte payload passed through KS property ID 9 (two 16-byte blocks) and reconstruct the contexts at `+0x46ED4`/`+0x47104`. The USBPcap capture confirms the AES branch but cannot contain this upper-layer property buffer.
 2. **Validate decoded transport packets.** After recovering the exact AES context and applying the vendor packet routine, verify sync, adaptation-field lengths, continuity counters, PAT/PMT and PES structure. Current alignment/header checks are not sufficient to claim a valid TS.
 3. **Resolve the `bRequest=0x14` discrepancy.** Both x86 and x64 binaries in this package set `wIndex=0`, while all 22 captured calls set `wIndex=1`; identify the actually installed Windows driver or alternate call path.
 4. **Finish tuner-control correlation.** The captured `bRequest=0x13` sequence matches the dynamic runtime array in the vendor routine; continue tracing the gate and selector 5/6/7 operations to determine exact hardware serialization.
