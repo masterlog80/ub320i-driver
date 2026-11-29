@@ -210,6 +210,10 @@ ub320i-driver/
         └── ub320i_explore.py.txt
 ~~~
 
+## Presto! PVR key derivation research
+
+The installed Presto! PVR 8.21.00 binaries identify the property-ID-9 application path. The driver mixes AES-128 final round keys derived from the selected AP key, the HPVR-generated PC key, and the device identity block from the existing capture. The device block and mode-0 packet-AES path are resolved; only the local `NsDEV.ini` `[Test] DisableEncryption` selection remains unknown. See [the application analysis](docs/PRESTO-PVR-APPLICATION-ANALYSIS-2026-11-29.md) and [the property-ID-9 analysis](docs/KS-PROPERTY-ID-9-AES-ANALYSIS-2026-11-29.md).
+
 ## Current acceptance criteria
 
 The next steps should be evidence-driven and independently verifiable:
