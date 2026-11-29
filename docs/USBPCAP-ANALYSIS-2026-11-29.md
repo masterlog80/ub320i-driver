@@ -151,3 +151,6 @@ Still unproven:
 - The exact decoded endpoint `0x81` packet bytes after dynamic AES processing and complete TS validation.
 
 The raw capture remains outside the repository. Preserve the user's original `.pcapng` as the source evidence; this document is a derived summary only.
+
+
+The packet-AES input contract is now traced to Kernel Streaming property ID 9 (32 bytes, split into two 16-byte blocks); see [the property-ID-9 analysis](KS-PROPERTY-ID-9-AES-ANALYSIS-2026-11-29.md). The user-mode property buffer is above the USB capture layer and is not contained in this PCAPNG.
