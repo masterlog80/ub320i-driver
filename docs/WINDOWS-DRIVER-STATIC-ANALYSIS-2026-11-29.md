@@ -97,32 +97,95 @@ Further x64 disassembly and byte inspection establish:
 
 A simple independent SHA-256 calculation over each complete SYS file with only the 32-byte post-marker field zeroed does **not** match the 32-byte value stored after the marker. Therefore, do not label that field as a verified whole-file SHA-256 digest. The hash scope, any additional normalization/input, and whether this is an integrity check or another record field remain unresolved. The marker-plus-32-byte layout is evidence of a structured record, not proof that it contains firmware bytes.
 
-The checked-in `firmware/ub320i.fw` still has no exact contiguous match in either loader SYS binary. The next static-analysis target is to trace where the 32-byte field is copied or consumed, and to identify the exact byte ranges passed to the SHA-256 update routine and final comparison. No driver was executed and no USB commands were sent.
+The checked-in `firmware/ub320i.fw` is not stored as a contiguous plaintext range in either loader binary. The loader has a separate encoded 16 KiB firmware region, recovered below. The marker's 32-byte field and SHA-256-like file-validation path remain a separate unresolved integrity mechanism; they are not required to recover the embedded firmware payload.
 
-## AS11Loader driver model and firmware-download trigger
+## AS11Loader driver model, firmware recovery and USB transfer path
 
-Static disassembly of the x64 driver's entry and dispatch setup provides a more direct answer than looking for a user-mode IOCTL:
+### Driver lifecycle
+
+Static disassembly of the x64 driver's entry and dispatch setup shows:
 
 - `DriverEntry` at `0x10308` assigns `DriverUnload` to `0x1047C`.
 - It installs `AddDevice` at `DriverObject->DriverExtension->AddDevice` (`0x1119C`).
 - It installs the power IRP handler at `MajorFunction[IRP_MJ_POWER]` (`0x1196C`).
 - It installs the PnP IRP handler at `MajorFunction[IRP_MJ_PNP]` (`0x10488`).
-- The entry routine does not assign a custom `IRP_MJ_DEVICE_CONTROL` handler. The loader is therefore structured as a PnP device/filter driver, not as a conventional user-facing IOCTL device interface.
+- It does not install a custom `IRP_MJ_DEVICE_CONTROL` handler. The loader is a PnP filter driver, not a conventional user-facing IOCTL device interface.
+- `AddDevice` calls `IoCreateDevice` with a `0x4240`-byte device extension and attaches it to the existing device stack using `IoAttachDeviceToDeviceStack`.
 
-The `AddDevice` routine calls `IoCreateDevice` with a `0x4240`-byte device extension and attaches the created device object to the existing device stack using `IoAttachDeviceToDeviceStack`. This confirms the filter-driver model.
+The PnP start path reads and processes the driver's own `ImagePath`. The user's read-only Windows registry query confirmed `AS11Loader` is the installed demand-start service and its `ImagePath` is `\\SystemRoot\\System32\\Drivers\\AS11Loader.sys`. The separate `AsicenUSBLoader` key contains only `DebugLevel=1` and `TrapEnable=0`; it is not an installed service.
 
-The PnP handler contains the firmware-download sequence. In the x64 disassembly, after preparing the request/device state, it calls the file-validation/parser routine at `0x115C4`, then calls the USB-transfer helper at `0x11068` four times. The request structures set:
+### Embedded firmware payload: recovered and verified
 
-| Segment | USB `bRequest` | `wValue` | Length |
-|---|---:|---:|---:|
-| 1 | `0xAB` | `0x0000` | `0x0C00` |
-| 2 | `0xAB` | `0x2000` | `0x0400` |
-| 3 | `0xAB` | `0x2800` | `0x1000` |
-| 4 | `0xAC` | `0x3800` | `0x0800` |
+The 16 KiB firmware is embedded in the `.data` section as an encoded 16 KiB blob. Static disassembly shows the PnP path processes it in 16-byte blocks:
 
-This independently ties the PnP start path in the original x64 loader to the four-segment transfer layout already observed in the USB capture. The `wIndex` value is loaded from a global word at `0x172C0`; its runtime value should be confirmed against the captured `0x55DC` before treating that constant as universal. The transfer helper builds/sends the vendor request through the USB stack; no user-mode IOCTL protocol is required to explain this loader path.
+1. Read 16 bytes from the embedded data range.
+2. Subtract one from each byte modulo 256.
+3. Apply AES-128 block decryption using the loader's expanded key schedule.
+4. Write the 16-byte result into the device-extension staging buffer.
+5. Repeat for all 1,024 blocks.
 
-**Practical consequence:** stop searching for a public `AS11Loader` IOCTL as the primary firmware interface. The next reverse-engineering target is the PnP start path's file parser/validation routine and the `0x11068` USB-transfer helper, including its exact setup-packet fields, buffer source, completion/status handling, and failure path. This is static disassembly evidence; no driver was executed and no USB commands were sent.
+The x64 image uses:
+
+- Payload file offset: `0x72D0` (length `0x4000`).
+- Adjacent global `wIndex` word at file offset `0x72C0`: little-endian `0x55DC`.
+- AES-128 key: `277883a707d748ed8e12abfb89ccbd77`.
+- Cipher mode: AES-128-ECB, one independent 16-byte block per iteration.
+
+The x86 image contains the same complete encoded 16 KiB blob byte-for-byte at file offset `0x55D8`; its adjacent `wIndex` word is at `0x55D0`. Both architecture variants decrypt to the same 16,384-byte firmware image.
+
+**Verification result:** the recovered firmware SHA-256 is:
+
+```
+46d0b61554f436516445a8aafbc7114de434cc7d13a8bc964cb870d68c090967
+```
+
+This exactly matches the SHA-256 previously measured by the user for the checked-in `firmware/ub320i.fw`. The image provenance against this original vendor package is therefore verified by a reproducible cryptographic digest match. The extracted bytes also begin with 8051-like code/data patterns, consistent with a device firmware image, but the SHA-256 match is the decisive evidence.
+
+A safe offline extractor has been added as `scripts/extract_firmware.py`. It supports both x86 and x64 `AS11Loader.sys`, validates the PE architecture, `.data` bounds, encoded prefix and adjacent `wIndex`, decrypts the payload, and refuses to write output unless the expected SHA-256 matches. It requires Python's `cryptography` package. It does not access USB or load any driver.
+
+### USB transfer helper and exact request construction
+
+The PnP path calls the helper at `0x11068` four times after decrypting the complete firmware into the device-extension staging buffer.
+
+The helper constructs an `URB_FUNCTION_VENDOR_DEVICE` request:
+
+- URB length: `0x88`.
+- URB function: `0x17` (Windows URB function; **not** the USB setup packet's `bRequest`).
+- Transfer-buffer length: the segment length passed by the caller.
+- Transfer-buffer pointer: staging-buffer base plus `wValue`.
+- USB setup `bRequest`: the segment's `0xAB` or `0xAC`.
+- USB setup `wValue`: the segment offset.
+- USB setup `wIndex`: the global word `0x55DC`.
+
+The helper submits the URB down the USB device stack with internal IOCTL `0x220003` (`IOCTL_INTERNAL_USB_SUBMIT_URB`). It waits on a kernel event if the IRP is pending and returns the URB status. The existing USBPcap capture's vendor OUT setup packets corroborate `bmRequestType=0x40` and the request/value/index fields.
+
+| Segment | USB `bRequest` | `wValue` / firmware offset | Length | `wIndex` |
+|---:|---:|---:|---:|---:|
+| 1 | `0xAB` | `0x0000` | `0x0C00` | `0x55DC` |
+| 2 | `0xAB` | `0x2000` | `0x0400` | `0x55DC` |
+| 3 | `0xAB` | `0x2800` | `0x1000` | `0x55DC` |
+| 4 | `0xAC` | `0x3800` | `0x0800` | `0x55DC` |
+
+These four transfers total 10,240 bytes. They are deliberately non-contiguous slices of the 16 KiB decoded image; do not replace them with a single contiguous 16 KiB transfer. In the disassembly, the caller propagates the return value of the final segment; the return values from the first three helper calls are not visibly checked at those call sites.
+
+The PnP path therefore explains both the original firmware blob and the four successful Windows USB OUT transfers. The previous assumption that the image was absent from the vendor package was incorrect: it was present in encoded form.
+
+### Reproducing the extraction
+
+From the repository root on Ubuntu:
+
+```bash
+sudo apt install unzip python3-cryptography
+unzip -p driver/Windows/Driver_UB320i_V1.09.10.26.091026.zip \
+  Data/x64/AS11Loader.sys > /tmp/AS11Loader.sys
+python3 scripts/extract_firmware.py /tmp/AS11Loader.sys \
+  --output /tmp/ub320i-recovered.fw
+sha256sum /tmp/ub320i-recovered.fw
+```
+
+Expected SHA-256: `46d0b61554f436516445a8aafbc7114de434cc7d13a8bc964cb870d68c090967`.
+
+Use `Data/x86/AS11Loader.sys` instead to verify the x86 variant. No driver install, firmware upload or USB request is part of this extraction procedure.
 
 ## What this package adds to the reverse-engineering plan
 
@@ -134,4 +197,4 @@ This independently ties the PnP start path in the original x64 loader to the fou
 
 ## Safety boundary
 
-No binaries were executed and no experimental USB requests were sent. Keep the tuner in its current bootloader state until the firmware image and loader request path are independently verified. The old `0x90/0x91` prototype remains retired and must not be used.
+No binaries were executed and no experimental USB requests were sent. Firmware recovery and the transfer helper were analyzed entirely offline. The image hash and vendor transfer sequence are now verified; Linux-side upload and subsequent device operation remain untested. The old `0x90/0x91` prototype remains retired and must not be used.
