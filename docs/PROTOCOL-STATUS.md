@@ -73,7 +73,7 @@ For device type `0x11`, the `bRequest=0x02` capability probe controls the transf
 
 - Probe success sets `+0x4736A=1`; the packet routine copies 188-byte packets unchanged.
 - Probe failure leaves the flag zero; the driver can normalize `0xC7` sync markers and apply the AES-128 path.
-- The AES-128 key used by that path is `151c1c0a5b616f1aad6046f2d50391c7` (first 16 bytes of the constant at VA `0x289C0`). The driver preserves bytes 0–6 and processes twelve 16-byte blocks at 15-byte strides, with one-byte overlap between blocks.
+- The active AES key is dynamically derived, not the first 16 bytes of the static constant at VA `0x289C0`. The driver takes two 16-byte blocks from a 32-byte Kernel Streaming property-ID-9 input, combines them with device-state bytes and fixed `EF 00 EE FB` via helper VA `0x18AD0`, and builds contexts at `+0x46ED4` and `+0x47104`. The USBPcap capture cannot contain this upper-layer property buffer. The packet routine preserves bytes 0–6 and processes twelve 16-byte blocks at 15-byte strides, with one-byte overlap between blocks.
 
 The read-only capture inspector is `scripts/inspect_ub320i_capture.py`; it extracts the endpoint `0x81` payload, identifies the single 16-byte discontinuity, and writes raw and sync-normalized diagnostic files. It does not decrypt packets. The packet AES context is dynamically derived from two 16-byte configuration/property inputs that are not carried as direct payloads in the capture, plus device-state bytes; the static data constant is not the active packet key. See [Windows driver static analysis](WINDOWS-DRIVER-STATIC-ANALYSIS-2026-11-29.md).
 
