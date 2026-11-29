@@ -45,13 +45,13 @@ The x64 vendor BDA driver now provides additional static details for several req
 | `0x04`, `0x05` | Bridge-register family |
 | `0x06`, `0x07` | Pipe start/stop, one-byte response |
 | `0x13` | Initialization parameter operation; captured 16-entry sequence and four repeated `391E` calls exactly match the vendor's dynamic runtime array |
-| `0x14` | Generic vendor IN operation; static/capture `wIndex` mismatch remains unresolved |
+| `0x14` | Generic vendor IN operation; mode-4 builder copies caller byte `0x01` into `wIndex`, matching the captured `wIndex=1` |
 
-Other commands exist and have not been fully catalogued. The captured `0x13` runtime initialization array matches the vendor's dynamic sequence. The `0x14` discrepancy remains: capture `wIndex=1`, supplied x86/x64 driver builders `wIndex=0`. Direction, payload encoding, response semantics and ordering must be established before implementation.
+Other commands exist and have not been fully catalogued. The captured `0x13` runtime initialization array matches the vendor's dynamic sequence. The `0x14` setup fields are now explained: its mode-4 builder initially clears `wIndex` but then copies one caller byte (`0x01`) into the low index byte, producing captured `wIndex=1`. Hardware-side semantics and ordering still need to be established before implementation.
 
 ### Important distinction in the Windows disassembly notes
 
-The Windows BDA driver uses URB function `0x17` (`URB_FUNCTION_VENDOR_DEVICE`) for vendor control transfers; this is not the USB setup packet's `bRequest`. The x64 `bRequest=0x14` builder in the supplied SYS writes `wIndex=0`, while the capture has 22 such requests with `wIndex=1`. The installed SYS reports FileVersion `1.07.06.14`, which matches the embedded SYS version resource in the package labelled `1.09.10.26`; the installed file is also 107,136 bytes, matching the package's x64 SYS. Its exact hash has not yet been supplied, so identity is not confirmed. The request discrepancy remains open and is not explained by package-version naming. The same driver uses `bRequest=0x17` for a register-read helper.
+The Windows BDA driver uses URB function `0x17` (`URB_FUNCTION_VENDOR_DEVICE`) for vendor control transfers; this is not the USB setup packet's `bRequest`. The x64 `bRequest=0x14` builder first clears `wIndex`, then copies caller data starting at the low index byte. In the captured mode-4 path, caller routine `0x1A8E8` supplies a one-byte buffer containing `0x01`, giving `wValue=0x02EE`, `wIndex=0x0001`, and `wLength=2`; the x86 builder has the same layout. The installed SYS hash (`c6c7d0dab199d19ed77a6ab54469eeeae124de322456e81f69c977fefc8ee9d8`) exactly matches the package x64 SYS. The same driver uses `bRequest=0x17` for a register-read helper.
 
 See [protocol status](docs/PROTOCOL-STATUS.md) for the evidence boundary and unresolved details.
 
@@ -216,7 +216,7 @@ The next steps should be evidence-driven and independently verifiable:
 
 1. Identify the Windows Kernel Streaming property-set caller and obtain the 32-byte property-ID-9 payload (two 16-byte blocks) and associated device-state fields used by the AES derivation helper.
 2. Apply the verified packet transform and validate adaptation fields, continuity counters, PAT/PMT and PES data on the resulting stream.
-3. Compare the installed `KWORLD_UB320i.sys` SHA-256 with the package x64 SYS hash (`c6c7d0dab199d19ed77a6ab54469eeeae124de322456e81f69c977fefc8ee9d8`), then determine why the 22 captured `bRequest=0x14` packets use `wIndex=1` although the static builder writes zero.
+3. Determine the device-side meaning of the mode-4 `bRequest=0x14` operation and correlate it with the neighboring bridge/tuner-control transactions; its captured `wIndex=1` setup field is now explained by the caller-buffer copy.
 4. Confirm the I²C-gate and tuner selector 5/6/7 operations on the wire.
 5. Complete the GPIO pin/polarity/reset and retry interpretation.
 6. Establish pipe/PID mapping and then implement/test the Linux userspace path before DVB kernel integration.
