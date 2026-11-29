@@ -23,13 +23,13 @@ The following roles were reported from direct UB320-i hardware investigation:
 | `0x04`, `0x05` | Bridge-register family | Vendor IN; `wValue` includes address/direction bits and response handling differs between the pair. Exact register semantics remain incomplete. |
 | `0x06`, `0x07` | Pipe start/stop | Vendor IN, `wIndex=0`, one-byte response; captured zero-valued start and teardown requests fit the builders. Pipe/PID mapping remains unknown. |
 | `0x13` | 16-bit parameter/register operation | Vendor IN; `wValue=(high byte << 8) | low byte`, `wIndex=0`, one-byte response. The capture's 16-entry initialization sequence exactly matches the vendor routine's bit-reversed low-byte order and dynamic per-device high-byte array; the four final `0x391E` repeats also match. |
-| `0x14` | Generic control operation | x64 static builder uses vendor IN, `wValue=(opcode << 8) | register`, `wIndex=0`, two-second timeout. Capture has `wIndex=1`, so the observed path is not yet reconciled. |
+| `0x14` | Generic control operation | x64 static builder at VA `0x15E78` uses vendor IN, `wValue=(opcode << 8) | register`, and hard-codes `wIndex=0`; the shared helper copies that value unchanged. Capture has `wIndex=1`; the installed file's version/size match the supplied package SYS metadata, but byte identity is pending SHA-256 comparison. |
 
 Other command IDs exist and are not fully catalogued. Do not send arbitrary values to unknown requests.
 
 ## Windows URB observation: keep two fields distinct
 
-The original loader and the operational BDA driver both use Windows URB function `0x17` (`URB_FUNCTION_VENDOR_DEVICE`); this is not the USB setup packet's `bRequest`. The operational BDA driver's shared x64 helper sets `TransferFlags=1` (vendor IN). Its static `bRequest=0x14` builder uses `wValue=(opcode << 8) | register` and `wIndex=0`, but the captured `bRequest=0x14` packets have `wIndex=1`. This discrepancy is still open and must be resolved before implementing the request. See [the Windows driver static analysis](WINDOWS-DRIVER-STATIC-ANALYSIS-2026-11-29.md).
+The original loader and the operational BDA driver both use Windows URB function `0x17` (`URB_FUNCTION_VENDOR_DEVICE`); this is not the USB setup packet's `bRequest`. The operational BDA driver's shared x64 helper sets `TransferFlags=1` (vendor IN). Its single statically identified `bRequest=0x14` builder at VA `0x15E78` writes `wValue=(opcode << 8) | register` and hard-codes `wIndex=0`; the helper at VA `0x10FC0` copies the two index bytes unchanged. The capture has 22 such requests with `wIndex=1`. The installed SYS reports embedded FileVersion `1.07.06.14` and length 107,136 bytes, matching the SYS version resource and size from the ZIP labelled `1.09.10.26`; exact byte identity awaits SHA-256. The package-label difference does not explain the request discrepancy. See [the Windows driver static analysis](WINDOWS-DRIVER-STATIC-ANALYSIS-2026-11-29.md).
 
 ## Startup
 
