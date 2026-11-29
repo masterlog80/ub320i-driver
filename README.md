@@ -194,8 +194,7 @@ ub320i-driver/
 ├── load_firmware.py
 ├── scripts/
 │   ├── extract_firmware.py
-│   ├── inspect_ub320i_capture.py
-│   └── ubuntu-dvb-check.sh
+│   └── inspect_ub320i_capture.py
 ├── ub320i_probe.py
 ├── driver/
 │   ├── 90-ub320i.rules
