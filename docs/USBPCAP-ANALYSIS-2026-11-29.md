@@ -93,13 +93,13 @@ At 17:54:10.498–17:54:10.809 JST, `bRequest=0x13` carries the following `wValu
 
 `8600, B110, 9008, 8018, 2C04, 5D14, 7D0C, 401C, 7A02, 5412, E20A, 921A, 7A06, 3116, 3B0E, 391E`
 
-The final value `391E` is repeated four more times. Later `0x13` calls use `wValue=0xFFFF` during the active stream and `wValue=0x00FF` during teardown. The x64 vendor driver contains a type-`0x11` initialization loop whose low-byte sequence is the same bit-reversed order (`00,10,08,18,...,1E`), but its high bytes from the static driver constant are `B7,DE,68,9A,07,47,62,5E,39,D6,7E,45,10,9D,1A,C4`, followed by four `C41E` calls. These do not match the capture's high bytes or repeated `391E`. This is likely a different code path, build or runtime state; do not equate the captured sequence with the static loop or the 56-entry tuner table.
+The final value `391E` is repeated four more times. Later `0x13` calls use `wValue=0xFFFF` during the active stream and `wValue=0x00FF` during teardown. The x64 type-`0x11` initialization routine at VA `0x19185` reads the high bytes dynamically from a per-device array at object offset `+0x17EAF`; the low bytes follow the same bit-reversed sequence shown above. The 16 dynamic high bytes recovered from the capture are `86 B1 90 80 2C 5D 7D 40 7A 54 E2 92 7A 31 3B 39`. The routine's four final writes use the byte at object offset `+0x17EBE`, which is `0x39` in this session, producing four more `391E` values. **All 20 initialization calls therefore match the vendor routine exactly.** The earlier comparison against the static `B7 DE ... C4` constant was wrong: that is not the runtime array consumed by this loop. This `0x13` sequence is an initialization parameter array, not the 56-entry RF channel table.
 
 Requests `0x02` and `0x03` occur frequently with two-byte responses. Their setup fields and returned bytes are now available for correlation, but the trace alone does not assign each individual operation to a tuner I²C read, tuner I²C write, demodulator access or status poll.
 
 ## Bulk data and stream validation
 
-The operational BDA driver also contains a `bRequest=0x02` capability probe that controls its stream transform. It uses `wValue=0x0900` for device index zero or `0x095A` for a nonzero device index, `wIndex=0`, and `wLength=2` (status byte plus one data byte), retrying up to ten times. The capture has 230 `0x02` requests; the exact probe request and response have not yet been isolated. Its success/bypass result is needed to select the correct offline stream-processing path.
+The operational BDA driver contains a `bRequest=0x02` capability probe that controls its stream transform. For device index zero (the branch selected by this device), the vendor routine uses `wValue=0x095A`, `wIndex=0`, and `wLength=2`; it retries up to ten times with 10 ms delays. The capture contains **20** such requests, each returning `00 11`. The USB control transactions all complete with USB status zero, but the driver's helper expects response byte zero to equal `01`; therefore the capability check fails on all attempts. The device is type `0x11` from its `bRequest=0x17` register-2 response `01 11 52`. The driver leaves its capability flag clear and selects its alternate sync-normalization/AES packet path. This distinguishes a successful USB transaction from a failed capability result. The other 210 `0x02` calls in the capture are not all this probe.
 
 The warm device receives bulk IN reads on endpoint `0x81` only.
 
@@ -111,7 +111,13 @@ The warm device receives bulk IN reads on endpoint `0x81` only.
 
 Eight bulk completions carry `USBD_STATUS_CANCELED`; most are zero-length cancellations around stream startup/teardown, and one is a 2048-byte partial completion during the stream. This status is consistent with a pipe being aborted/cancelled by the client; it is not by itself evidence of a device fault.
 
-**The captured endpoint data is not yet validated as raw MPEG transport stream.** The earlier byte-level check found no consistent ordinary `0x47` sync byte at a 188-byte stride (nor at the common 192/204-byte candidate strides), but it did not test the alternate `0xC7` marker. Static analysis of the vendor BDA driver shows that it explicitly accepts either `0x47` or `0xC7` at eight packet starts spaced 188 bytes apart. For the type-`0x11` path, it may clear bit 7 on `0xC7` packet starts and conditionally apply an AES-128 transform. The transform key recovered from the driver is `151c1c0a5b616f1aad6046f2d50391c7`; the transform is bypassed if the `bRequest=0x02` capability probe succeeds. The exact probe result and whether the raw payload contains `0xC7` markers have not yet been checked in this capture. The user confirmed that the official KWorld application displayed actual live, moving TV video in its preview window during this capture session. This is an end-to-end success confirmation: the application received, processed and displayed live television while endpoint `0x81` reads were active. It does not establish whether the USB payload was already standard TS, C7-marked TS, or required the conditional transform. The capture must be rechecked before deciding what Linux should expose to DVB.
+**The capture confirms the vendor's 188-byte `0xC7` framing, but it does not yet yield a validated MPEG-TS dump.** All 3,545,088 raw endpoint bytes have `0xC7` at successive 188-byte packet starts until one 16-byte discontinuity. The discontinuity begins at raw stream offset `2,369,928` and contains `11 1A 6C 34 CA D7 25 2F B6 AB 55 C3 97 B6 AA DE`; the next `0xC7` marker appears at offset `2,369,944`. It lies inside the 580th nonempty completion (zero-based index 579), a 4096-byte completion at local offset 392, timestamp 17:55:05.375323 JST. The preceding 2048-byte partial completion ends at cumulative stream offset 2,369,536; it is not itself where the 16-byte anomaly occurs.
+
+For a diagnostic resynchronization only, omitting those 16 bytes yields 3,545,072 bytes: 18,856 complete 188-byte packets plus 144 trailing bytes. Every candidate packet begins with `0xC7`; normalizing that byte to `0x47` exposes plausible basic TS header fields (TEI=0, AFC counts: 1=17,762; 2=327; 3=767; no AFC=0). However, this is not yet a validatable transport stream: 85 packets have adaptation-field lengths outside the permitted packet bounds, PID 0/PAT is absent, and no PES start-code sequence is visible. This is consistent with the failed capability probe selecting the alternate AES path, but the packet AES context is dynamically derived and its actual key cannot be read from this USBPcap alone.
+
+The packet routine preserves bytes 0–6 and applies twelve 16-byte AES operations at 15-byte strides, with one-byte overlap between adjacent operations. The static constant at VA `0x289C0` is **not** the active packet AES key. The context is built by helper VA `0x18AD0` from two 16-byte inputs supplied by the configuration/property path, device-state bytes at offsets `+0x611`, `+0x5E3`, and `+0x5E5`, and fixed bytes `EF 00 EE FB`; it stores a derived seed at `+0x17E9F` and constructs contexts at `+0x46ED4` and `+0x47104`. Those two primary 16-byte property inputs are not exposed as simple control payloads in this capture. Consequently, no correct AES-decryption utility can yet be produced from the capture alone.
+
+The user confirmed that the official KWorld application displayed actual live, moving TV video during the session. The live-preview success is therefore established, while the exact decoded transport-stream bytes remain outstanding.
 
 ## Evidence summary and next work
 
@@ -122,16 +128,18 @@ Confirmed by this capture:
 3. The warm configuration has two bulk IN endpoints, `0x81` and `0x82`.
 4. The application issues 464 vendor control requests, all with successful control completion.
 5. A pipe start/stop-like `0x06` / `0x07` sequence brackets sustained reads from endpoint `0x81`.
-6. 3,545,088 bytes of endpoint `0x81` payload were captured.
-7. The user confirmed that the official KWorld application displayed actual live, moving TV video during this capture session. The capture is therefore a successful end-to-end reception/preview reference, even though the raw endpoint payload has not yet been identified as MPEG-TS.
+6. 3,545,088 bytes of endpoint `0x81` payload were captured; the alternate `0xC7` sync marker is present at 188-byte cadence except for one 16-byte discontinuity.
+7. The `bRequest=0x02` capability probe ran 20 times with `wValue=0x095A` and returned `00 11` each time, selecting the type-0x11 AES-processing branch.
+8. The captured `bRequest=0x13` runtime initialization array exactly matches the vendor driver's dynamic-array loop, including four repeated `391E` writes.
+9. The user confirmed that the official KWorld application displayed actual live, moving TV video during this capture session. The capture is therefore a successful end-to-end reception/preview reference, although the transformed packet payload is not yet validated as MPEG-TS.
 
 Still unproven:
 
 - Direct observation of cold VID:PID `1738:5211` in a device descriptor.
-- Exact meaning and payload encoding for each `0x02` / `0x03` transaction.
+- Exact meaning and payload encoding for non-probe `0x02` / `0x03` transactions.
 - Exact reset-pin pulse timing and chip-ID validation logic.
 - The three tuner I²C writes and complete 56-entry tuning table.
 - Pipe/PID selection and why endpoint `0x82` is unused in this session.
-- How the Windows driver/application transforms or frames endpoint `0x81` data before live video decoding; the raw payload did not show conventional MPEG-TS sync at tested strides.
+- The exact decoded endpoint `0x81` packet bytes after dynamic AES processing and complete TS validation.
 
 The raw capture remains outside the repository. Preserve the user's original `.pcapng` as the source evidence; this document is a derived summary only.
