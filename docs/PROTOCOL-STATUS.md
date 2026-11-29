@@ -67,6 +67,10 @@ Still missing: endpoint-to-pipe mapping, PID programming, complete pipe command 
 
 ## Stream framing and conditional transform
 
+The type-0x11 AES context is now traced end-to-end across the Presto! PVR application and KWorld driver. The driver mixes the AES-128 round-10 keys of the selected AP key, locally generated PC key, and the captured device-information block `00 00 00 00 00 00 00 00 1B 80 B3 20 EF 00 EE FB`, adding corresponding bytes modulo 256. The captured capability response `00 11` selects mode-0 AES encryption. The only remaining per-installation selection is `[Test] DisableEncryption` from the adjacent `NsDEV.ini`; the actual PC key can be calculated locally. See [the Presto! PVR application analysis](PRESTO-PVR-APPLICATION-ANALYSIS-2026-11-29.md).
+
+
+
 The type-0x11 AES context depends on a 32-byte Kernel Streaming property-ID-9 input. Its first block is validated against embedded 64-entry candidate tables using per-start challenge state; its second block is passed to the derivation helper with device-state fields. The USBPcap file cannot supply this upper-layer buffer. See [the property-ID-9 analysis](KS-PROPERTY-ID-9-AES-ANALYSIS-2026-11-29.md).
 
 
