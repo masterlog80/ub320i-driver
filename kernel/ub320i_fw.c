@@ -181,6 +181,6 @@ static struct usb_driver ub320i_fw_driver = {
 module_usb_driver(ub320i_fw_driver);
 
 MODULE_AUTHOR("masterlog80 / UB320-i Linux driver research");
-MODULE_DESCRIPTION("KWorld UB320-i verified firmware loader (bring-up stage)");
+MODULE_DESCRIPTION("KWorld UB320-i firmware loader and read-only warm probe");
 MODULE_LICENSE("GPL");
 MODULE_FIRMWARE(UB320I_FIRMWARE_NAME);
