@@ -10,7 +10,7 @@ The inventory distinguishes three separate capabilities:
 2. DVB-USB framework (CONFIG_DVB_USB / CONFIG_DVB_USB_V2): framework used by many USB tuners.
 3. A device-specific driver: code that knows the UB320-i / ASV5211 protocol.
 
-Having the first two does not mean that a UB320-i driver exists. This project currently has no verified device-specific Linux driver.
+Having the first two does not mean that a UB320-i driver exists. At the time of this inventory no device-specific driver had been tested on this host. The current kernel-driver-first effort starts with a separately developed cold-device firmware-loader module (draft PR #8); that stage is not a complete DVB receiver.
 
 ## Run the inventory script
 
