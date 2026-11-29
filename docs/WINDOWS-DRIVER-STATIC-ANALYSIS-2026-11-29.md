@@ -65,7 +65,7 @@ These PDB paths are build metadata, not source code and not proof of the origina
 
 The archive contains no standalone file whose name ends in `.fw` or `.bin`. The loader INF identifies `AS11Loader.sys` as the firmware-download driver, but the INF does not document its IOCTL protocol or identify a firmware image.
 
-**Additional loader-code finding:** static disassembly of the x64 `AS11Loader.sys` shows references to the registry value name `ImagePath`, `ZwOpenKey`, `ZwQueryValueKey`, `ZwCreateFile`, and `ZwReadFile`. The code constructs a `\\SystemRoot\\`-prefixed path and opens/reads a file in 0x1000-byte chunks, then processes the data using internal helper routines. This is strong evidence that the loader obtains an image/file from a registry-configured path rather than relying only on a firmware byte array hard-coded in the USB request routine. The exact registry key, resolved path on the user's Windows installation, file format, and relationship between that file and the firmware transfers still need to be confirmed. In particular, do not assume the path points to the driver itself or to a separate `.fw` file until the registry setup and installer logic are traced. The loader also contains a routine whose instruction pattern matches SHA-256 block processing (16 input words followed by the SHA-256 message-schedule/round operations). Its call sites appear in the file-processing path, but the digest's purpose and the exact verification boundary have not yet been established. The file parser compares an 8-byte marker, `00 00 12 13 20 07 CD D7`, while scanning the loaded file. That marker occurs once in each loader binary: x64 file offset `0x3290`, x86 file offset `0xD5E0`; the bytes following it differ between architectures. This is a useful signature for locating the loader's embedded data record, but the marker and following bytes have not yet been decoded, and it is not yet proven that this record is the firmware image itself.
+**Additional loader-code finding:** static disassembly of the x64 `AS11Loader.sys` shows references to the registry value name `ImagePath`, `ZwOpenKey`, `ZwQueryValueKey`, `ZwCreateFile`, and `ZwReadFile`. The code constructs a `\\SystemRoot\\`-prefixed path and opens/reads a file in 0x1000-byte chunks, then processes the data using internal helper routines. This is strong evidence that the loader obtains an image/file from a registry-configured path rather than relying only on a firmware byte array hard-coded in the USB request routine. The registry configuration was subsequently checked on the user's Windows installation (read-only): `HKLM\\SYSTEM\\CurrentControlSet\\Services\\AS11Loader\\ImagePath` is `REG_EXPAND_SZ \\SystemRoot\\System32\\Drivers\\AS11Loader.sys`, and `sc.exe qc AS11Loader` independently reports the same `BINARY_PATH_NAME`. Thus, in this installation, the loader opens its own driver image, not a separately named firmware file. `AsicenUSBLoader` is a separate registry key containing only `DebugLevel=1` and `TrapEnable=0`; `sc.exe qc AsicenUSBLoader` reports service error 1060, so it is not an installed service. The exact image parser and the relationship between its records and the USB firmware transfers still need to be established. The loader also contains a routine whose instruction pattern matches SHA-256 block processing (16 input words followed by the SHA-256 message-schedule/round operations). Its call sites appear in the file-processing path, but the digest's purpose and the exact verification boundary have not yet been established. The file parser compares an 8-byte marker, `00 00 12 13 20 07 CD D7`, while scanning the loaded file. That marker occurs once in each loader binary: x64 file offset `0x3290`, x86 file offset `0xD5E0`; the bytes following it differ between architectures. This is a useful signature for locating the loader's embedded data record, but the marker and following bytes have not yet been decoded, and it is not yet proven that this record is the firmware image itself.
 
 The checked-in `firmware/ub320i.fw` is 16,384 bytes with SHA-256 `46d0b61554f436516445a8aafbc7114de434cc7d13a8bc964cb870d68c090967` (measured in the earlier Linux dry-run session). A byte-for-byte search for this exact 16 KiB sequence in the x86/x64 loader and operational SYS files found no match.
 
@@ -75,6 +75,29 @@ Therefore:
 - the existing firmware image remains unverified;
 - the four-segment `0xAB/0xAC` transfer layout remains supported by the earlier USB capture/static loader analysis, but this package inspection has not independently established its data source;
 - do not perform a real firmware upload based solely on this analysis.
+
+## Loader image path and marker record: follow-up findings
+
+The user queried the Windows registry and Service Control Manager without changing system state:
+
+- `HKLM\SYSTEM\CurrentControlSet\Services\AS11Loader` has `ImagePath` = `REG_EXPAND_SZ \SystemRoot\System32\Drivers\AS11Loader.sys`.
+- `sc.exe qc AS11Loader` reports a demand-start kernel driver with the same binary path.
+- `HKLM\SYSTEM\CurrentControlSet\Services\AsicenUSBLoader` contains only `DebugLevel=1` and `TrapEnable=0` under `Parameters`.
+- `sc.exe qc AsicenUSBLoader` returns error 1060 (service does not exist).
+
+This resolves the path ambiguity for that Windows installation: the loader's `ImagePath` resolves to `AS11Loader.sys` itself. The loader's file-reading path therefore reads its own driver image. It is not evidence of a separate external firmware path.
+
+Further x64 disassembly and byte inspection establish:
+
+- The 8-byte marker `00 00 12 13 20 07 CD D7` is at file offset `0x3290`, corresponding to RVA/VA `0x13290` in the x64 image; it lies in the `.data` section.
+- The 32 bytes immediately after the marker in x64 are `33b58f74be89ce0d8a9ced4765ae7d669350ff22b3f5106cd1c7bb6ac0306027`.
+- The x86 marker is at file offset `0xD5E0` and is followed by a different 32-byte value: `171064727e82ffe08e755c18fa008fba2527e30e988d3295de5c1a702a9a0957`.
+- The parser scans file data read in `0x1000`-byte chunks, compares candidate positions against the 8-byte marker, and, on a match, zeroes the following `0x20` bytes in the in-memory file buffer. This is directly visible in the x64 disassembly: the comparison length is 8 and the subsequent zeroing length is 32.
+- The routine at x64 address `0x113B8` has the structure of SHA-256 compression (16 big-endian input words, message schedule and round operations). A separate update routine feeds data into that context from the file-processing path.
+
+A simple independent SHA-256 calculation over each complete SYS file with only the 32-byte post-marker field zeroed does **not** match the 32-byte value stored after the marker. Therefore, do not label that field as a verified whole-file SHA-256 digest. The hash scope, any additional normalization/input, and whether this is an integrity check or another record field remain unresolved. The marker-plus-32-byte layout is evidence of a structured record, not proof that it contains firmware bytes.
+
+The checked-in `firmware/ub320i.fw` still has no exact contiguous match in either loader SYS binary. The next static-analysis target is to trace where the 32-byte field is copied or consumed, and to identify the exact byte ranges passed to the SHA-256 update routine and final comparison. No driver was executed and no USB commands were sent.
 
 ## What this package adds to the reverse-engineering plan
 
