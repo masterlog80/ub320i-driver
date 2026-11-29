@@ -15,6 +15,10 @@
 #define UB320I_WARM_VENDOR_ID     0x1b80
 #define UB320I_WARM_PRODUCT       0xb320
 
+#define UB320I_REGISTER_READ      0x17
+#define UB320I_REGISTER_CHIP_ID   0x02
+#define UB320I_REGISTER_TIMEOUT   1000
+
 #define UB320I_FIRMWARE_NAME      "ub320i.fw"
 #define UB320I_FIRMWARE_SIZE      0x4000
 #define UB320I_FIRMWARE_WINDEX    0x55dc
@@ -85,12 +89,68 @@ static int ub320i_upload_firmware(struct usb_device *udev,
 	return 0;
 }
 
+/*
+ * The vendor BDA driver reads register 2 first to distinguish ASV5211
+ * device variants. The captured UB320-i returns status 0x01 and data 0x11,
+ * 0x52. Keep this as a single read-only transaction; no GPIO or write
+ * operation is attempted in this stage.
+ */
+static int ub320i_read_chip_id(struct usb_interface *intf,
+			       struct usb_device *udev)
+{
+	u8 response[3];
+	int ret;
+
+	ret = usb_control_msg(udev, usb_rcvctrlpipe(udev, 0),
+			      UB320I_REGISTER_READ,
+			      USB_DIR_IN | USB_TYPE_VENDOR | USB_RECIP_DEVICE,
+			      UB320I_REGISTER_CHIP_ID, 0,
+			      response, sizeof(response),
+			      UB320I_REGISTER_TIMEOUT);
+	if (ret < 0) {
+		dev_err(&intf->dev, "chip-ID register read failed: %d\n", ret);
+		return ret;
+	}
+	if (ret != sizeof(response)) {
+		dev_err(&intf->dev,
+			"short chip-ID response: expected %zu bytes, got %d\n",
+			sizeof(response), ret);
+		return -EREMOTEIO;
+	}
+
+	dev_info(&intf->dev,
+		 "register 0x%02x response: status=%02x, id=%02x%02x\n",
+		 UB320I_REGISTER_CHIP_ID, response[0], response[1], response[2]);
+
+	if (response[1] == 0x11 && response[2] == 0x52) {
+		dev_info(&intf->dev,
+			 "ASV5211 device type 0x11 detected; operational bring-up not yet enabled\n");
+		return 0;
+	}
+	if (response[1] == 0x16 && response[2] == 0x52) {
+		dev_info(&intf->dev,
+			 "ASV5211 device type 0x16 detected; operational bring-up not yet enabled\n");
+		return 0;
+	}
+
+	dev_err(&intf->dev,
+		"unrecognized chip-ID response %02x %02x\n",
+		response[1], response[2]);
+	return -ENODEV;
+}
+
 static int ub320i_fw_probe(struct usb_interface *intf,
 			   const struct usb_device_id *id)
 {
 	struct usb_device *udev = interface_to_usbdev(intf);
 	const struct firmware *fw;
 	int ret;
+
+	if (id->idVendor == UB320I_WARM_VENDOR_ID &&
+	    id->idProduct == UB320I_WARM_PRODUCT) {
+		dev_info(&intf->dev, "UB320-i warm device detected\n");
+		return ub320i_read_chip_id(intf, udev);
+	}
 
 	dev_info(&intf->dev, "UB320-i cold bootloader detected\n");
 
@@ -108,6 +168,7 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 
 static const struct usb_device_id ub320i_fw_id_table[] = {
 	{ USB_DEVICE(UB320I_VENDOR_ID, UB320I_BOOTLOADER_PRODUCT) },
+	{ USB_DEVICE(UB320I_WARM_VENDOR_ID, UB320I_WARM_PRODUCT) },
 	{ }
 };
 MODULE_DEVICE_TABLE(usb, ub320i_fw_id_table);
