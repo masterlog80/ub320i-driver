@@ -273,6 +273,10 @@ This strongly supports a three-register tuner programming sequence and recovers 
 
 ## Dynamic AES inputs: Kernel Streaming property path
 
+The supplied Presto! PVR 8.21.00 bundle resolves the application side of this property. `NsDev2.dll` calls `IKsPropertySet::Set` for property ID 9 with 32 bytes; the second half is the PC key passed from `HPVR.exe` to `NSDEV2_SetPCKey`. HPVR creates the four little-endian words from the system volume serial, CPU architecture/level/revision formula, and three numeric slices of Windows ProductId. No raw machine identifier or computed PC key needs to be shared. The driver context helper mixes the AES round-10 keys for AP key, PC key and captured device base `00 00 00 00 00 00 00 00 1B 80 B3 20 EF 00 EE FB`, then constructs the mode-0/mode-1 contexts. The captured capability response selects mode-0 packet AES. See [the Presto! PVR application analysis](PRESTO-PVR-APPLICATION-ANALYSIS-2026-11-29.md).
+
+
+
 The validator and the complete property-ID-9 input contract are now documented separately in [KS property ID 9 and packet-AES inputs](KS-PROPERTY-ID-9-AES-ANALYSIS-2026-11-29.md). The important remaining input is the second 16-byte block supplied by the Windows BDA/Kernel Streaming viewer; it is not present in the USBPcap capture.
 
 Further tracing of the caller chain identifies where the packet-AES derivation inputs enter the driver:
