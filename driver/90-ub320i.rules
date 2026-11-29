@@ -1,0 +1,5 @@
+# USB permissions for the KWorld UB320-i bootloader and firmware-loaded device.
+# These rules grant USB access only; they do not create DVB devices or enable DVB.
+
+SUBSYSTEM=="usb", ATTR{idVendor}=="1738", ATTR{idProduct}=="5211", MODE="0660", GROUP="video"
+SUBSYSTEM=="usb", ATTR{idVendor}=="1b80", ATTR{idProduct}=="b320", MODE="0660", GROUP="video"
