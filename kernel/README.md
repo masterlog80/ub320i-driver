@@ -50,24 +50,35 @@ the firmware at `/lib/firmware/ub320i.fw`, then runs `depmod -a`.
 
 ## Deliberate firmware-load test
 
-Connect the tuner in its cold `1738:5211` state, then load the module:
+**Binding this module starts the firmware upload immediately.** The upload can
+start either when the module is loaded while the cold device is already
+connected, or automatically when the cold device is plugged in after the
+module has loaded. Do not install/load it or connect the tuner unless you are
+ready to perform this test.
 
-```bash
-sudo modprobe ub320i_fw
-sudo dmesg -w
-```
+1. Connect the tuner in its cold `1738:5211` state.
+2. In one terminal, start the kernel log monitor:
 
-If the module was already loaded before the tuner was connected, USB modalias
-autoload should bind it automatically after installation; otherwise replug
-the cold device after loading the module.
+   ```bash
+   sudo dmesg -w
+   ```
 
-Confirm that it re-enumerates:
+3. In a second terminal, load the module:
 
-```bash
-lsusb -d 1b80:b320
-```
+   ```bash
+   sudo modprobe ub320i_fw
+   ```
 
-Do not run this test if you are not ready to upload firmware to the tuner.
+   If the module was already loaded before the tuner was connected, USB
+   modalias autoload should bind it when the device appears.
+
+4. Confirm that the device disconnects and re-enumerates as the warm ID:
+
+   ```bash
+   lsusb -d 1b80:b320
+   ```
+
+Do not run this test unless you are ready to upload firmware to the tuner.
 If a transfer fails part-way through, unplug/replug or power-cycle the tuner
 before retrying. This module does not attempt an undocumented recovery/reset
 command.
