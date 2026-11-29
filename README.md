@@ -24,7 +24,7 @@ USB identifiers and descriptors are useful for identifying the device. They do n
 | USB identity | Cold and warm IDs above | Reconfirm cold and warm enumeration and descriptors on the Ubuntu Linux host |
 | Firmware upload | Vendor-embedded 16 KiB image recovered and SHA-256 verified against `firmware/ub320i.fw`; Windows capture confirms the four OUT segments and warm re-enumeration | Build/test the kernel loader against Ubuntu 24.04.5 and confirm warm enumeration on the Linux host |
 | Operational commands | Several request IDs and broad roles observed on hardware | Full setup-packet fields, payloads, return values and ordering |
-| Startup | Hardware reset pulse, delays, retries and chip-ID validation are required | Exact GPIO operation, polarity, timings, retry policy and chip-ID bytes |
+| Startup | Register-2 chip identification and vendor GPIO timing sequence recovered statically | Exact GPIO operation semantics, pin mapping/polarity, physical reset edge and retry policy |
 | Tuning | 56-entry channels 13–68 table recovered; routine selects within ±1 MHz and supplies values for selectors 5/6/7 | Reconcile the I²C-gate command sequence, USB request direction and capture fields |
 | Streaming | Capture confirms 188-byte `0xC7` sync framing, 16-byte discontinuity and failed capability probe selecting the AES path | Recover the dynamic AES context inputs, decrypt packets and validate PAT/PMT/PES/adaptation fields |
 | Linux DVB | Ubuntu 24.04.5 VM reports DVB core, DVB-USB v1/v2 and matching 6.8.0-151-generic headers | Verify the framework API/exported symbols against the target build tree, then integrate only after the operational path is validated |
