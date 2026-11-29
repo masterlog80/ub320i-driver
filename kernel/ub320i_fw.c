@@ -204,9 +204,22 @@ static const struct usb_device_id ub320i_fw_id_table[] = {
 };
 MODULE_DEVICE_TABLE(usb, ub320i_fw_id_table);
 
+/*
+ * usbcore invokes disconnect() unconditionally when an interface that
+ * successfully bound to this driver is removed. The firmware upload causes
+ * the cold device to disconnect and re-enumerate, so even this early-stage
+ * driver must provide the callback. There are no persistent URBs or
+ * interface-private allocations to release at this stage.
+ */
+static void ub320i_fw_disconnect(struct usb_interface *intf)
+{
+	dev_dbg(&intf->dev, "UB320-i USB interface disconnected\n");
+}
+
 static struct usb_driver ub320i_fw_driver = {
 	.name = "ub320i_fw",
 	.probe = ub320i_fw_probe,
+	.disconnect = ub320i_fw_disconnect,
 	.id_table = ub320i_fw_id_table,
 };
 module_usb_driver(ub320i_fw_driver);
