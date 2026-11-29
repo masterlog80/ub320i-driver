@@ -59,7 +59,7 @@ See [protocol status](docs/PROTOCOL-STATUS.md) for the evidence boundary and unr
 
 Tuning is not a 32-bit frequency write to a guessed bridge register.
 
-The observed tuner programming path uses three writes to the tuner over I²C through the demodulator's I²C gate. The write values are selected from a 56-entry table in the reference driver.
+The observed tuner programming path invokes three register-indexed operations through the demodulator's I²C gate. Their values are selected from a 56-entry table in the reference driver; the exact on-wire write serialization remains under investigation.
 
 The recovered 56-record table is documented in [TUNER-CHANNEL-TABLE-2026-11-29.md](docs/TUNER-CHANNEL-TABLE-2026-11-29.md). It maps channels 13–68 to 473000–803000 kHz and provides two channel-specific bytes. The frequency routine selects a record within ±1000 kHz and invokes helper operations with selectors 5, 6 and 7; selector 5 uses constant `0x70`.
 
