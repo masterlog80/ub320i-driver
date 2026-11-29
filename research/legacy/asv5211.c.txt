@@ -1,3 +1,10 @@
+ARCHIVED REFERENCE ONLY — DO NOT BUILD OR EXECUTE THIS FILE.
+
+Original repository path: driver/asv5211.c
+Reason: this prototype contains unverified hardware operations. Its contents are retained
+for historical comparison only. The executable original remains in Git history.
+This is a text archive, not an active source file.
+
 // SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * ASV5211 - AsicEn ASV5211 ISDB-T USB DVB driver

@@ -1,38 +1,25 @@
-.PHONY: install setup scan clean
+.PHONY: setup probe firmware-plan install-rules clean
 
-PREFIX ?= /usr/local
-FW_FILE = firmware/ub320i.fw
+FW_FILE := firmware/ub320i.fw
 
-# Install udev rules and set permissions
+setup:
+	@echo "Install PyUSB: python3 -m pip install pyusb"
+	@echo "Inspect USB descriptors: make probe"
+	@echo "Preview firmware plan: make firmware-plan"
+	@echo "No tuner, scan, or stream command is currently implemented."
+	@echo "The previous operational prototypes are archived under research/legacy/."
+
+probe:
+	python3 ub320i_probe.py
+
+firmware-plan:
+	python3 load_firmware.py $(FW_FILE) --dry-run
+
 install-rules:
-	sudo cp driver/90-ub320i.rules /etc/udev/rules.d/
+	sudo install -D -m 0644 driver/90-ub320i.rules /etc/udev/rules.d/90-ub320i.rules
 	sudo udevadm control --reload-rules
 	sudo udevadm trigger
-	@echo "udev rules installed. Replug the USB device."
-
-# One-time setup
-setup:
-	@echo "=== UB320-i Setup ==="
-	@echo "1. Install Python dependencies:"
-	@echo "   pip3 install pyusb"
-	@echo "2. Install udev rules:"
-	@echo "   make install-rules"
-	@echo "3. Load firmware (if needed):"
-	@echo "   sudo python3 load_firmware.py $(FW_FILE)"
-	@echo "4. Test driver:"
-	@echo "   sudo python3 ub320i_driver.py --status"
-
-# Scan for channels
-scan:
-	sudo python3 ub320i_driver.py --scan --output scan_results.txt
-
-# Explore protocol
-explore:
-	sudo python3 ub320i_explore.py --interactive
-
-# Capture channel
-capture:
-	sudo python3 ub320i_driver.py --frequency $(FREQ) --output $(OUTPUT)
+	@echo "USB permissions installed. Replug the tuner."
 
 clean:
 	rm -f *.ts scan_results.txt
