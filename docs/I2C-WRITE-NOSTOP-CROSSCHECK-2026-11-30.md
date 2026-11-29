@@ -68,7 +68,7 @@ The address is preserved as the vendor driver's encoded address byte; this note 
 
 A future driver helper can encode this exact vendor-IN no-STOP transaction shape, but it must remain unused until the surrounding KWorld call sequence, retry policy, response validation and tuner/demodulator gate state have been reconstructed.
 
-Do not run the `0x14` transaction as a probe. Do not send GPIO, `0x13`, `0x03`, bridge, pipe or tuner operations merely because this single setup packet now has a strong interpretation. No USB command was sent for this note.
+Do not run the `0x14` transaction as a probe. Although the read/write request formats are now reconstructed, no GPIO, `0x13`, I²C, bridge, pipe or tuner operation should be enabled until the complete startup ordering and device-state preconditions have been established. No USB command was sent for this note.
 
 ## References
 
