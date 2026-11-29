@@ -35,7 +35,7 @@ The test AP key is:
 
 `EB E9 8C 50 46 32 4C 1B B5 12 9D 7A 92 D6 36 BC`
 
-The DLL reads `[Test] DisableEncryption` from the adjacent `NsDEV.ini` using `GetPrivateProfileIntA` with default value zero. A nonzero setting selects the test-key branch; zero or a missing key uses the normal/default branch. The uploaded executable-module bundle did not include `NsDEV.ini`, so the installed value is not yet known.
+The DLL initializes the profile filename to the literal `NsDEV.ini` and calls `GetPrivateProfileIntA("Test", "DisableEncryption", 0, "NsDEV.ini")`. This is a relative filename, so Windows resolves it against HPVR's process current working directory (commonly the application's launch/Start-in directory; it is not proven from the binary to be the DLL directory). A nonzero setting selects the test-key branch; zero or a missing key uses the normal/default branch. The uploaded executable-module bundle did not include `NsDEV.ini`, so the effective installed value is not yet known.
 
 The driver's embedded 64-entry AP candidate tables and validator match both AP-key branches. For each branch, candidate zero XOR the driver's fixed 16-byte mask equals the corresponding application AP key. The property ID 13 challenge is used to validate the first property block; once the AP branch is known, the raw AP key for packet-context derivation is known without retrieving or sharing the transient challenge.
 
