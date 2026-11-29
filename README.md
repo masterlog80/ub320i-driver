@@ -29,7 +29,7 @@ USB identifiers and descriptors are useful for identifying the device. They do n
 | Streaming | Two bulk IN endpoints; bridge pipe commands observed | Pipe/PID parameters, endpoint mapping, correct ordering and valid TS capture |
 | Linux DVB | A new DVB-capable Linux host is available | Confirm DVB-USB v2 support, headers and exported symbols on that host |
 
-A first Windows USBPcap session was collected on 2026-11-29. It confirms the four firmware OUT transfers, warm-device enumeration, vendor control traffic and sustained reads from endpoint `0x81`. The bulk payload is not yet validated as raw MPEG-TS; details and unresolved fields are in [the capture analysis](docs/USBPCAP-ANALYSIS-2026-11-29.md). See [the Windows capture guide](docs/WINDOWS-USBCAP-CAPTURE.md) for repeat captures.
+A first Windows USBPcap session was collected on 2026-11-29. It confirms the four firmware OUT transfers, warm-device enumeration, vendor control traffic and sustained reads from endpoint `0x81`. The user confirmed that the official KWorld application displayed actual live, moving TV video during this capture. This is now the successful end-to-end reference session. The raw bulk payload does not show conventional MPEG-TS sync at the tested strides, so the next task is to reconstruct the Windows driver's framing/processing path rather than assume reception failed. Details and unresolved fields are in [the capture analysis](docs/USBPCAP-ANALYSIS-2026-11-29.md). See [the Windows capture guide](docs/WINDOWS-USBCAP-CAPTURE.md) for repeat captures.
 
 The original Windows-driver reference path is retained under `driver/Windows/`. Note that the checked-in ZIP is only a 2-byte CRLF placeholder, not a usable driver archive; see [the Windows reference note](driver/Windows/README.md).
 
@@ -202,7 +202,7 @@ ub320i-driver/
 
 The next steps should be evidence-driven and independently verifiable:
 
-1. Confirm whether visible TV preview was active during the first capture, and determine the framing/decoding of the captured endpoint `0x81` payload.
+1. Determine the framing/decoding and Windows-side processing of the captured endpoint `0x81` payload, using the confirmed live-preview session as the success reference.
 2. Reconcile the captured request fields and the `bRequest=0x14` `wIndex` discrepancy with the command families in `docs/PROTOCOL-STATUS.md`.
 3. Verify the firmware image provenance.
 4. Reconstruct and test startup, including reset and chip-ID.
