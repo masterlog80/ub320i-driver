@@ -178,6 +178,35 @@ Expected SHA-256: `46d0b61554f436516445a8aafbc7114de434cc7d13a8bc964cb870d68c090
 
 Use `Data/x86/AS11Loader.sys` instead to verify the x86 variant. No driver install, firmware upload or USB request is part of this extraction procedure.
 
+## Operational BDA driver's vendor-control helper and request builders
+
+The x64 `KWORLD_UB320i.sys` contains a shared vendor-control helper at VA `0x10FC0`. It allocates a vendor-device URB of length `0x88`, sets URB function `0x17`, sets `TransferFlags=1` (`USBD_TRANSFER_DIRECTION_IN`), and copies the five-byte setup descriptor into `Request`, `Value`, and `Index`. It sets the transfer length and buffer, submits the URB with internal IOCTL `0x220003`, waits for a pending completion, and returns the URB status. This is a vendor **IN** control helper; the driver may prefill its receive buffer, but those bytes are not an OUT data stage. This matches the capture's `bmRequestType=0xC0` vendor IN requests. Microsoft documents the direction flag as device-to-host when set ([URB structure](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/usb/ns-usb-_urb_control_vendor_or_class_request)).
+
+The request-builder routines provide more precise fields than the earlier request-family notes:
+
+| USB `bRequest` | x64 routine | Static setup/response behavior |
+|---|---:|---|
+| `0x02` | `0x1153C` | `wValue` from two caller bytes; `wIndex` from a caller byte; `wLength=1+payload length`; expects response byte 0 to be `1`, then copies remaining response bytes to caller. |
+| `0x03` | `0x11630` | `wValue` from two caller bytes; `wIndex=0`; `wLength=1+payload length`; preloads the receive buffer, then expects response byte 0 to be `1`. Because the common URB helper sets IN direction, do not describe the preloaded bytes as a proven USB OUT payload. |
+| `0x04` | `0x118B8` | Bridge-register family; `wValue` includes an address/direction bit; `wIndex=0`; response bytes after the first status byte are copied to caller. |
+| `0x05` | `0x11990` | Paired bridge-register family; `wValue` includes an address/direction bit; `wIndex=0`; used by a helper that iterates over two-byte register/value entries. Exact semantic direction still needs correlation. |
+| `0x06`, `0x07` | `0x112A4`, `0x11304` | One-byte vendor IN requests; `wValue` comes from a caller argument and `wIndex=0`. The capture's zero-valued `wValue` start/stop calls fit these builders. |
+| `0x08` | `0x11364` | One-byte vendor IN request; `wValue` is assembled from two caller bytes; the returned byte is cached in device state. |
+| `0x13` | `0x11B88` | One-byte vendor IN request; `wValue=(high byte << 8) | low byte`; `wIndex=0`. This packing matches the shape of the captured 16-bit value sequence, but register/value byte roles are not yet proven. |
+| `0x14` | `0x15E78` mode 4 | Generic vendor IN request; `wValue=(high byte << 8) | low byte`; the x64 builder sets `wIndex=0`, uses a two-second timeout, and transfers `1+payload length` bytes. **The capture's repeated `0x14` packets have `wIndex=1`**, so the captured path is not fully reconciled with this builder. |
+| `0x17` | `0x1179C` | Register-read helper: `wValue` is the one-byte register selector, `wIndex=0`, `wLength=1+requested data length`, one-second timeout. The helper drops the first response byte and copies the rest to the caller. |
+| `0x18` | `0x11854` | Fixed `wValue=1`, `wIndex=0`, two-byte vendor IN request; checks the first response byte for `1`. |
+
+One code path at VA `0x13240` calls the `0x17` helper for register `2` and expects the two returned bytes to be `16 52`; otherwise it records `0x11` as the mismatch result and follows a GPIO-control branch. The earlier capture note reports a `0x17`, `wValue=2` response of `01 11 52`. That observation does not match the expected `16 52` in this code path. Do not hard-code the chip ID or reset sequence until the exact capture event/call path is reconciled.
+
+## Frequency selection and the 56-entry ISDB-T table
+
+The x64 frequency-selection routine at VA `0x1A78C` scans a 56-record table in `.data` (VA `0x27610`, file offset `0x17610`). The x86 binary contains the same 672-byte table at file offset `0x13F08`. Records contain channel numbers 13–68, center frequencies 473000–803000 kHz in 6 MHz steps, and two channel-specific bytes.
+
+The routine accepts a requested frequency within `±1000 kHz` of a table center. It loads the two channel-specific bytes and calls a shared helper three times with register selectors `5`, `6`, and `7`: selector 5 receives constant `0x70`; selectors 6 and 7 receive the two bytes from the selected channel record. The extracted table is preserved in [TUNER-CHANNEL-TABLE-2026-11-29.md](TUNER-CHANNEL-TABLE-2026-11-29.md).
+
+This strongly supports a three-register tuner programming sequence and recovers the exact channel lookup values. However, the common vendor-control helper is IN-direction, and the `0x14` `wIndex` mismatch above remains unresolved. Treat the table values and helper arguments as static facts; do not yet assume they are transmitted as a conventional I²C OUT payload. The gate/open/close operation and actual on-wire write serialization still need to be reconciled with the capture.
+
 ## What this package adds to the reverse-engineering plan
 
 1. **Trace the operational BDA driver.** Map its USB request construction, reset/initialization, I²C gate and tuner writes, bridge setup, pipe start/stop, and stream read path against the existing USBPcap session.
