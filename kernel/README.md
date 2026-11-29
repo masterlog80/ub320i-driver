@@ -7,9 +7,12 @@ not register a DVB adapter or frontend.
 
 ## Scope
 
-The module matches only cold bootloader USB ID `1738:5211`. It requests
-`ub320i.fw` through the Linux firmware loader and sends the four confirmed
-vendor control-OUT transfers:
+The module matches the cold bootloader USB ID `1738:5211` and the warm
+firmware-loaded ID `1b80:b320`. On the cold device it requests `ub320i.fw`
+through the Linux firmware loader and sends the four confirmed vendor
+control-OUT transfers. On the warm device it performs one read-only register-2
+identification request (`bRequest=0x17`, vendor IN, `wValue=0x0002`,
+`wIndex=0`, `wLength=3`) and logs the status byte and two returned ID bytes.
 
 | Request | Firmware offset (`wValue`) | Length | `wIndex` |
 |---|---:|---:|---:|
@@ -22,10 +25,11 @@ The image must be exactly 16 KiB. Only 10 KiB are sent; the non-contiguous
 offsets are intentional and match the vendor loader and the successful
 2026-11-29 capture. Each transfer is checked for a complete byte count.
 
-The module does not send any operational `0x02`–`0x17` requests. It does
-not reset, tune, start a pipe, read bulk endpoints, or register DVB devices.
-After a successful upload the device is expected to disconnect and
-re-enumerate as warm ID `1b80:b320`; warm-device support is a later stage.
+The warm probe sends only the captured read-only `0x17` register-2 request.
+It does not issue GPIO writes, `0x13` initialization operations, tuner/I2C
+writes, bridge/pipe commands, tune channels, read bulk endpoints, decrypt
+packets, or register DVB devices. It recognizes the observed device-type
+responses `11 52` and `16 52`; any other two-byte response is rejected.
 
 ## Build
 
@@ -89,7 +93,8 @@ command.
 
 ## Next implementation stages
 
-1. Add warm-ID handling and verified ASV5211 startup/control operations.
+1. Reconstruct and implement the verified warm-device GPIO/startup sequence,
+   including the remaining request direction, return-value and retry details.
 2. Resolve the exact demodulator/tuner I2C transaction serialization and
    implement the ISDB-T channel table programming.
 3. Reconstruct and test the packet transform against the existing capture.
