@@ -2,7 +2,7 @@
 
 > **Status: Linux kernel bring-up.** The project now has a first out-of-tree kernel component for the verified cold-boot firmware upload. It is not yet a complete DVB receiver: warm-device initialization, tuner control, packet transformation and DVB frontend/stream registration remain in development. The earlier Python tuner and DVB-USB prototype used an incorrect operational register protocol and remain archived as disabled historical references.
 
-The implementation strategy is **kernel-driver-first**, using the recovered vendor protocol as evidence and the Linux DVB-USB v2 framework for eventual adapter/frontend integration. The current kernel module handles only the cold bootloader firmware upload; it does not issue any unverified operational command.
+The implementation strategy is **kernel-driver-first**, using the recovered vendor protocol as evidence and the Linux DVB-USB v2 framework for eventual adapter/frontend integration. The current kernel module handles the cold bootloader firmware upload and, after warm re-enumeration, one captured read-only chip-identification request. It does not issue unverified operational commands.
 
 ## Hardware identity
 
@@ -131,7 +131,7 @@ The rules grant USB-device access only. They do not create DVB nodes or enable D
 
 ## Native Linux kernel driver
 
-The first out-of-tree kernel component is in [`kernel/`](kernel/README.md). It matches only the cold bootloader ID `1738:5211`, requests the verified `ub320i.fw` through the kernel firmware loader, and performs the four captured control-OUT transfers. It intentionally does not send any tuner/GPIO/I2C/bridge/pipe commands, bind the warm ID, or register a DVB frontend yet.
+The first out-of-tree kernel component is in [`kernel/`](kernel/README.md). It matches the cold bootloader ID `1738:5211`, requests the verified `ub320i.fw`, and performs the four captured control-OUT transfers. On warm ID `1b80:b320`, it performs one captured read-only register-2 request (`0x17`) to identify the device type. It still does not send GPIO/I2C/bridge/pipe operations, tune, read bulk data, or register a DVB frontend.
 
 Build and installation instructions are in [kernel/README.md](kernel/README.md). **Binding the module starts the firmware upload immediately**, including when USB modalias autoloads it after the cold device is plugged in. The deliberate test should confirm cold-to-warm re-enumeration as `1b80:b320`. Only after that succeeds should warm-device startup and DVB integration be added.
 
