@@ -51,6 +51,6 @@ A module can be configured as built-in and therefore have no separate .ko file. 
 
 ## Next step after inventory
 
-Review the output before making changes. If the DVB core and DVB-USB v2 framework are available, we can assess the matching kernel headers and symbols and choose a kernel integration strategy. The immediate device-protocol work remains userspace-first and evidence-driven; the old archived prototype must not be loaded because it uses the unverified 0x90/0x91 interface.
+Review the output before making changes. This inventory confirmed that Ubuntu 24.04.5 has the DVB core, DVB-USB v2 framework and matching build headers needed for native kernel development. The current direction is kernel-driver-first: compile and review the cold-device firmware-loader stage, then perform a deliberate firmware-load test before implementing warm-device operations. The old archived `0x90`/`0x91` interface remains disabled.
 
 The successful Windows live-preview capture remains our protocol reference. In particular, the raw endpoint 0x81 data did not show ordinary 188-byte MPEG-TS sync, even though the official KWorld application displayed live moving video. We must therefore understand the Windows data-path framing/processing rather than assume that the tuner failed to lock.
