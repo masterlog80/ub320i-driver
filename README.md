@@ -22,7 +22,7 @@ USB identifiers and descriptors are useful for identifying the device. They do n
 | Area | What is known | What remains |
 |---|---|---|
 | USB identity | Cold and warm IDs above | Reconfirm descriptors on the current Linux and Windows hosts |
-| Firmware upload | Four segment layout identified in the vendor loader | Verify the checked-in image against the vendor image and capture a live upload |
+| Firmware upload | Vendor-embedded 16 KiB image recovered and SHA-256 verified against `firmware/ub320i.fw`; Windows capture confirms the four OUT segments and warm re-enumeration | Test the verified image through the Linux loader, then verify warm enumeration and operation |
 | Operational commands | Several request IDs and broad roles observed on hardware | Full setup-packet fields, payloads, return values and ordering |
 | Startup | Hardware reset pulse, delays, retries and chip-ID validation are required | Exact GPIO operation, polarity, timings, retry policy and chip-ID bytes |
 | Tuning | Three tuner I²C writes through the demodulator gate | Complete I²C sequence and 56-entry table |
@@ -31,7 +31,7 @@ USB identifiers and descriptors are useful for identifying the device. They do n
 
 A first Windows USBPcap session was collected on 2026-11-29. It confirms the four firmware OUT transfers, warm-device enumeration, vendor control traffic and sustained reads from endpoint `0x81`. The user confirmed that the official KWorld application displayed actual live, moving TV video during this capture. This is now the successful end-to-end reference session. The raw bulk payload does not show conventional MPEG-TS sync at the tested strides, so the next task is to reconstruct the Windows driver's framing/processing path rather than assume reception failed. Details and unresolved fields are in [the capture analysis](docs/USBPCAP-ANALYSIS-2026-11-29.md). See [the Windows capture guide](docs/WINDOWS-USBCAP-CAPTURE.md) for repeat captures.
 
-The original KWorld Windows driver archive is now present under `driver/Windows/`. Its package layout, x86/x64 driver identities, BDA filter declarations, binary hashes, and unresolved firmware provenance are documented in [the static driver analysis](docs/WINDOWS-DRIVER-STATIC-ANALYSIS-2026-11-29.md). The ZIP is retained as research input; its binaries have not been executed.
+The original KWorld Windows driver archive is present under `driver/Windows/`. Its package layout, x86/x64 driver identities, BDA filter declarations, binary hashes, firmware extraction and transfer path are documented in [the static driver analysis](docs/WINDOWS-DRIVER-STATIC-ANALYSIS-2026-11-29.md). The binaries were inspected statically only; none were executed.
 
 ## Operational protocol findings
 
@@ -96,7 +96,20 @@ Static analysis of the KWorld loader identified this transfer layout:
 | 3 | `0xAB` | `0x2800` | `0x1000` | `0x55DC` |
 | 4 | `0xAC` | `0x3800` | `0x0800` | `0x55DC` |
 
-The image in `firmware/ub320i.fw` is 16,384 bytes, but it has not yet been compared byte-for-byte with an image extracted from the original vendor package. A matching size and successful re-enumeration do not prove image provenance or successful tuner initialization.
+The original `AS11Loader.sys` embeds a 16 KiB encrypted firmware payload. Static analysis recovered it by subtracting one from each stored byte and applying AES-128-ECB decryption with the key embedded in the loader. The recovered image is 16,384 bytes and its SHA-256 (`46d0b61554f436516445a8aafbc7114de434cc7d13a8bc964cb870d68c090967`) matches the existing `firmware/ub320i.fw` hash exactly. The x86 and x64 vendor loaders contain identical encoded payloads and both recover the same hash. This verifies the checked-in image against the vendor loader package; it does not by itself prove successful Linux initialization or reception.
+
+To reproduce the extraction offline (no USB access), install `unzip` and the Python `cryptography` package, then extract either architecture's loader and run the verifier:
+
+~~~bash
+sudo apt install unzip python3-cryptography
+unzip -p driver/Windows/Driver_UB320i_V1.09.10.26.091026.zip \\
+  Data/x64/AS11Loader.sys > /tmp/AS11Loader.sys
+python3 scripts/extract_firmware.py /tmp/AS11Loader.sys \\
+  --output /tmp/ub320i-recovered.fw
+sha256sum /tmp/ub320i-recovered.fw
+~~~
+
+The extractor validates the PE architecture, payload location/signature, adjacent `wIndex` marker and final SHA-256 before writing the output. It supports both x86 and x64 loader binaries. The four firmware requests upload 10,240 bytes from offsets `0x0000`, `0x2000`, `0x2800` and `0x3800`; the complete 16 KiB image is not sent as one contiguous transfer.
 
 Preview the transfer plan without sending USB commands:
 
@@ -217,4 +230,4 @@ A successful firmware upload, descriptor enumeration, frontend registration or m
 
 - Repository support code follows the repository license.
 - The firmware image is third-party material; the repository license does not grant redistribution rights.
-- Vendor Windows binaries are proprietary and are not included as a usable package. The original ZIP path is retained as a 2-byte placeholder for reference only; see `driver/Windows/README.md`.
+- The original vendor Windows driver ZIP is retained as research material. Its binaries are proprietary and must not be executed as part of Linux bring-up; see the static analysis notes under `docs/`.
