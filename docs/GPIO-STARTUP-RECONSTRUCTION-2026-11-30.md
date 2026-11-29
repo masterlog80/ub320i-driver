@@ -60,13 +60,13 @@ Using the cross-model value/mask interpretation, the recovered `wValue` constant
 The x64 startup flow recovered from VA `0x164DC` and helper VA `0x162C8` is:
 
 1. Read register 2 and branch on the returned chip type.
-2. Run the mode-nonzero GPIO helper: `0x0C00`, wait 80 ms; `0xF4F4`, wait 100 ms.
+2. Invoke the mode-nonzero GPIO helper. The helper emits `0x0C00`, waits 80 ms, emits `0xF4F4`, then waits 100 ms only for device index zero; for a nonzero device index this helper performs no GPIO transfer.
 3. For type `0x11`, run the device-index-dependent pulse group:
    - device index zero: `0xFFFF`, 50 ms; `0xFF00`, 50 ms; `0xFFFF`, 50 ms;
    - nonzero device index: `0x80FF`, 50 ms; `0x8000`, 50 ms; `0x80FF`, 50 ms.
 4. Run the capability probe (`bRequest=0x02`; index zero uses `wValue=0x095A`, nonzero uses `0x0900`), then a secondary device-state helper.
-5. Run mode zero: `0x0400`, wait 30 ms, then `0xF000`. For device index zero, also issue `0x0808` and wait 200 ms.
-6. Run mode nonzero again (`0x0C00` / 80 ms, `0xF4F4` / 100 ms), then mode zero again.
+5. Invoke the mode-zero helper. For device index zero it emits `0x0400`, waits 30 ms, then emits `0xF000`; for a nonzero device index it performs no GPIO transfer. For device index zero, also issue `0x0808` and wait 200 ms.
+6. Invoke mode nonzero again, then mode zero again. As above, these helper calls emit their `0x0C00`/`0xF4F4` and `0x0400`/`0xF000` pairs only for device index zero.
 7. Additional `0x0808` / 1-second handling is conditional on device-configuration bits.
 
 The static source confirms the constants and call order, but not a complete retry policy. Some later paths also call the separate `0xFBxx` GPIO helper at VA `0x13240`.
