@@ -236,7 +236,7 @@ Consequently, the earlier statement that the raw endpoint data had no MPEG-TS sy
 The driver selects a stream path using two separate state values:
 
 1. The register-2 read described above selects device type `0x16` for response `16 52`, or type `0x11` for the alternate response (the capture's `11 52`).
-2. During initialization, VA `0x1678B` calls the capability probe at `0x1A648`. That probe retries a vendor `bRequest=0x02` read up to ten times with 10 ms delays. For device index zero, the request uses `wValue=0x095A`, `wIndex=0`, and `wLength=2`; for the other index, it uses `wValue=0x0900`. The shared `0x02` helper expects a leading status byte of `1` and returns the following byte.
+2. During initialization, VA `0x1678B` calls the capability probe at `0x1A648`. That probe retries a vendor `bRequest=0x02` read up to ten times with 10 ms delays. For device index zero, the request uses `wValue=0x0900`, `wIndex=0`, and `wLength=2`; for the nonzero index, it uses `wValue=0x095A`. The shared `0x02` helper expects a leading status byte of `1` and returns the following byte.
 3. A successful probe sets device flag `+0x4736A=1`. In the packet routine, that flag selects a byte-for-byte copy path. If the probe fails, the flag remains zero; for type `0x11`, the driver selects the alternate sync-normalization and AES path.
 
 This means AES processing is **conditional**, not something to apply blindly to every capture. The existing pcap must be checked for the `0x02` probe request/response and the `0xC7` sync pattern to determine which branch was used in the successful live-TV session.
