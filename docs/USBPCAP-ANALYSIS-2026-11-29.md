@@ -93,7 +93,7 @@ The `0x06` / `0x07` positions agree with the static vendor driver's one-byte pip
 
 ### Correction to the earlier static note for request 0x14
 
-The supplied x64 vendor BDA binary's `bRequest=0x14` builder at VA `0x15E78` sets `wIndex=0x0000`. This capture instead consistently shows `wIndex=0x0001` for its 22 observed calls, alongside `wValue=0x02EE` and `wLength=2`. The installed driver file reports embedded FileVersion `1.07.06.14`, which matches the embedded version resource of the supplied x64 SYS despite the ZIP/INF package label `1.09.10.26`. The installed file has the same size (107,136 bytes), but its SHA-256 was not included in the user's output, so byte identity is not yet confirmed. Do not attribute the request discrepancy to the INF/package version label; keep its source/path unresolved.
+The supplied x64 vendor BDA binary's single statically identified `bRequest=0x14` builder at VA `0x15E78` sets `wIndex=0x0000`; the common helper at VA `0x10FC0` copies the two index bytes unchanged into the URB. An independent parse of the PCAPNG confirms all 22 captured submissions have `bmRequestType=0xC0`, `wValue=0x02EE`, `wIndex=0x0001` and `wLength=2`. The installed driver file reports embedded FileVersion `1.07.06.14`, which matches the embedded version resource of the supplied x64 SYS despite the ZIP/INF package label `1.09.10.26`. The installed file has the same size (107,136 bytes), but its SHA-256 was not included in the user's output, so byte identity is not yet confirmed. Do not attribute the request discrepancy to the INF/package version label; the source/path of these transfers remains unresolved.
 
 ### The bRequest=0x13 sequence
 
