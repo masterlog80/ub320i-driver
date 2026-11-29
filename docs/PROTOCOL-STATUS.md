@@ -61,13 +61,13 @@ No frequency register write should be used as a substitute.
 
 The warm device has two bulk IN endpoints: `0x81` and `0x82`. Neither is a status endpoint by assumption. The bridge exposes per-PID pipe behavior, with separate pipe start and stop commands.
 
-The 2026-11-29 session confirms the warm configuration has bulk IN endpoints `0x81` and `0x82`; only `0x81` was used. A `bRequest=0x06`, value/index zero, one-byte response (`01`) immediately precedes the sustained `0x81` read sequence; three similar `bRequest=0x07` calls occur during teardown. This agrees with the reported pipe start/stop roles, but does not yet reveal PID parameters or endpoint-to-pipe mapping. The captured 3.5 MB `0x81` payload does not show 188-byte MPEG-TS sync and is not yet a validated TS capture. See [capture analysis](USBPCAP-ANALYSIS-2026-11-29.md).
+The 2026-11-29 session confirms the warm configuration has bulk IN endpoints `0x81` and `0x82`; only `0x81` was used. A `bRequest=0x06`, value/index zero, one-byte response (`01`) immediately precedes the sustained `0x81` read sequence; three similar `bRequest=0x07` calls occur during teardown. This agrees with the reported pipe start/stop roles, but does not yet reveal PID parameters or endpoint-to-pipe mapping. The captured 3.5 MB `0x81` payload does not show 188-byte MPEG-TS sync and is not yet a validated raw TS capture. However, the user confirmed that the official KWorld application displayed actual live, moving TV video during this capture session. This proves the captured Windows session achieved successful live reception and preview; investigation should now focus on the Windows data-path framing/processing between USB bulk reads and the video decoder, not assume tuner-lock failure. See [capture analysis](USBPCAP-ANALYSIS-2026-11-29.md).
 
 Still missing: endpoint-to-pipe mapping, PID programming, complete pipe command setup fields, startup ordering, teardown ordering, and verified stream framing.
 
 ## Evidence required
 
-A first Windows USBPcap recording has now been collected and analyzed. It includes firmware upload, warm enumeration, application control activity and sustained endpoint `0x81` reads. See [the 2026-11-29 analysis](USBPCAP-ANALYSIS-2026-11-29.md). Follow-up evidence must establish whether visible TV preview was active and how to decode/validate the bulk payload.
+A first Windows USBPcap recording has now been collected and analyzed. It includes firmware upload, warm enumeration, application control activity and sustained endpoint `0x81` reads. The user confirmed that live, moving TV video was displayed by the official KWorld application during this session. Treat this as the successful end-to-end reference capture. Follow-up work should reverse-engineer how the Windows driver/application handles the raw bulk payload, which does not show conventional MPEG-TS sync at the tested strides. See [the 2026-11-29 analysis](USBPCAP-ANALYSIS-2026-11-29.md).
 
 For each control transfer, record:
 
