@@ -9,7 +9,7 @@ This file records observed behavior without pretending that request numbers alon
 | Cold / bootloader | `1738:5211` | Vendor INF/configuration |
 | Warm / firmware-loaded | `1b80:b320` | Vendor INF/configuration |
 
-The checked-in image is 0x4000 bytes. Its byte-for-byte identity with the UB320-i vendor image is not yet established.
+The checked-in image is 0x4000 bytes. Its byte-for-byte identity with the UB320-i vendor image is not yet established. The first Windows USBPcap session (2026-11-29) captured all four firmware OUT transfers with successful completion; see [capture analysis](USBPCAP-ANALYSIS-2026-11-29.md). The cold device descriptor itself was not captured before those transfers.
 
 ## Operational command families
 
@@ -61,11 +61,13 @@ No frequency register write should be used as a substitute.
 
 The warm device has two bulk IN endpoints: `0x81` and `0x82`. Neither is a status endpoint by assumption. The bridge exposes per-PID pipe behavior, with separate pipe start and stop commands.
 
-Missing: endpoint-to-pipe mapping, PID programming, all pipe command setup fields, transfer sizes, startup ordering, teardown ordering, and verified TS packet format. A valid MPEG-TS capture is still required.
+The 2026-11-29 session confirms the warm configuration has bulk IN endpoints `0x81` and `0x82`; only `0x81` was used. A `bRequest=0x06`, value/index zero, one-byte response (`01`) immediately precedes the sustained `0x81` read sequence; three similar `bRequest=0x07` calls occur during teardown. This agrees with the reported pipe start/stop roles, but does not yet reveal PID parameters or endpoint-to-pipe mapping. The captured 3.5 MB `0x81` payload does not show 188-byte MPEG-TS sync and is not yet a validated TS capture. See [capture analysis](USBPCAP-ANALYSIS-2026-11-29.md).
+
+Still missing: endpoint-to-pipe mapping, PID programming, complete pipe command setup fields, startup ordering, teardown ordering, and verified stream framing.
 
 ## Evidence required
 
-A Windows USBPcap recording should include cold enumeration, firmware upload, warm enumeration, application initialization, tune to a known-good channel, sustained preview, preview stop and application close.
+A first Windows USBPcap recording has now been collected and analyzed. It includes firmware upload, warm enumeration, application control activity and sustained endpoint `0x81` reads. See [the 2026-11-29 analysis](USBPCAP-ANALYSIS-2026-11-29.md). Follow-up evidence must establish whether visible TV preview was active and how to decode/validate the bulk payload.
 
 For each control transfer, record:
 
