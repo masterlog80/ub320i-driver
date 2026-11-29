@@ -199,6 +199,12 @@ The request-builder routines provide more precise fields than the earlier reques
 
 One code path at VA `0x164DC` calls the `0x17` helper for register `2`. If the two returned bytes are `16 52`, it selects device type `0x16`; otherwise it selects type `0x11`, sets the alternate-stream flag, and follows a different GPIO/stream path. The capture note's response `01 11 52` therefore matches the driver's type-`0x11` fallback branch; it is not necessarily an error or an unsupported chip ID.
 
+### Static `bRequest=0x13` sequence
+
+Within the type-0x11 initialization path, the routine at VA `0x19185` emits a 16-entry `bRequest=0x13` sequence when the capability-probe flag `+0x4736A` is zero. The low bytes of `wValue` follow the bit-reversed order `00, 10, 08, 18, 04, 14, 0C, 1C, 02, 12, 0A, 1A, 06, 16, 0E, 1E`; the high bytes are read from the second half of the 32-byte constant at `+0x17EAF` (`B7 DE 68 9A 07 47 62 5E 39 D6 7E 45 10 9D 1A C4`). The code then issues four additional `bRequest=0x13` operations using low byte `0x1E` and the final constant byte `0xC4`.
+
+The earlier USBPcap summary instead recorded high bytes `86 B1 90 80 2C 5D 7D 40 7A 54 E2 92 7A 31 3B 39` and four repeated `0x391E` values. The low-byte order resembles this static loop, but the high bytes and repeated value do not match this vendor binary's constant. Do not assume these capture packets are this exact code path; the original pcap and installed driver version need to be checked together.
+
 ## GPIO initialization sequence and timing
 
 The x64 helper at VA `0x162C8` sends `bRequest=0x08` vendor IN requests and calls the millisecond delay helper at VA `0x15B04` (which converts milliseconds to a negative 100-ns relative interval and waits on a kernel event). It only performs this sequence for device index zero:
@@ -261,14 +267,14 @@ This means AES processing is **conditional**, not something to apply blindly to 
 
 ### AES packet transform used by the alternate path
 
-The x64 driver contains an AES-128 context initializer at VA `0x1BE84`. For the type-0x11 path it builds a 128-bit key from the first 16 bytes of this 32-byte constant material:
+The x64 driver contains an AES-128 context initializer at VA `0x1BE84`. For the type-0x11 path it builds a 128-bit key from the first 16 bytes of a 32-byte constant at VA `0x289C0` (file offset `0x189C0`):
 
 ```
-ad 1e 56 a4 e8 c1 4c ce 90 f7 33 92 77 14 f8 b9
-fd 1c ef 71 d3 69 47 54 ab aa 58 bb 62 49 96 62
+15 1c 1c 0a 5b 61 6f 1a ad 60 46 f2 d5 03 91 c7
+b7 de 68 9a 07 47 62 5e 39 d6 7e 45 10 9d 1a c4
 ```
 
-The first 16 bytes become AES key `ad1e56a4e8c14cce90f733927714f8b9`. The code formats those bytes as hex, parses them back into a 16-byte key, sets a 128-bit key size and ten rounds, and expands the key. The packet routine uses mode zero, which dispatches through VA `0x1B72C` and its forward AES T-tables (AES-128 encryption direction).
+The first 16 bytes become AES key `151c1c0a5b616f1aad6046f2d50391c7`. The code formats those bytes as hex, parses them back into a 16-byte key, sets a 128-bit key size and ten rounds, and expands the key. The packet routine uses mode zero, which dispatches through VA `0x1B72C` and its forward AES T-tables (AES-128 encryption direction). The second 16 bytes are separately used by the `bRequest=0x13` initialization sequence described below.
 
 VA `0x19AE4` applies the transform to one 188-byte packet as follows:
 
