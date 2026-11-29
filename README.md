@@ -31,7 +31,7 @@ USB identifiers and descriptors are useful for identifying the device. They do n
 
 A first Windows USBPcap session was collected on 2026-11-29. It confirms the four firmware OUT transfers, warm-device enumeration, vendor control traffic and sustained reads from endpoint `0x81`. The user confirmed that the official KWorld application displayed actual live, moving TV video during this capture. This is now the successful end-to-end reference session. The raw bulk payload does not show conventional MPEG-TS sync at the tested strides, so the next task is to reconstruct the Windows driver's framing/processing path rather than assume reception failed. Details and unresolved fields are in [the capture analysis](docs/USBPCAP-ANALYSIS-2026-11-29.md). See [the Windows capture guide](docs/WINDOWS-USBCAP-CAPTURE.md) for repeat captures.
 
-The original Windows-driver reference path is retained under `driver/Windows/`. Note that the checked-in ZIP is only a 2-byte CRLF placeholder, not a usable driver archive; see [the Windows reference note](driver/Windows/README.md).
+The original KWorld Windows driver archive is now present under `driver/Windows/`. Its package layout, x86/x64 driver identities, BDA filter declarations, binary hashes, and unresolved firmware provenance are documented in [the static driver analysis](docs/WINDOWS-DRIVER-STATIC-ANALYSIS-2026-11-29.md). The ZIP is retained as research input; its binaries have not been executed.
 
 ## Operational protocol findings
 
