@@ -20,6 +20,18 @@ For property ID 9:
 
 This is a Windows Kernel Streaming/BDA property request above the USB control-transfer layer. Its buffer is therefore not expected to appear as a USB setup packet or USB bulk payload in the supplied USBPcap capture.
 
+## Application-side source and resolved context inputs
+
+The supplied Presto! PVR 8.21.00 binaries identify `NsDev2.dll` as the application-side sender of Kernel Streaming property ID 9. Its routine at VA `0x1001646B` calls `IKsPropertySet::Set` with a 32-byte buffer: the first 16-byte half is the AP-key/challenge token, and the second half is the PC key supplied by `HPVR.exe` through `NSDEV2_SetPCKey`.
+
+The driver context helper at VA `0x18AD0` uses the raw selected AP key, the raw PC key, and a 16-byte device-information base block. The captured `bRequest=0x0C` 58-byte response gives that block exactly:
+
+`00 00 00 00 00 00 00 00 1B 80 B3 20 EF 00 EE FB`
+
+For each of the AP key, PC key, and base block, the driver expands an AES-128 encryption schedule and extracts the final 16-byte round key. It adds the three round keys bytewise modulo 256 to form the mixed seed at device-extension offset `+0x17E9F). It builds mode-0 and mode-1 contexts from that seed. The captured capability response `00 11` selects the mode-0 AES packet path, which processes twelve 16-byte blocks at 15-byte strides per 188-byte packet.
+
+`HPVR.exe` generates the 16-byte PC key from Windows local identifiers (volume serial, `GetSystemInfo` architecture/level/revision, and three numeric slices of the Windows ProductId). The key is not needed from the user: it can be computed locally and kept in memory. The only remaining configuration fact is whether `[Test] DisableEncryption` in the `NsDEV.ini` beside `NsDev2.dll` is nonzero. The app bundle did not include this INI. See [the Presto! PVR application analysis](PRESTO-PVR-APPLICATION-ANALYSIS-2026-11-29.md).
+
 ## Per-device challenge state
 
 During initialization, the driver seeds the imported C runtime `srand` function from the 64-bit value read at `KUSER_SHARED_DATA + 0x14`, then calls imported `rand` eight times and combines the results into 16 bytes at device-extension offset `+0x4`.
