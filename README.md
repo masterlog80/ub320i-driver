@@ -2,7 +2,7 @@
 
 > **Status: research / bring-up stage. This repository does not yet contain a verified tuner or MPEG-TS capture implementation.** The earlier Python tuner and DVB-USB module used an incorrect operational register protocol. Those sources are retained as disabled historical references, not as usable drivers.
 
-The current development strategy is **userspace-first protocol reconstruction**, while keeping Linux DVB integration as a future option. A new Linux machine with DVB support is now available; its exact DVB-USB v2 configuration still needs to be checked before deciding whether the kernel prototype can be revived.
+The development direction is now **native Linux kernel-driver-first**. The initial cold-device firmware-loader stage is tracked separately in draft PR #8; this research branch itself contains the static-analysis reports and offline tools, not that kernel module. The eventual warm-device driver should use the Linux DVB-USB v2 framework after the operational startup, tuner-control and packet paths have been verified. Do not revive or load the archived `0x90`/`0x91` prototype.
 
 ## Hardware identity
 
@@ -212,18 +212,18 @@ ub320i-driver/
 
 ## Presto! PVR key derivation research
 
-The installed Presto! PVR 8.21.00 binaries identify the property-ID-9 application path. The driver mixes AES-128 final round keys derived from the selected AP key, the HPVR-generated PC key, and the device identity block from the existing capture. The device block and mode-0 packet-AES path are resolved; only the local `NsDEV.ini` `[Test] DisableEncryption` selection remains unknown. The DLL passes the relative filename `NsDEV.ini` to `GetPrivateProfileIntA`, so Windows resolves it against HPVR's process current working directory (typically its shortcut Start-in directory). See [the application analysis](docs/PRESTO-PVR-APPLICATION-ANALYSIS-2026-11-29.md) and [the property-ID-9 analysis](docs/KS-PROPERTY-ID-9-AES-ANALYSIS-2026-11-29.md).
+The installed Presto! PVR 8.21.00 binaries identify the property-ID-9 application path. The driver mixes AES-128 final round keys derived from the selected AP key, the HPVR-generated PC key, and the device identity block from the existing capture. The PC-key generation formula is recovered, but its inputs are Windows-specific (volume serial, processor fields and Windows ProductId); no equivalent Linux input mapping is established. The active AP-key branch depends on the effective `NsDEV.ini` `[Test] DisableEncryption` setting, which was not included in the supplied application bundle. Neither value should be guessed or replaced with arbitrary Linux identifiers. See [the application analysis](docs/PRESTO-PVR-APPLICATION-ANALYSIS-2026-11-29.md) and [the property-ID-9 analysis](docs/KS-PROPERTY-ID-9-AES-ANALYSIS-2026-11-29.md).
 
 ## Current acceptance criteria
 
-The next steps should be evidence-driven and independently verifiable:
+The remaining work should be completed in evidence-backed kernel-driver stages:
 
-1. Determine the effective `NsDEV.ini` `[Test] DisableEncryption` setting for the HPVR process working directory, derive the HPVR PC key locally without disclosing machine identifiers, and verify the AP/PC/device three-round-key AES seed.
-2. Apply the verified packet transform and validate adaptation fields, continuity counters, PAT/PMT and PES data on the resulting stream.
-3. Determine the device-side meaning of the mode-4 `bRequest=0x14` operation and correlate it with the neighboring bridge/tuner-control transactions; its captured `wIndex=1` setup field is now explained by the caller-buffer copy.
-4. Confirm the I²C-gate and tuner selector 5/6/7 operations on the wire.
-5. Complete the GPIO pin/polarity/reset and retry interpretation.
-6. Establish pipe/PID mapping and then implement/test the Linux userspace path before DVB kernel integration.
+1. Build and deliberately test the cold-device firmware-loader module against the Ubuntu 24.04.5 target kernel; confirm re-enumeration as `1b80:b320`.
+2. Reconstruct the warm-device startup state machine from the recovered GPIO, chip-identification and initialization sequence. Implement only operations whose request direction, setup fields, payload and response semantics are established.
+3. Resolve the demodulator-gate and tuner I²C transaction serialization for selectors 5/6/7, then implement channel tuning using the recovered 56-entry table.
+4. Determine bridge and pipe/PID configuration and preserve the observed endpoint framing and packet boundaries.
+5. Reproduce the type-0x11 AES context without exposing machine identifiers. The PC-key algorithm is known, but the Windows-derived input values, Linux key-provisioning strategy and `NsDEV.ini` AP-key selection remain open; do not use guessed replacements.
+6. Validate the packet transform against the existing capture, then establish valid TS adaptation fields, continuity counters, PAT/PMT and PES before registering the DVB frontend and stream path through DVB-USB v2.
 
 A successful firmware upload, descriptor enumeration, frontend registration or mocked test is not proof of reception. The project is not a working DVB tuner until a valid transport stream has been captured and checked.
 
