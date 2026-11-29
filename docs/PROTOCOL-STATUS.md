@@ -17,8 +17,8 @@ The following roles were reported from direct UB320-i hardware investigation:
 
 | Request ID | Reported role | Missing details |
 |---|---|---|
-| `0x17` | Register-read helper | Vendor IN; `wValue` is an 8-bit register selector, `wIndex=0`, `wLength=1+data length`; helper drops the first response byte. One code path expects register-2 response `16 52`, while the capture note has `11 52`; reconcile before using as chip ID. |
-| `0x03`, `0x02` | I²C-related operations | Vendor IN in the shared x64 helper; `0x02` returns status-prefixed data, `0x03` preloads a buffer but still uses IN direction. Exact bus transaction semantics and write payload encoding remain unresolved. |
+| `0x17` | Register-read helper | Vendor IN; `wValue` is an 8-bit register selector, `wIndex=0`, `wLength=1+data length`; helper drops the first response byte. Register-2 response `16 52` selects device type `0x16`; an alternate response such as the capture's `11 52` selects type `0x11` and a different stream path. |
+| `0x03`, `0x02` | I²C-related operations | Vendor IN in the shared x64 helper; `0x02` returns status-prefixed data and is also used for a capability probe (`wValue=0x095A` for device index 0 or `0x0900` otherwise, `wIndex=0`, `wLength=2`). `0x03` preloads a buffer but still uses IN direction. Exact bus transaction semantics and write payload encoding remain unresolved. |
 | `0x08` | I/O pins | Vendor IN; two-byte `wValue` encoding and one-byte readback cached in device state. Pin polarity/mask semantics remain incomplete. |
 | `0x04`, `0x05` | Bridge-register family | Vendor IN; `wValue` includes address/direction bits and response handling differs between the pair. Exact register semantics remain incomplete. |
 | `0x06`, `0x07` | Pipe start/stop | Vendor IN, `wIndex=0`, one-byte response; captured zero-valued start and teardown requests fit the builders. Pipe/PID mapping remains unknown. |
@@ -40,7 +40,7 @@ Required behavior reported from hardware:
 3. Retry handling.
 4. Chip-ID read and validation.
 
-One x64 code path reads register `2` using `bRequest=0x17` and expects bytes `16 52`; the capture note for a request with the same `wValue` reports `11 52`. Treat this as unresolved until the exact event/call path is matched. Not yet transcribed: reset control request or GPIO, pin/value/mask, polarity, pulse width, delay values, retry conditions/count and authoritative chip-ID response.
+One x64 code path reads register `2` using `bRequest=0x17`. Bytes `16 52` select type `0x16`; another response (the capture reports `11 52`) selects type `0x11`, sets the alternate-stream flag and follows a different GPIO/stream path. The capture's `11 52` response is therefore consistent with the driver's alternate branch. Not yet transcribed: reset control request or GPIO, pin/value/mask, polarity, pulse width, delay values and retry conditions/count.
 
 The previous Python and C prototypes' writes labelled reset are not the hardware reset sequence: they used the unverified `0x90`/`0x91` register interface.
 
@@ -61,13 +61,25 @@ Still missing: confirmed tuner/demodulator I²C addresses, gate control semantic
 
 The warm device has two bulk IN endpoints: `0x81` and `0x82`. Neither is a status endpoint by assumption. The bridge exposes per-PID pipe behavior, with separate pipe start and stop commands.
 
-The 2026-11-29 session confirms the warm configuration has bulk IN endpoints `0x81` and `0x82`; only `0x81` was used. A `bRequest=0x06`, value/index zero, one-byte response (`01`) immediately precedes the sustained `0x81` read sequence; three similar `bRequest=0x07` calls occur during teardown. This agrees with the reported pipe start/stop roles, but does not yet reveal PID parameters or endpoint-to-pipe mapping. The captured 3.5 MB `0x81` payload does not show 188-byte MPEG-TS sync and is not yet a validated raw TS capture. However, the user confirmed that the official KWorld application displayed actual live, moving TV video during this capture session. This proves the captured Windows session achieved successful live reception and preview; investigation should now focus on the Windows data-path framing/processing between USB bulk reads and the video decoder, not assume tuner-lock failure. See [capture analysis](USBPCAP-ANALYSIS-2026-11-29.md).
+The 2026-11-29 session confirms the warm configuration has bulk IN endpoints `0x81` and `0x82`; only `0x81` was used. A `bRequest=0x06`, value/index zero, one-byte response (`01`) immediately precedes the sustained `0x81` read sequence; three similar `bRequest=0x07` calls occur during teardown. This agrees with the reported pipe start/stop roles, but does not yet reveal PID parameters or endpoint-to-pipe mapping. The earlier byte-level scan did not find ordinary `0x47` sync at 188-byte intervals. The BDA driver also recognizes `0xC7` at 188-byte spacing, scans eight packets for alignment, and can clear the high bit on packet starts. For type `0x11`, a separate `bRequest=0x02` capability probe selects either a byte-for-byte path or a custom AES-128 transform over twelve overlapping 16-byte blocks per 188-byte packet. The user confirmed that the official KWorld application displayed actual live, moving TV video during this capture session. This proves the captured Windows session achieved successful live reception and preview; the raw capture must now be checked for `0xC7` sync and the capability-probe response to determine which stream path was active. See [capture analysis](USBPCAP-ANALYSIS-2026-11-29.md).
 
-Still missing: endpoint-to-pipe mapping, PID programming, complete pipe command setup fields, startup ordering, teardown ordering, and verified stream framing.
+Still missing: endpoint-to-pipe mapping, PID programming, complete pipe command setup fields, startup ordering, teardown ordering, the captured capability-probe result and validation of the correct stream transform against the original payload.
+
+## Stream framing and conditional transform
+
+The x64 BDA driver scans bulk data for eight sync markers separated by 188 bytes, accepting either `0x47` or `0xC7`. If the first three are `0xC7`, one branch clears bit 7 at each packet start.
+
+For device type `0x11`, the `bRequest=0x02` capability probe controls the transform:
+
+- Probe success sets `+0x4736A=1`; the packet routine copies 188-byte packets unchanged.
+- Probe failure leaves the flag zero; the driver can normalize `0xC7` sync markers and apply the AES-128 path.
+- The AES key used by that path is `ad1e56a4e8c14cce90f733927714f8b9`. The driver preserves bytes 0–6 and processes twelve 16-byte blocks at 15-byte strides, with one-byte overlap between blocks.
+
+The offline comparison tool is `scripts/transform_ub320i_stream.py`. It accepts flat endpoint payload bytes (not pcapng) and supports `aes`, `raw`, and `normalize` modes. It has only passed synthetic tests; it is not yet validated against the original capture. See [Windows driver static analysis](WINDOWS-DRIVER-STATIC-ANALYSIS-2026-11-29.md).
 
 ## Evidence required
 
-A first Windows USBPcap recording has now been collected and analyzed. It includes firmware upload, warm enumeration, application control activity and sustained endpoint `0x81` reads. The user confirmed that live, moving TV video was displayed by the official KWorld application during this session. Treat this as the successful end-to-end reference capture. Follow-up work should reverse-engineer how the Windows driver/application handles the raw bulk payload, which does not show conventional MPEG-TS sync at the tested strides. See [the 2026-11-29 analysis](USBPCAP-ANALYSIS-2026-11-29.md).
+A first Windows USBPcap recording has now been collected and analyzed. It includes firmware upload, warm enumeration, application control activity and sustained endpoint `0x81` reads. The user confirmed that live, moving TV video was displayed by the official KWorld application during this session. Treat this as the successful end-to-end reference capture. Follow-up work should recheck the raw bulk payload for the driver's alternate `0xC7` sync marker and inspect the `bRequest=0x02` capability probe that selects the conditional AES path. See [the 2026-11-29 analysis](USBPCAP-ANALYSIS-2026-11-29.md).
 
 For each control transfer, record:
 
