@@ -65,9 +65,11 @@ These PDB paths are build metadata, not source code and not proof of the origina
 
 The archive contains no standalone file whose name ends in `.fw` or `.bin`. The loader INF identifies `AS11Loader.sys` as the firmware-download driver, but the INF does not document its IOCTL protocol or identify a firmware image.
 
+**Additional loader-code finding:** static disassembly of the x64 `AS11Loader.sys` shows references to the registry value name `ImagePath`, `ZwOpenKey`, `ZwQueryValueKey`, `ZwCreateFile`, and `ZwReadFile`. The code constructs a `\\SystemRoot\\`-prefixed path and opens/reads a file in 0x1000-byte chunks, then processes the data using internal helper routines. This is strong evidence that the loader obtains an image/file from a registry-configured path rather than relying only on a firmware byte array hard-coded in the USB request routine. The exact registry key, resolved path on the user's Windows installation, file format, and relationship between that file and the firmware transfers still need to be confirmed. In particular, do not assume the path points to the driver itself or to a separate `.fw` file until the registry setup and installer logic are traced.
+
 The checked-in `firmware/ub320i.fw` is 16,384 bytes with SHA-256 `46d0b61554f436516445a8aafbc7114de434cc7d13a8bc964cb870d68c090967` (measured in the earlier Linux dry-run session). A byte-for-byte search for this exact 16 KiB sequence in the x86/x64 loader and operational SYS files found no match.
 
-That negative result does **not** prove that the firmware is absent from the package: it could be embedded in a packed installer, compressed or transformed, or delivered through another resource not yet examined. The outer `setup.exe` and inner setup utilities have not been unpacked or reverse engineered. The loader driver's large initialized data section also needs further inspection before concluding that it contains no firmware payload.
+That negative result does **not** prove that the firmware is absent from the package: it could be embedded in a packed installer, compressed or transformed, or stored in the image file referenced by the loader's `ImagePath` registry value. The outer `setup.exe` and inner setup utilities have not been unpacked or reverse engineered. The loader driver's large initialized data section and the file-format parsing path also need further inspection before concluding where the firmware payload resides.
 
 Therefore:
 - the existing firmware image remains unverified;
@@ -77,7 +79,7 @@ Therefore:
 ## What this package adds to the reverse-engineering plan
 
 1. **Trace the loader driver interface.** Reverse engineer `AS11Loader.sys` dispatch routines and the IOCTL values/buffer layouts used to submit firmware data. Correlate these with the already observed vendor control transfers `0xAB` and `0xAC`.
-2. **Find the firmware source.** Inspect the outer installer and loader driver's initialized data/resources. If a candidate payload is found, compare its exact bytes and hash with `firmware/ub320i.fw`.
+2. **Resolve the loader image path.** Trace how the installer populates the `ImagePath` registry value, determine the exact file opened by the loader, and document its container format. Compare any extracted payload with `firmware/ub320i.fw` byte-for-byte.
 3. **Trace the operational BDA driver.** Map its USB request construction, reset/initialization, I²C gate and tuner writes, bridge setup, pipe start/stop, and stream read path against the existing USBPcap session.
 4. **Understand the capture graph.** Determine why the Windows application displayed live video while the captured endpoint `0x81` bytes did not show conventional 188-byte MPEG-TS sync. The BDA driver may expose a transformed or framed stream to Kernel Streaming; the INF's filter/pin declarations are a useful starting point, not proof of the transformation.
 5. **Keep all conclusions evidence-labelled.** INF declarations and PE imports are static facts; runtime request semantics still require disassembly/capture correlation.
