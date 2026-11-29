@@ -230,3 +230,6 @@ bash scripts/ubuntu-dvb-check.sh | tee ubuntu-dvb-inventory.txt
 
 It checks the running kernel's DVB configuration, DVB-related modules, headers, USB enumeration and DVB device nodes. It does not load modules or send USB requests. See [Linux host inventory](docs/LINUX-HOST-INVENTORY.md) for interpretation and next steps.
 
+
+
+The first Ubuntu 24.04.5 inventory confirmed DVB core, DVB-USB v1/v2 modules, matching 6.8.0-151 kernel headers and USB passthrough of the cold `1738:5211` device. See [the recorded inventory](docs/UBUNTU-24-INVENTORY-2026-11-29.md). The next step is a passive descriptor probe; firmware has not been uploaded.
