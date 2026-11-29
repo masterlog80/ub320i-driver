@@ -9,7 +9,7 @@ This file records observed behavior without pretending that request numbers alon
 | Cold / bootloader | `1738:5211` | Vendor INF/configuration |
 | Warm / firmware-loaded | `1b80:b320` | Vendor INF/configuration |
 
-The checked-in image is 0x4000 bytes. Its SHA-256 now matches the image recovered from the original x86/x64 vendor `AS11Loader.sys` binaries exactly (`46d0b61554f436516445a8aafbc7114de434cc7d13a8bc964cb870d68c090967`). The first Windows USBPcap session (2026-11-29) captured all four firmware OUT transfers with successful completion; see [capture analysis](USBPCAP-ANALYSIS-2026-11-29.md). The cold device descriptor itself was not captured before those transfers.
+The checked-in image is 0x4000 bytes with SHA-256 `46d0b61554f436516445a8aafbc7114de434cc7d13a8bc964cb870d68c090967`. It has **not** been byte-verified against the original vendor firmware: an exact contiguous match was not found in the four x86/x64 SYS binaries searched. The loader reads its own `AS11Loader.sys` image and parses a marker/record, so embedded, encoded or fragmented firmware data remains possible. The first Windows USBPcap session (2026-11-29) captured all four firmware OUT transfers with successful completion; see [capture analysis](USBPCAP-ANALYSIS-2026-11-29.md). The cold device descriptor itself was not captured before those transfers.
 
 ## Operational command families
 
