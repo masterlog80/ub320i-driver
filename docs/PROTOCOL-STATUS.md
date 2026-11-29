@@ -9,7 +9,7 @@ This file records observed behavior without pretending that request numbers alon
 | Cold / bootloader | `1738:5211` | Vendor INF/configuration |
 | Warm / firmware-loaded | `1b80:b320` | Vendor INF/configuration |
 
-The checked-in image is 0x4000 bytes. Its byte-for-byte identity with the UB320-i vendor image is not yet established. The first Windows USBPcap session (2026-11-29) captured all four firmware OUT transfers with successful completion; see [capture analysis](USBPCAP-ANALYSIS-2026-11-29.md). The cold device descriptor itself was not captured before those transfers.
+The checked-in image is 0x4000 bytes and its provenance is **verified** against both original vendor loader binaries. The x64 and x86 `AS11Loader.sys` files contain the same encoded 16 KiB payload in `.data`; subtracting one from each stored byte and AES-128-ECB decrypting with key `277883a707d748ed8e12abfb89ccbd77` recovers byte-identical images with SHA-256 `46d0b61554f436516445a8aafbc7114de434cc7d13a8bc964cb870d68c090967`, matching the checked-in file. See [the extractor](../scripts/extract_firmware.py) and [the static analysis](WINDOWS-DRIVER-STATIC-ANALYSIS-2026-11-29.md). The loader's separate marker/hash routine for its self-image remains unresolved. The first Windows USBPcap session (2026-11-29) captured all four firmware OUT transfers with successful completion; see [capture analysis](USBPCAP-ANALYSIS-2026-11-29.md). The cold device descriptor itself was not captured before those transfers.
 
 ## Operational command families
 
@@ -17,19 +17,19 @@ The following roles were reported from direct UB320-i hardware investigation:
 
 | Request ID | Reported role | Missing details |
 |---|---|---|
-| `0x17` | Register read | bmRequestType, value/index encoding, length, response |
-| `0x03`, `0x02` | I²C operations | Which is read/write, payload format, address placement, stop/repeated-start semantics |
-| `0x08` | I/O pins | Value/mask encoding, pin polarity, readback |
-| `0x04`, `0x05` | Bridge-register operations | Read/write direction, address/data packing and response |
-| `0x06`, `0x07` | Pipe start/stop | Pipe number, PID configuration, endpoint mapping, ordering |
+| `0x17` | Register-read helper | Vendor IN; `wValue` is an 8-bit register selector, `wIndex=0`, `wLength=1+data length`; helper drops the first response byte. Register-2 response `16 52` selects device type `0x16`; an alternate response such as the capture's `11 52` selects type `0x11` and a different stream path. |
+| `0x03`, `0x02` | I²C-related operations | Vendor IN in the shared x64 helper; `0x02` returns status-prefixed data and is also used for a capability probe. In the captured index-0 path, `wValue=0x095A`, `wIndex=0`, `wLength=2`; 20 attempts returned `00 11`, while the helper expects status byte `01`, so the capability flag remains clear and the type-0x11 AES stream path is selected. `0x03` preloads a buffer but still uses IN direction. Exact bus transaction semantics and write payload encoding remain unresolved. |
+| `0x08` | I/O pins | Vendor IN; two-byte `wValue` encoding and one-byte readback cached in device state. Pin polarity/mask semantics remain incomplete. |
+| `0x04`, `0x05` | Bridge-register family | Vendor IN; `wValue` includes address/direction bits and response handling differs between the pair. Exact register semantics remain incomplete. |
+| `0x06`, `0x07` | Pipe start/stop | Vendor IN, `wIndex=0`, one-byte response; captured zero-valued start and teardown requests fit the builders. Pipe/PID mapping remains unknown. |
+| `0x13` | 16-bit parameter/register operation | Vendor IN; `wValue=(high byte << 8) | low byte`, `wIndex=0`, one-byte response. The capture's 16-entry initialization sequence exactly matches the vendor routine's bit-reversed low-byte order and dynamic per-device high-byte array; the four final `0x391E` repeats also match. |
+| `0x14` | Generic mode-4 control operation | Vendor IN; x64 builder at VA `0x15E78` (x86 `0x11574`) initializes `wIndex=0`, then copies caller bytes starting at its low byte. The captured caller supplies one byte `0x01`, producing `wIndex=0x0001` and `wLength=2`; the installed x64 SYS hash matches the vendor archive exactly. Hardware-side semantics still need correlation. |
 
 Other command IDs exist and are not fully catalogued. Do not send arbitrary values to unknown requests.
 
 ## Windows URB observation: keep two fields distinct
 
-The earlier static Windows analysis described a path with Windows URB function `0x17` (`URB_FUNCTION_VENDOR_DEVICE`) and USB setup packet `bRequest=0x14`. Other reported fields were `wValue=(opcode << 8) | 0x00EE`, `wIndex=0`, and a two-byte response.
-
-URB function and USB setup `bRequest` are different fields. Separately, the hardware command notes identify request `0x17` as register read. The Windows capture must be inspected at the setup-packet level to understand whether the paths are related, distinct, or previously conflated.
+The original loader and the operational BDA driver both use Windows URB function `0x17` (`URB_FUNCTION_VENDOR_DEVICE`); this is not the USB setup packet's `bRequest`. The operational BDA driver's shared x64 helper at VA `0x10FC0` sets `TransferFlags=1` (vendor IN) and copies the request descriptor unchanged. The x64 `bRequest=0x14` builder at VA `0x15E78` initially clears `wIndex`, but then copies caller data starting at the low byte of `wIndex`. In the captured mode-4 path, caller routine VA `0x1A8E8` supplies a one-byte buffer containing `0x01` through retry wrapper VA `0x1A5B8`; this yields `wValue=0x02EE`, `wIndex=0x0001`, `wLength=2`, matching the capture. The x86 builder at VA `0x11574` has the same copy layout. The installed SYS SHA-256 `c6c7d0dab199d19ed77a6ab54469eeeae124de322456e81f69c977fefc8ee9d8` exactly matches the x64 SYS in the supplied ZIP. See [the Windows driver static analysis](WINDOWS-DRIVER-STATIC-ANALYSIS-2026-11-29.md).
 
 ## Startup
 
@@ -40,7 +40,7 @@ Required behavior reported from hardware:
 3. Retry handling.
 4. Chip-ID read and validation.
 
-Not yet transcribed: reset control request or GPIO, pin/value/mask, polarity, pulse width, delay values, retry conditions/count, chip-ID request/register and expected response bytes.
+One x64 code path reads register `2` using `bRequest=0x17`. Bytes `16 52` select type `0x16`; another response (the capture reports `11 52`) selects type `0x11`, sets the alternate-stream flag and follows a different GPIO/stream path. The capture's `11 52` response is therefore consistent with the driver's alternate branch. Partially recovered: `bRequest=0x08` GPIO initialization uses `wValue=0x0C00` (80 ms), `0xF4F4` (100 ms), then index-dependent `0xFFFF/0xFF00/0xFFFF` or `0x80FF/0x8000/0x80FF` with 50 ms waits; it later uses `0x0400`/`0xF000` and `0x0808` (200 ms). Pin mapping, polarity, which edge is the physical reset, and full retry conditions/count remain unresolved.
 
 The previous Python and C prototypes' writes labelled reset are not the hardware reset sequence: they used the unverified `0x90`/`0x91` register interface.
 
@@ -53,21 +53,40 @@ Reported sequence:
 3. Use values selected from a 56-entry table.
 4. Complete the demodulator/tuner sequence and verify lock.
 
-Missing: demodulator and tuner addresses, gate control bytes, all three payload definitions, complete 56-entry table, frequency index mapping, delay/retry handling and lock register interpretation.
+Recovered from the original x86/x64 KWorld driver: a 56-entry channel table for channels 13–68, center frequencies 473000–803000 kHz in 6 MHz steps, plus two channel-specific bytes per entry. The frequency-selection routine accepts ±1000 kHz and invokes a three-register helper sequence using selectors 5, 6 and 7 (selector 5 uses constant `0x70`; selectors 6/7 use the table bytes). See [the recovered table](TUNER-CHANNEL-TABLE-2026-11-29.md).
 
-No frequency register write should be used as a substitute.
+Still missing: confirmed tuner/demodulator I²C addresses, gate control semantics, exact on-wire data direction and payload encoding, and lock register interpretation. The shared control helper is vendor IN; do not treat its prefilled transfer buffer as a proven OUT payload.
 
 ## Endpoints and pipes
 
 The warm device has two bulk IN endpoints: `0x81` and `0x82`. Neither is a status endpoint by assumption. The bridge exposes per-PID pipe behavior, with separate pipe start and stop commands.
 
-The 2026-11-29 session confirms the warm configuration has bulk IN endpoints `0x81` and `0x82`; only `0x81` was used. A `bRequest=0x06`, value/index zero, one-byte response (`01`) immediately precedes the sustained `0x81` read sequence; three similar `bRequest=0x07` calls occur during teardown. This agrees with the reported pipe start/stop roles, but does not yet reveal PID parameters or endpoint-to-pipe mapping. The captured 3.5 MB `0x81` payload does not show 188-byte MPEG-TS sync and is not yet a validated raw TS capture. However, the user confirmed that the official KWorld application displayed actual live, moving TV video during this capture session. This proves the captured Windows session achieved successful live reception and preview; investigation should now focus on the Windows data-path framing/processing between USB bulk reads and the video decoder, not assume tuner-lock failure. See [capture analysis](USBPCAP-ANALYSIS-2026-11-29.md).
+The 2026-11-29 session confirms the warm configuration has bulk IN endpoints `0x81` and `0x82`; only `0x81` was used. A `bRequest=0x06`, value/index zero, one-byte response (`01`) immediately precedes the sustained `0x81` read sequence; three similar `bRequest=0x07` calls occur during teardown. The raw endpoint data has `0xC7` at every 188-byte packet boundary except for one 16-byte discontinuity at raw offset `2,369,928` (inside a 4096-byte completion, local offset 392). Omitting that 16-byte block for diagnostic re-alignment gives 18,856 complete candidate packets plus 144 tail bytes, all with `0xC7` sync. The 20 index-0 capability probes (`bRequest=0x02`, `wValue=0x095A`) all return `00 11`; this fails the driver's expected leading status byte `01` and selects the type-0x11 alternate AES branch. Header checks after `0xC7` to `0x47` normalization show no TEI, but 85 adaptation-field-length violations, no PID-0/PAT packets, and no PES start codes. Therefore sync framing is now established, but the captured bytes are not a validated MPEG-TS until the dynamically derived AES context is recovered and packets are decrypted. See [capture analysis](USBPCAP-ANALYSIS-2026-11-29.md).
 
-Still missing: endpoint-to-pipe mapping, PID programming, complete pipe command setup fields, startup ordering, teardown ordering, and verified stream framing.
+Still missing: endpoint-to-pipe mapping, PID programming, complete pipe command setup fields, startup ordering, teardown ordering, the two 16-byte configuration/property inputs to the dynamic AES derivation helper, and full TS validation after decryption.
+
+## Stream framing and conditional transform
+
+The type-0x11 AES context derivation is now statically traced across the Presto! PVR application and KWorld driver. The driver mixes the AES-128 round-10 keys of the selected AP key, PC key, and captured device-information block `00 00 00 00 00 00 00 00 1B 80 B3 20 EF 00 EE FB`, adding corresponding bytes modulo 256. The captured capability response `00 11` selects mode-0 AES processing. The HPVR routine that generates the 16-byte PC key is also recovered, but it uses Windows-specific inputs (system-volume serial, processor fields and Windows ProductId). The formula is known; the corresponding values are not present in USBPcap, and an equivalent Linux-side source has not been established. The effective `[Test] DisableEncryption` value from `NsDEV.ini` is also absent from the supplied application bundle. Do not substitute Linux machine identifiers or choose an AP-key branch without evidence. See [the Presto! PVR application analysis](PRESTO-PVR-APPLICATION-ANALYSIS-2026-11-29.md).
+
+
+
+The type-0x11 AES context depends on a 32-byte Kernel Streaming property-ID-9 input. Its first block is validated against embedded 64-entry candidate tables using per-start challenge state; its second block is passed to the derivation helper with device-state fields. The USBPcap file cannot supply this upper-layer buffer. See [the property-ID-9 analysis](KS-PROPERTY-ID-9-AES-ANALYSIS-2026-11-29.md).
+
+
+The x64 BDA driver scans bulk data for eight sync markers separated by 188 bytes, accepting either `0x47` or `0xC7`. If the first three are `0xC7`, one branch clears bit 7 at each packet start.
+
+For device type `0x11`, the `bRequest=0x02` capability probe controls the transform:
+
+- Probe success sets `+0x4736A=1`; the packet routine copies 188-byte packets unchanged.
+- Probe failure leaves the flag zero; the driver can normalize `0xC7` sync markers and apply the AES-128 path.
+- The active AES key is dynamically derived, not the first 16 bytes of the static constant at VA `0x289C0`. The driver takes two 16-byte blocks from a 32-byte Kernel Streaming property-ID-9 input, combines them with device-state bytes and fixed `EF 00 EE FB` via helper VA `0x18AD0`, and builds contexts at `+0x46ED4` and `+0x47104`. The USBPcap capture cannot contain this upper-layer property buffer. The packet routine preserves bytes 0–6 and processes twelve 16-byte blocks at 15-byte strides, with one-byte overlap between blocks.
+
+The read-only capture inspector is `scripts/inspect_ub320i_capture.py`; it extracts the endpoint `0x81` payload, identifies the single 16-byte discontinuity, and writes raw and sync-normalized diagnostic files. It does not decrypt packets. The packet AES context is dynamically derived from two 16-byte configuration/property inputs that are not carried as direct payloads in the capture, plus device-state bytes; the static data constant is not the active packet key. See [Windows driver static analysis](WINDOWS-DRIVER-STATIC-ANALYSIS-2026-11-29.md).
 
 ## Evidence required
 
-A first Windows USBPcap recording has now been collected and analyzed. It includes firmware upload, warm enumeration, application control activity and sustained endpoint `0x81` reads. The user confirmed that live, moving TV video was displayed by the official KWorld application during this session. Treat this as the successful end-to-end reference capture. Follow-up work should reverse-engineer how the Windows driver/application handles the raw bulk payload, which does not show conventional MPEG-TS sync at the tested strides. See [the 2026-11-29 analysis](USBPCAP-ANALYSIS-2026-11-29.md).
+A first Windows USBPcap recording has been re-analyzed against the vendor driver. It confirms the alternate `0xC7` sync format, the failed `bRequest=0x02` capability check and selection of the AES packet path. The 16-byte stream discontinuity is identified. The captured `bRequest=0x13` initialization sequence exactly matches the driver's dynamic runtime-array loop. The Presto! analysis identifies the two halves supplied through Kernel Streaming property ID 9 and recovers the PC-key-generation algorithm, but the capture does not contain the upper-layer property buffer or the Windows-specific local values used to create it. AP-key branch selection also depends on the absent `NsDEV.ini` setting. Therefore the exact per-installation stream context has not yet been reproduced or validated. See [the 2026-11-29 analysis](USBPCAP-ANALYSIS-2026-11-29.md) and [the Presto! analysis](PRESTO-PVR-APPLICATION-ANALYSIS-2026-11-29.md).
 
 For each control transfer, record:
 
