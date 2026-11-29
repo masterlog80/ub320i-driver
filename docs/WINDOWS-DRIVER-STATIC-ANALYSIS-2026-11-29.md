@@ -197,7 +197,7 @@ The request-builder routines provide more precise fields than the earlier reques
 | `0x17` | `0x1179C` | Register-read helper: `wValue` is the one-byte register selector, `wIndex=0`, `wLength=1+requested data length`, one-second timeout. The helper drops the first response byte and copies the rest to the caller. |
 | `0x18` | `0x11854` | Fixed `wValue=1`, `wIndex=0`, two-byte vendor IN request; checks the first response byte for `1`. |
 
-One code path at VA `0x13240` calls the `0x17` helper for register `2` and expects the two returned bytes to be `16 52`; otherwise it records `0x11` as the mismatch result and follows a GPIO-control branch. The earlier capture note reports a `0x17`, `wValue=2` response of `01 11 52`. That observation does not match the expected `16 52` in this code path. Do not hard-code the chip ID or reset sequence until the exact capture event/call path is reconciled.
+One code path at VA `0x164DC` calls the `0x17` helper for register `2`. If the two returned bytes are `16 52`, it selects device type `0x16`; otherwise it selects type `0x11`, sets the alternate-stream flag, and follows a different GPIO/stream path. The capture note's response `01 11 52` therefore matches the driver's type-`0x11` fallback branch; it is not necessarily an error or an unsupported chip ID.
 
 ## Frequency selection and the 56-entry ISDB-T table
 
@@ -207,13 +207,71 @@ The routine accepts a requested frequency within `±1000 kHz` of a table center.
 
 This strongly supports a three-register tuner programming sequence and recovers the exact channel lookup values. However, the common vendor-control helper is IN-direction, and the `0x14` `wIndex` mismatch above remains unresolved. Treat the table values and helper arguments as static facts; do not yet assume they are transmitted as a conventional I²C OUT payload. The gate/open/close operation and actual on-wire write serialization still need to be reconciled with the capture.
 
+## Bulk-stream URBs, TS framing and conditional AES transform
+
+### Bulk endpoint submission
+
+The x64 BDA driver creates bulk-transfer URBs separately from the vendor-control helper:
+
+- VA `0x120C0` builds `URB_FUNCTION_BULK_OR_INTERRUPT_TRANSFER` (URB function `0x09`), sets `TransferFlags=3` (IN plus short-transfer-OK), supplies the selected pipe handle, buffer and transfer length, and rounds the transfer length to a multiple of the endpoint maximum packet size.
+- VA `0x12168` allocates the IRP/MDL and submits the URB using `IRP_MJ_INTERNAL_DEVICE_CONTROL` and `IOCTL_INTERNAL_USB_SUBMIT_URB` (`0x220003`).
+- VA `0x123C4` sets up two transfer contexts and completion/requeue handling.
+- Completion routine VA `0x11ED0` hands completed data into the stream-processing path and schedules subsequent transfers.
+
+This is consistent with the capture's bulk-IN use of endpoint `0x81`. The driver does not simply expose each USB completion as an MPEG-TS buffer.
+
+### 188-byte sync recognition
+
+The previous capture analysis searched for ordinary `0x47` sync bytes at 188-byte intervals. The driver also recognizes a second marker:
+
+- VA `0x16F80` checks eight candidate packet starts separated by `0xBC` (188) bytes.
+- Each marker may be `0x47` or `0xC7`.
+- If the first three markers are all `0xC7`, the routine returns a distinct mode.
+- VA `0x16FD0` scans for this eight-packet alignment. In the type-0x11 path, it can clear bit 7 at each 188-byte packet start, converting `0xC7` to `0x47`.
+
+Consequently, the earlier statement that the raw endpoint data had no MPEG-TS sync is incomplete: the analysis must also search for `0xC7` at 188-byte spacing. The driver explicitly treats that pattern as a valid packet-sync mode.
+
+### Which stream transform is active?
+
+The driver selects a stream path using two separate state values:
+
+1. The register-2 read described above selects device type `0x16` for response `16 52`, or type `0x11` for the alternate response (the capture's `11 52`).
+2. During initialization, VA `0x1678B` calls the capability probe at `0x1A648`. That probe retries a vendor `bRequest=0x02` read up to ten times with 10 ms delays. For device index zero, the request uses `wValue=0x095A`, `wIndex=0`, and `wLength=2`; for the other index, it uses `wValue=0x0900`. The shared `0x02` helper expects a leading status byte of `1` and returns the following byte.
+3. A successful probe sets device flag `+0x4736A=1`. In the packet routine, that flag selects a byte-for-byte copy path. If the probe fails, the flag remains zero; for type `0x11`, the driver selects the alternate sync-normalization and AES path.
+
+This means AES processing is **conditional**, not something to apply blindly to every capture. The existing pcap must be checked for the `0x02` probe request/response and the `0xC7` sync pattern to determine which branch was used in the successful live-TV session.
+
+### AES packet transform used by the alternate path
+
+The x64 driver contains an AES-128 context initializer at VA `0x1BE84`. For the type-0x11 path it builds a 128-bit key from the first 16 bytes of this 32-byte constant material:
+
+```
+ad 1e 56 a4 e8 c1 4c ce 90 f7 33 92 77 14 f8 b9
+fd 1c ef 71 d3 69 47 54 ab aa 58 bb 62 49 96 62
+```
+
+The first 16 bytes become AES key `ad1e56a4e8c14cce90f733927714f8b9`. The code formats those bytes as hex, parses them back into a 16-byte key, sets a 128-bit key size and ten rounds, and expands the key. The packet routine uses mode zero, which dispatches through VA `0x1B72C` and its forward AES T-tables (AES-128 encryption direction).
+
+VA `0x19AE4` applies the transform to one 188-byte packet as follows:
+
+- Bytes `0..6` are copied unchanged.
+- Twelve 16-byte AES blocks are processed in place.
+- Block starts are `7 + 15*i`, for `i=0..11`.
+- The 15-byte stride means adjacent 16-byte blocks overlap by one byte; the previous block's final output byte is the next block's first input byte.
+- The transform therefore covers the 180 new payload bytes using a one-byte chained/overlap layout. This is not ordinary AES-ECB over a packet.
+
+If the capability probe succeeded (`+0x4736A=1`), VA `0x19AE4` copies the packet unchanged instead. If it failed, the alternate path applies the AES transform. A separate nonzero stream-mode flag can select another routine (`0x19A2C)); that branch is not yet fully reconstructed.
+
+An experimental offline mirror has been added as `scripts/transform_ub320i_stream.py`. It accepts a flat concatenation of endpoint `0x81` payload bytes (not a pcapng file), finds eight 188-byte `0x47/0xC7` markers, and offers `aes`, `raw`, and sync-normalization modes for comparison. It has only been tested with synthetic packets; its output is **not yet validated** against the original live-TV capture.
+
 ## What this package adds to the reverse-engineering plan
 
-1. **Trace the operational BDA driver.** Map its USB request construction, reset/initialization, I²C gate and tuner writes, bridge setup, pipe start/stop, and stream read path against the existing USBPcap session.
-2. **Understand the capture graph.** Determine why the Windows application displayed live video while the captured endpoint `0x81` bytes did not show conventional 188-byte MPEG-TS sync. The BDA driver may expose a transformed or framed stream to Kernel Streaming; the INF's filter/pin declarations are a useful starting point, not proof of the transformation.
-3. **Reconstruct startup and tuning.** Identify reset polarity/timing, chip-ID validation, demodulator gate operations and the full 56-entry tuner table.
-4. **Implement and test Linux userspace bring-up.** Use the now-verified image and exact four-segment transfer layout, then confirm warm enumeration and command semantics on hardware.
-5. **Keep all conclusions evidence-labelled.** Static disassembly and hash verification are strong evidence for firmware recovery; operational request semantics still require disassembly/capture correlation.
+1. **Reconcile the stream branch with the original pcap.** Check for `0xC7` markers at 188-byte spacing and inspect the `bRequest=0x02` capability probe (`wValue=0x095A` or `0x0900`) to determine whether the AES path or bypass path was active during live TV.
+2. **Validate the stream transform.** Run the offline mirror against the extracted endpoint `0x81` payload and verify the resulting packet alignment and MPEG-TS structure. The current script is synthetic-test-only.
+3. **Finish the tuner control-path correlation.** Reconcile the x64 `bRequest=0x14` builder's `wIndex=0` with the capture's `wIndex=1`, and confirm the three register operations and I²C-gate serialization.
+4. **Reconstruct startup and reset.** Determine reset polarity/timing, GPIO behavior, and retry conditions.
+5. **Implement and test Linux userspace bring-up.** Use the verified image and exact four-segment transfer layout, then confirm warm enumeration, tuner lock and TS output on hardware.
+6. **Keep all conclusions evidence-labelled.** Firmware recovery and the 56-entry table are verified from static analysis; stream-mode selection and the exact on-wire tuner operations still need capture/hardware correlation.
 
 ## Safety boundary
 
