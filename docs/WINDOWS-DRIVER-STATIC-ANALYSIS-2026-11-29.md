@@ -113,7 +113,22 @@ c6c7d0dab199d19ed77a6ab54469eeeae124de322456e81f69c977fefc8ee9d8
 
 **Conclusion:** the installed Windows operational driver is byte-for-byte identical to the x64 SYS in the supplied archive. The installed driver's `Stopped` state and `Manual` start mode describe only the time of the query; they do not establish its state during the earlier USB capture.
 
-**Important correction:** the observed `1.07.06.14` file version is not evidence of a different revision from the supplied vendor binary. The ZIP/INF label `1.09.10.26` must not be compared directly to the embedded SYS FileVersion. The `bRequest=0x14` discrepancy therefore remains open, but it is now narrowed: the installed binary is proven to be the analyzed vendor x64 binary, whose single statically identified builder at VA `0x15E78` writes `Request=0x14`, caller-supplied `wValue`, and zero bytes for both `wIndex` bytes. The shared URB helper at VA `0x10FC0` copies those index bytes unchanged to the URB's `Index` field. All 22 capture events instead report `wIndex=1`. Thus the discrepancy is **not** caused by a different installed SYS build, INF/SYS version-label confusion, byte swapping, or helper-side rewriting in the identified builder path. The capture's `0x14` requests must originate from another code path/source or an as-yet-unidentified runtime modification; which explanation applies remains unresolved. Do not change or replace the user's installed driver as part of this investigation.
+**Important correction and resolution of the earlier `0x14` note:** the observed `1.07.06.14` file version is not evidence of a different revision from the supplied vendor binary. The ZIP/INF label `1.09.10.26` is the package version, not the embedded SYS FileVersion. The user's installed operational driver is byte-for-byte identical to the analyzed x64 SYS, as established by the matching SHA-256 above.
+
+The capture's `bRequest=0x14` setup packet is now explained by the vendor driver's own caller path; there is no different installed SYS, second request source, or helper-side rewriting required. The key detail missed in the earlier static note is that the builder at VA `0x15E78` does **not** leave the index at zero. In mode 4 it first initializes the setup descriptor's two `wIndex` bytes to zero, then calls the copy routine at VA `0x20E60` with the **destination pointing at the low byte of `wIndex`** (descriptor offset +3), the caller buffer plus its current offset as source, and the current chunk length. The shared helper at VA `0x10FC0` then copies the resulting descriptor unchanged into the vendor-IN URB.
+
+The captured caller chain supplies the value that overwrites this temporary zero:
+
+- At VA `0x1A8E8`, the `DL=0` branch writes literal byte `0x01` to its one-byte local source buffer.
+- It calls the retry wrapper at VA `0x1A5B8` with request selector `DL=0xEE`, `R8B=2`, one byte to copy, and mode `4`.
+- The wrapper passes mode 4 to the builder at VA `0x15E78`. The builder sets `bRequest=0x14`, `wValue=0x02EE`, copies the single `0x01` byte into `wIndex` low, leaves `wIndex` high zero, and sets `wLength=1+1=2` (one response status byte plus the one-byte operation length).
+- The shared helper at VA `0x10FC0` submits this as a vendor-IN control transfer. The copied `0x01` is part of the **setup descriptor's wIndex**, not an OUT data-stage payload.
+
+This produces the capture's exact setup bytes `c0 14 ee 02 01 00 02 00`: `bmRequestType=0xC0`, `bRequest=0x14`, `wValue=0x02EE`, `wIndex=0x0001`, `wLength=2`. The x86 builder at VA `0x11574` has the same behavior: it initializes the two index bytes to zero and then copies the caller buffer starting at the low index byte. The apparent mismatch was caused by treating the initial zero writes as the final descriptor contents and overlooking the subsequent copy.
+
+The 22 captured submissions are all to the same warm tuner (USB bus 1, device address 8). Their four timestamp clusters contain 8, 8, 3 and 3 requests. This shape is consistent with the x64 driver's eight-operation sequence at VA `0x1AD80` (eight calls into the `DL=0` branch of `0x1A8E8`) being run twice, plus the three-call selector-5/6/7 sequence in the frequency routine at VA `0x1A78C` being run twice. This is a static call-path / capture-shape correlation, not a captured kernel call stack, so it establishes a strong fit rather than proving the reason for each invocation.
+
+Do not change or replace the user's installed driver as part of this investigation.
 
 ## AS11Loader driver model, firmware recovery and USB transfer path
 
@@ -218,7 +233,7 @@ The request-builder routines provide more precise fields than the earlier reques
 | `0x06`, `0x07` | `0x112A4`, `0x11304` | One-byte vendor IN requests; `wValue` comes from a caller argument and `wIndex=0`. The capture's zero-valued `wValue` start/stop calls fit these builders. |
 | `0x08` | `0x11364` | One-byte vendor IN request; `wValue` is assembled from two caller bytes; the returned byte is cached in device state. |
 | `0x13` | `0x11B88` | One-byte vendor IN request; `wValue=(high byte << 8) | low byte`; `wIndex=0`. The captured 16-entry initialization array plus four repeated `391E` requests match the vendor routine's dynamic per-device byte array exactly. |
-| `0x14` | `0x15E78` mode 4 | Generic vendor IN request; `wValue=(high byte << 8) | low byte`; the x64 builder sets `wIndex=0`, uses a two-second timeout, and transfers `1+payload length` bytes. **Both x64 and x86 builders set `wIndex=0`, while the capture's repeated `0x14` packets have `wIndex=1`**, so the captured path is not fully reconciled with either architecture's builder. |
+| `0x14` | `0x15E78` mode 4 (x64); `0x11574` (x86) | Generic vendor IN request; `wValue=(high byte << 8) | low byte`; the builder zeroes `wIndex` and then copies the caller buffer starting at the low index byte. In the captured mode-4 caller path, the source byte is `0x01` and the copy length is one, yielding `wIndex=0x0001` and `wLength=2`. Uses a two-second timeout. |
 | `0x17` | `0x1179C` | Register-read helper: `wValue` is the one-byte register selector, `wIndex=0`, `wLength=1+requested data length`, one-second timeout. The helper drops the first response byte and copies the rest to the caller. |
 | `0x18` | `0x11854` | Fixed `wValue=1`, `wIndex=0`, two-byte vendor IN request; checks the first response byte for `1`. |
 
@@ -254,7 +269,7 @@ The x64 frequency-selection routine at VA `0x1A78C` scans a 56-record table in `
 
 The routine accepts a requested frequency within `±1000 kHz` of a table center. It loads the two channel-specific bytes and calls a shared helper three times with register selectors `5`, `6`, and `7`: selector 5 receives constant `0x70`; selectors 6 and 7 receive the two bytes from the selected channel record. The extracted table is preserved in [TUNER-CHANNEL-TABLE-2026-11-29.md](TUNER-CHANNEL-TABLE-2026-11-29.md).
 
-This strongly supports a three-register tuner programming sequence and recovers the exact channel lookup values. However, the common vendor-control helper is IN-direction, and the `0x14` `wIndex` mismatch above remains unresolved. Treat the table values and helper arguments as static facts; do not yet assume they are transmitted as a conventional I²C OUT payload. The gate/open/close operation and actual on-wire write serialization still need to be reconciled with the capture.
+This strongly supports a three-register tuner programming sequence and recovers the exact channel lookup values. However, the common vendor-control helper is IN-direction. The `0x14` setup-field construction is now reconciled with the capture, but that does not by itself prove how the downstream bridge/tuner interprets the operation. Treat the table values and helper arguments as static facts; do not assume they are transmitted as a conventional I²C OUT payload. The gate/open/close operation and actual tuner-side serialization still need to be established.
 
 ## Dynamic AES inputs: Kernel Streaming property path
 
@@ -326,7 +341,7 @@ The former `scripts/transform_ub320i_stream.py` prototype has been removed becau
 
 1. **Recover the dynamic packet-AES inputs.** Obtain the 32-byte payload passed through KS property ID 9 (two 16-byte blocks) and reconstruct the contexts at `+0x46ED4`/`+0x47104`. The USBPcap capture confirms the AES branch but cannot contain this upper-layer property buffer.
 2. **Validate decoded transport packets.** After recovering the exact AES context and applying the vendor packet routine, verify sync, adaptation-field lengths, continuity counters, PAT/PMT and PES structure. Current alignment/header checks are not sufficient to claim a valid TS.
-3. **Resolve the `bRequest=0x14` discrepancy.** Both x86 and x64 binaries in this package set `wIndex=0`, while all 22 captured calls set `wIndex=1`; identify the actually installed Windows driver or alternate call path.
+3. **Complete the `bRequest=0x14` semantic trace.** The captured `wIndex=1` is now explained by the mode-4 builder copying a caller byte into the setup descriptor's low index byte. Determine the device-side meaning and relationship of this operation to tuner-gate/selector programming.
 4. **Finish tuner-control correlation.** The captured `bRequest=0x13` sequence matches the dynamic runtime array in the vendor routine; continue tracing the gate and selector 5/6/7 operations to determine exact hardware serialization.
 5. **Reconstruct startup and reset.** Determine GPIO pin mapping, polarity, physical reset edge and complete retry behavior.
 6. **Implement and test Linux userspace bring-up.** Use the verified image and exact four-segment transfer layout, then confirm warm enumeration, tuner lock and validated TS output on hardware.
