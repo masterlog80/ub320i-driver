@@ -1,8 +1,8 @@
 # KWorld UB320-i (ASV5211) Linux USB research
 
-> **Status: research / bring-up stage. This repository does not yet contain a verified tuner or MPEG-TS capture implementation.** The earlier Python tuner and DVB-USB module used an incorrect operational register protocol. Those sources are retained as disabled historical references, not as usable drivers.
+> **Status: Linux kernel bring-up.** The repository now includes an out-of-tree kernel module for the verified cold-boot firmware upload. It is the first native Linux driver component, not yet a complete DVB receiver: warm-device initialization, tuner control, packet transformation and DVB frontend/stream registration remain in development. The earlier Python tuner and DVB-USB prototype used an incorrect operational register protocol and remain archived as disabled historical references.
 
-The current development strategy is **userspace-first protocol reconstruction**, while keeping Linux DVB integration as a future option. A new Linux machine with DVB support is now available; its exact DVB-USB v2 configuration still needs to be checked before deciding whether the kernel prototype can be revived.
+The implementation strategy is now **kernel-driver-first**, using the recovered vendor protocol as evidence and the Linux DVB-USB v2 framework for eventual DVB integration. No unverified operational commands are included in the new firmware-loader module.
 
 ## Hardware identity
 
@@ -131,6 +131,12 @@ sudo make install-rules
 ~~~
 
 The rules grant USB-device access only. They do not create DVB nodes or enable DVB support in the kernel.
+
+## Native Linux kernel driver
+
+The first out-of-tree kernel component is in [`kernel/`](kernel/README.md). It matches only the cold bootloader ID `1738:5211`, requests the verified `ub320i.fw` through the kernel firmware loader, and performs the four captured control-OUT transfers. It intentionally does not send any tuner/GPIO/I2C/bridge/pipe commands, bind the warm ID, or register a DVB frontend yet.
+
+Build and installation instructions are in [kernel/README.md](kernel/README.md). The first deliberate hardware test should verify cold-to-warm re-enumeration as `1b80:b320`. Only after that succeeds should warm-device startup and DVB integration be added.
 
 ## Linux DVB integration
 
