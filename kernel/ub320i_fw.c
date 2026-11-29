@@ -8,6 +8,7 @@
  */
 #include <linux/firmware.h>
 #include <linux/module.h>
+#include <linux/slab.h>
 #include <linux/usb.h>
 
 #define UB320I_VENDOR_ID          0x1738
@@ -42,6 +43,12 @@ static const struct ub320i_fw_segment ub320i_fw_segments[] = {
 	{ .request = 0xac, .offset = 0x3800, .length = 0x0800 },
 };
 
+/*
+ * usb_control_msg() requires a DMA-capable data buffer. request_firmware()
+ * does not promise that fw->data is DMA-capable; for this image it can be
+ * vmalloc-backed. Copy each (at most 4 KiB) segment into kmalloc memory
+ * before submitting it to the USB host controller.
+ */
 static int ub320i_upload_firmware(struct usb_device *udev,
 				  const struct firmware *fw)
 {
@@ -57,14 +64,24 @@ static int ub320i_upload_firmware(struct usb_device *udev,
 
 	for (i = 0; i < ARRAY_SIZE(ub320i_fw_segments); i++) {
 		const struct ub320i_fw_segment *seg = &ub320i_fw_segments[i];
+		void *buf;
+
+		buf = kmemdup(fw->data + seg->offset, seg->length, GFP_KERNEL);
+		if (!buf) {
+			dev_err(&udev->dev,
+				"DMA buffer allocation for firmware segment %u failed\n",
+				i);
+			return -ENOMEM;
+		}
 
 		ret = usb_control_msg(udev, usb_sndctrlpipe(udev, 0),
 				      seg->request,
 				      USB_DIR_OUT | USB_TYPE_VENDOR |
-					      USB_RECIP_DEVICE,
+				      USB_RECIP_DEVICE,
 				      seg->offset, UB320I_FIRMWARE_WINDEX,
-				      (void *)(fw->data + seg->offset),
-				      seg->length, UB320I_CONTROL_TIMEOUT);
+				      buf, seg->length, UB320I_CONTROL_TIMEOUT);
+		kfree(buf);
+
 		if (ret < 0) {
 			dev_err(&udev->dev,
 				"firmware segment %u (req=%02x off=%04x len=%u) failed: %d\n",
@@ -94,28 +111,36 @@ static int ub320i_upload_firmware(struct usb_device *udev,
  * device variants. The captured UB320-i returns status 0x01 and data 0x11,
  * 0x52. Keep this as a single read-only transaction; no GPIO or write
  * operation is attempted in this stage.
+ *
+ * Use kmalloc memory here too: usb_control_msg() requires a DMA-capable
+ * buffer, and a stack array is not a suitable general USB transfer buffer.
  */
 static int ub320i_read_chip_id(struct usb_interface *intf,
 			       struct usb_device *udev)
 {
-	u8 response[3];
+	u8 *response;
 	int ret;
+
+	response = kmalloc(3, GFP_KERNEL);
+	if (!response) {
+		dev_err(&intf->dev, "allocating chip-ID response buffer failed\n");
+		return -ENOMEM;
+	}
 
 	ret = usb_control_msg(udev, usb_rcvctrlpipe(udev, 0),
 			      UB320I_REGISTER_READ,
 			      USB_DIR_IN | USB_TYPE_VENDOR | USB_RECIP_DEVICE,
 			      UB320I_REGISTER_CHIP_ID, 0,
-			      response, sizeof(response),
-			      UB320I_REGISTER_TIMEOUT);
+			      response, 3, UB320I_REGISTER_TIMEOUT);
 	if (ret < 0) {
 		dev_err(&intf->dev, "chip-ID register read failed: %d\n", ret);
-		return ret;
+		goto out;
 	}
-	if (ret != sizeof(response)) {
+	if (ret != 3) {
 		dev_err(&intf->dev,
-			"short chip-ID response: expected %zu bytes, got %d\n",
-			sizeof(response), ret);
-		return -EREMOTEIO;
+			"short chip-ID response: expected 3 bytes, got %d\n", ret);
+		ret = -EREMOTEIO;
+		goto out;
 	}
 
 	dev_info(&intf->dev,
@@ -125,18 +150,24 @@ static int ub320i_read_chip_id(struct usb_interface *intf,
 	if (response[1] == 0x11 && response[2] == 0x52) {
 		dev_info(&intf->dev,
 			 "ASV5211 device type 0x11 detected; operational bring-up not yet enabled\n");
-		return 0;
+		ret = 0;
+		goto out;
 	}
 	if (response[1] == 0x16 && response[2] == 0x52) {
 		dev_info(&intf->dev,
 			 "ASV5211 device type 0x16 detected; operational bring-up not yet enabled\n");
-		return 0;
+		ret = 0;
+		goto out;
 	}
 
 	dev_err(&intf->dev,
 		"unrecognized chip-ID response %02x %02x\n",
 		response[1], response[2]);
-	return -ENODEV;
+	ret = -ENODEV;
+
+out:
+	kfree(response);
+	return ret;
 }
 
 static int ub320i_fw_probe(struct usb_interface *intf,
