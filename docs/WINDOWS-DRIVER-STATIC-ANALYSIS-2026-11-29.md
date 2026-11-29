@@ -273,6 +273,8 @@ This strongly supports a three-register tuner programming sequence and recovers 
 
 ## Dynamic AES inputs: Kernel Streaming property path
 
+The validator and the complete property-ID-9 input contract are now documented separately in [KS property ID 9 and packet-AES inputs](KS-PROPERTY-ID-9-AES-ANALYSIS-2026-11-29.md). The important remaining input is the second 16-byte block supplied by the Windows BDA/Kernel Streaming viewer; it is not present in the USBPcap capture.
+
 Further tracing of the caller chain identifies where the packet-AES derivation inputs enter the driver:
 
 - The property-dispatch routine at VA `0x15700` reads a property identifier from the KS property request structure at offset `+0x10`.
