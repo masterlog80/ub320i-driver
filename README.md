@@ -29,7 +29,7 @@ USB identifiers and descriptors are useful for identifying the device. They do n
 | Streaming | Two bulk IN endpoints; bridge pipe commands observed | Pipe/PID parameters, endpoint mapping, correct ordering and valid TS capture |
 | Linux DVB | A new DVB-capable Linux host is available | Confirm DVB-USB v2 support, headers and exported symbols on that host |
 
-The next evidence milestone is a Windows USBPcap recording from cold plug-in through successful reception and application shutdown. See [the Windows capture guide](docs/WINDOWS-USBCAP-CAPTURE.md).
+A first Windows USBPcap session was collected on 2026-11-29. It confirms the four firmware OUT transfers, warm-device enumeration, vendor control traffic and sustained reads from endpoint `0x81`. The bulk payload is not yet validated as raw MPEG-TS; details and unresolved fields are in [the capture analysis](docs/USBPCAP-ANALYSIS-2026-11-29.md). See [the Windows capture guide](docs/WINDOWS-USBCAP-CAPTURE.md) for repeat captures.
 
 The original Windows-driver reference path is retained under `driver/Windows/`. Note that the checked-in ZIP is only a 2-byte CRLF placeholder, not a usable driver archive; see [the Windows reference note](driver/Windows/README.md).
 
@@ -79,9 +79,9 @@ The old prototype's writes labelled “hardware reset” were sent through an un
 
 ## USB endpoints and streaming
 
-The warm device has two bulk IN endpoints, `0x81` and `0x82`. Neither should be assumed to be a status endpoint. The bridge's pipes deliver data for a selected PID; start and stop are separate operations.
+The warm device has two bulk IN endpoints, `0x81` and `0x82`. In the 2026-11-29 session, the application used only `0x81`; no transfer on `0x82` was observed. A `bRequest=0x06` call preceded endpoint `0x81` reads and `bRequest=0x07` calls appeared during teardown, consistent with the reported pipe start/stop roles.
 
-The endpoint descriptors alone do not establish which pipe maps to which endpoint, the exact PID programming sequence, or whether the received bytes are valid MPEG-TS. No validated UB320-i transport-stream capture is currently recorded in this repository.
+The captured session contains about 3.5 MB of endpoint `0x81` data. A byte-level check did not find the regular 188-byte MPEG-TS sync pattern, so the data is not yet a validated TS capture. Pipe/PID parameters, endpoint mapping, and actual stream framing remain unresolved. See [the capture analysis](docs/USBPCAP-ANALYSIS-2026-11-29.md).
 
 ## Firmware upload
 
@@ -176,6 +176,7 @@ ub320i-driver/
 ├── Makefile
 ├── docs/
 │   ├── PROTOCOL-STATUS.md
+│   ├── USBPCAP-ANALYSIS-2026-11-29.md
 │   └── WINDOWS-USBCAP-CAPTURE.md
 ├── firmware/
 │   └── ub320i.fw
@@ -201,8 +202,8 @@ ub320i-driver/
 
 The next steps should be evidence-driven and independently verifiable:
 
-1. Capture Windows USB traffic from cold plug-in through firmware load, successful channel reception, stream stop and application close.
-2. Reconcile the observed request fields with the command families in `docs/PROTOCOL-STATUS.md`.
+1. Confirm whether visible TV preview was active during the first capture, and determine the framing/decoding of the captured endpoint `0x81` payload.
+2. Reconcile the captured request fields and the `bRequest=0x14` `wIndex` discrepancy with the command families in `docs/PROTOCOL-STATUS.md`.
 3. Verify the firmware image provenance.
 4. Reconstruct and test startup, including reset and chip-ID.
 5. Reconstruct the complete tuner I²C transaction and 56-entry table.
