@@ -226,8 +226,8 @@ The request-builder routines provide more precise fields than the earlier reques
 
 | USB `bRequest` | x64 routine | Static setup/response behavior |
 |---|---:|---|
-| `0x02` | `0x1153C` | `wValue` from two caller bytes; `wIndex` from a caller byte; `wLength=1+payload length`; expects response byte 0 to be `1`, then copies remaining response bytes to caller. |
-| `0x03` | `0x11630` | `wValue` from two caller bytes; `wIndex=0`; `wLength=1+payload length`; preloads the receive buffer, then expects response byte 0 to be `1`. Because the common URB helper sets IN direction, do not describe the preloaded bytes as a proven USB OUT payload. |
+| `0x02` | `0x1153C` | I²C-read-shaped vendor-IN helper: `wValue` low byte is caller address and high byte is register; `wIndex` is a caller-supplied byte; `wLength=1+read length`; requires response byte 0 to equal `1`, then copies the following bytes to the caller. The captured reads use `wIndex=0`; capability probe `wValue=0x095A` returns status `00`, so it fails the helper's success check. |
+| `0x03` | `0x11630` | I²C-write-shaped vendor-IN helper: `wValue` low byte is caller address and high byte is register; it initializes `wIndex=0` then copies 1–2 caller data bytes into `wIndex` (low byte first); `wLength=data length+1`; requires response byte 0 to equal `1`. This is setup-field data, not a USB OUT data-stage payload. Direct disassembly and the capture agree; see [I²C read/write reconstruction](I2C-READ-WRITE-RECONSTRUCTION-2026-11-30.md). |
 | `0x04` | `0x118B8` | Bridge-register family; `wValue` includes an address/direction bit; `wIndex=0`; response bytes after the first status byte are copied to caller. |
 | `0x05` | `0x11990` | Paired bridge-register family; `wValue` includes an address/direction bit; `wIndex=0`; used by a helper that iterates over two-byte register/value entries. Exact semantic direction still needs correlation. |
 | `0x06`, `0x07` | `0x112A4`, `0x11304` | One-byte vendor IN requests; `wValue` comes from a caller argument and `wIndex=0`. The capture's zero-valued `wValue` start/stop calls fit these builders. |
