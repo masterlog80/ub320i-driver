@@ -40,7 +40,7 @@ Required behavior reported from hardware:
 3. Retry handling.
 4. Chip-ID read and validation.
 
-One x64 code path reads register `2` using `bRequest=0x17`. Bytes `16 52` select type `0x16`; another response (the capture reports `11 52`) selects type `0x11`, sets the alternate-stream flag and follows a different GPIO/stream path. The capture's `11 52` response is therefore consistent with the driver's alternate branch. Not yet transcribed: reset control request or GPIO, pin/value/mask, polarity, pulse width, delay values and retry conditions/count.
+One x64 code path reads register `2` using `bRequest=0x17`. Bytes `16 52` select type `0x16`; another response (the capture reports `11 52`) selects type `0x11`, sets the alternate-stream flag and follows a different GPIO/stream path. The capture's `11 52` response is therefore consistent with the driver's alternate branch. Partially recovered: `bRequest=0x08` GPIO initialization uses `wValue=0x0C00` (80 ms), `0xF4F4` (100 ms), then index-dependent `0xFFFF/0xFF00/0xFFFF` or `0x80FF/0x8000/0x80FF` with 50 ms waits; it later uses `0x0400`/`0xF000` and `0x0808` (200 ms). Pin mapping, polarity, which edge is the physical reset, and full retry conditions/count remain unresolved.
 
 The previous Python and C prototypes' writes labelled reset are not the hardware reset sequence: they used the unverified `0x90`/`0x91` register interface.
 
