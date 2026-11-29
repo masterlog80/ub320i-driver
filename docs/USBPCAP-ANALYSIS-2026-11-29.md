@@ -109,9 +109,7 @@ The warm device receives bulk IN reads on endpoint `0x81` only.
 
 Eight bulk completions carry `USBD_STATUS_CANCELED`; most are zero-length cancellations around stream startup/teardown, and one is a 2048-byte partial completion during the stream. This status is consistent with a pipe being aborted/cancelled by the client; it is not by itself evidence of a device fault.
 
-**The captured endpoint data is not yet validated as raw MPEG transport stream.** A byte-level check found no consistent `0x47` sync byte at a 188-byte stride (nor at the common 192/204-byte candidate strides). Therefore the 3.5 MB bulk payload must not yet be labelled a valid TS dump. Possible explanations include an outer/proprietary framing or transformation, a different data mode, or that the TV application did not actually reach normal preview. The capture alone does not distinguish these possibilities.
-
-User confirmation is needed on whether the KWorld application visibly displayed live TV during the 17:54:14–17:55:30 JST bulk-read interval.
+**The captured endpoint data is not yet validated as raw MPEG transport stream.** A byte-level check found no consistent `0x47` sync byte at a 188-byte stride (nor at the common 192/204-byte candidate strides). Therefore the 3.5 MB bulk payload must not yet be labelled a valid TS dump. Possible explanations include an outer/proprietary framing or transformation, a different data mode, or that the TV application did not actually reach normal preview. The user confirmed that the official KWorld application displayed actual live, moving TV video in its preview window during this capture session. This is an important end-to-end success confirmation: the application successfully received, processed and displayed live television while the endpoint `0x81` reads were active. It does **not** mean the raw USB payload must be an unframed 188-byte MPEG-TS stream. The absence of the expected sync pattern therefore shifts the investigation away from a presumed tuner-lock failure and toward the Windows driver's data-path handling: framing, packet aggregation, transformation, filtering, or a higher-level stream format before the application decoder receives it. The exact transformation is not yet known.
 
 ## Evidence summary and next work
 
@@ -123,6 +121,7 @@ Confirmed by this capture:
 4. The application issues 464 vendor control requests, all with successful control completion.
 5. A pipe start/stop-like `0x06` / `0x07` sequence brackets sustained reads from endpoint `0x81`.
 6. 3,545,088 bytes of endpoint `0x81` payload were captured.
+7. The user confirmed that the official KWorld application displayed actual live, moving TV video during this capture session. The capture is therefore a successful end-to-end reception/preview reference, even though the raw endpoint payload has not yet been identified as MPEG-TS.
 
 Still unproven:
 
@@ -131,6 +130,6 @@ Still unproven:
 - Exact reset-pin pulse timing and chip-ID validation logic.
 - The three tuner I²C writes and complete 56-entry tuning table.
 - Pipe/PID selection and why endpoint `0x82` is unused in this session.
-- Whether the endpoint `0x81` bytes can be decoded to a valid MPEG-TS stream.
+- How the Windows driver/application transforms or frames endpoint `0x81` data before live video decoding; the raw payload did not show conventional MPEG-TS sync at tested strides.
 
 The raw capture remains outside the repository. Preserve the user's original `.pcapng` as the source evidence; this document is a derived summary only.
