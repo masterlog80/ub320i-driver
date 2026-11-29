@@ -99,17 +99,21 @@ The vendor ZIP filename and the x64 INF report `1.09.10.26` (`DriverVer=10/26/20
 | x64 | 107,136 bytes | `1.07.06.14` | `c6c7d0dab199d19ed77a6ab54469eeeae124de322456e81f69c977fefc8ee9d8` |
 | x86 | 87,552 bytes | `1.07.06.14` | `65972b5f8be6320a8b10d97f69b932fe84a5a6998e0e5e63dc780089cba4dc3d` |
 
-The user's read-only Windows query reports the installed service `KWORLDUSBDTV_DM011`, path `C:\\Windows\\system32\\Drivers\\KWORLD_UB320i.sys`, state `Stopped`, start mode `Manual`, file size 107,136 bytes and embedded `FileVersion=1.07.06.14`. The version and length therefore match the x64 binary in the supplied vendor ZIP. The user did not include the `Get-FileHash` output, so byte-for-byte identity is not yet confirmed. The installed driver's stopped state is only the state at the time of that query; it does not establish its state during the earlier capture.
+The user's read-only Windows query reports the installed service `KWORLDUSBDTV_DM011`, path `C:\\Windows\\system32\\Drivers\\KWORLD_UB320i.sys`, state `Stopped`, start mode `Manual`, file size 107,136 bytes and embedded `FileVersion=1.07.06.14`. The user subsequently ran `Get-FileHash` against that installed path and obtained SHA-256:
 
-**Important correction:** the observed `1.07.06.14` file version is not evidence of a different revision from the supplied vendor binary. The ZIP/INF label `1.09.10.26` must not be compared directly to the embedded SYS FileVersion. The `bRequest=0x14` discrepancy therefore remains open: the vendor x64 builder at VA `0x15E78` constructs `bRequest=0x14` with `wIndex=0`, while all 22 capture events report `wIndex=1`. The x64 binary contains a single statically identified `bRequest=0x14` builder at VA `0x15E78`; it writes `Request=0x14`, caller-supplied `wValue`, and zero bytes for both `wIndex` bytes. The shared URB helper at VA `0x10FC0` reads the two index bytes from the request descriptor and copies them unchanged to the URB's `Index` field. The capture's `wIndex=1` therefore cannot be explained by byte swapping or helper-side rewriting in this path. This is not explained by the INF/SYS version labels.
+```
+C6C7D0DAB199D19ED77A6AB54469EEEAE124DE322456E81F69C977FEFC8EE9D8
+```
 
-The exact installed x64 binary SHA-256 to compare is:
+This is an exact match (case-insensitive hexadecimal comparison) for the x64 `KWORLD_UB320i.sys` extracted from the supplied vendor ZIP:
 
 ```
 c6c7d0dab199d19ed77a6ab54469eeeae124de322456e81f69c977fefc8ee9d8
 ```
 
-A matching hash would establish that the installed file is byte-identical to the x64 SYS in the vendor ZIP. If the hashes differ, retain the installed SYS as a distinct binary for further static comparison. Do not change or replace the user's installed driver as part of this investigation.
+**Conclusion:** the installed Windows operational driver is byte-for-byte identical to the x64 SYS in the supplied archive. The installed driver's `Stopped` state and `Manual` start mode describe only the time of the query; they do not establish its state during the earlier USB capture.
+
+**Important correction:** the observed `1.07.06.14` file version is not evidence of a different revision from the supplied vendor binary. The ZIP/INF label `1.09.10.26` must not be compared directly to the embedded SYS FileVersion. The `bRequest=0x14` discrepancy therefore remains open, but it is now narrowed: the installed binary is proven to be the analyzed vendor x64 binary, whose single statically identified builder at VA `0x15E78` writes `Request=0x14`, caller-supplied `wValue`, and zero bytes for both `wIndex` bytes. The shared URB helper at VA `0x10FC0` copies those index bytes unchanged to the URB's `Index` field. All 22 capture events instead report `wIndex=1`. Thus the discrepancy is **not** caused by a different installed SYS build, INF/SYS version-label confusion, byte swapping, or helper-side rewriting in the identified builder path. The capture's `0x14` requests must originate from another code path/source or an as-yet-unidentified runtime modification; which explanation applies remains unresolved. Do not change or replace the user's installed driver as part of this investigation.
 
 ## AS11Loader driver model, firmware recovery and USB transfer path
 
