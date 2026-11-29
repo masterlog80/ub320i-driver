@@ -22,7 +22,7 @@ from pathlib import Path
 
 PACKET_SIZE = 188
 SYNC_BYTES = (0x47, 0xC7)
-AES128_KEY = bytes.fromhex("ad1e56a4e8c14cce90f733927714f8b9")
+AES128_KEY = bytes.fromhex("151c1c0a5b616f1aad6046f2d50391c7")
 
 
 def find_alignment(data: bytes) -> tuple[int, int]:
