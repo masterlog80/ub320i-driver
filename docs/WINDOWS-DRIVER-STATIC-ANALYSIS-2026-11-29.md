@@ -199,6 +199,24 @@ The request-builder routines provide more precise fields than the earlier reques
 
 One code path at VA `0x164DC` calls the `0x17` helper for register `2`. If the two returned bytes are `16 52`, it selects device type `0x16`; otherwise it selects type `0x11`, sets the alternate-stream flag, and follows a different GPIO/stream path. The capture note's response `01 11 52` therefore matches the driver's type-`0x11` fallback branch; it is not necessarily an error or an unsupported chip ID.
 
+## GPIO initialization sequence and timing
+
+The x64 helper at VA `0x162C8` sends `bRequest=0x08` vendor IN requests and calls the millisecond delay helper at VA `0x15B04` (which converts milliseconds to a negative 100-ns relative interval and waits on a kernel event). It only performs this sequence for device index zero:
+
+| Mode argument | Request sequence | Delays |
+|---|---|---|
+| nonzero | `wValue=0x0C00`, then `wValue=0xF4F4` | 80 ms, then 100 ms |
+| zero | `wValue=0x0400`, then `wValue=0xF000` | 30 ms between requests |
+
+The type-detection/initialization routine at VA `0x164DC` performs the register-2 read first, then invokes the nonzero mode. For device type `0x11`, it follows with an index-dependent three-step GPIO sequence:
+
+- Device index zero: `wValue=0xFFFF`, wait 50 ms; `wValue=0xFF00`, wait 50 ms; `wValue=0xFFFF`, wait 50 ms.
+- Nonzero device index: `wValue=0x80FF`, wait 50 ms; `wValue=0x8000`, wait 50 ms; `wValue=0x80FF`, wait 50 ms.
+
+It then runs the `bRequest=0x02` capability probe (device index zero uses `wValue=0x0900`; nonzero uses `0x095A`), calls a secondary device-state helper, and performs further GPIO sequencing: mode zero (`0x0400`, 30 ms, `0xF000`); for index zero, `wValue=0x0808` followed by 200 ms; mode nonzero (`0x0C00`, 80 ms, `0xF4F4`, 100 ms); then mode zero again. Additional `0x0808`/1-second handling is conditional on device configuration bits.
+
+These are the exact request values and delays visible in the static x64 path. The driver uses `wValue` as a two-byte GPIO command, but the pin mapping, electrical polarity, and which transition is the physical reset edge are not established. Treat this as a recovered GPIO initialization sequence, not yet as a complete hardware reset specification. A separate helper at VA `0x13240` also issues `0xFBxx` GPIO commands under state-dependent conditions.
+
 ## Frequency selection and the 56-entry ISDB-T table
 
 The x64 frequency-selection routine at VA `0x1A78C` scans a 56-record table in `.data` (VA `0x27610`, file offset `0x17610`). The x86 binary contains the same 672-byte table at file offset `0x13F08`. Records contain channel numbers 13–68, center frequencies 473000–803000 kHz in 6 MHz steps, and two channel-specific bytes.
