@@ -67,6 +67,9 @@ Still missing: endpoint-to-pipe mapping, PID programming, complete pipe command 
 
 ## Stream framing and conditional transform
 
+The type-0x11 AES context depends on a 32-byte Kernel Streaming property-ID-9 input. Its first block is validated against embedded 64-entry candidate tables using per-start challenge state; its second block is passed to the derivation helper with device-state fields. The USBPcap file cannot supply this upper-layer buffer. See [the property-ID-9 analysis](KS-PROPERTY-ID-9-AES-ANALYSIS-2026-11-29.md).
+
+
 The x64 BDA driver scans bulk data for eight sync markers separated by 188 bytes, accepting either `0x47` or `0xC7`. If the first three are `0xC7`, one branch clears bit 7 at each packet start.
 
 For device type `0x11`, the `bRequest=0x02` capability probe controls the transform:
