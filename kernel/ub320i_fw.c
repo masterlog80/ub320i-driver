@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+/*
+ * KWorld UB320-i / AsicEN ASV5211: verified cold-boot firmware loader.
+ *
+ * This implements the captured cold-device firmware upload and one
+ * read-only warm-device chip-ID request. It does not issue operational tuner,
+ * GPIO, I2C, bridge or stream commands, or register a DVB frontend.
+ */
+#include <linux/firmware.h>
+#include <linux/module.h>
+#include <linux/slab.h>
+#include <linux/usb.h>
+
+#define UB320I_VENDOR_ID          0x1738
+#define UB320I_BOOTLOADER_PRODUCT 0x5211
+#define UB320I_WARM_VENDOR_ID     0x1b80
+#define UB320I_WARM_PRODUCT       0xb320
+
+#define UB320I_REGISTER_READ      0x17
+#define UB320I_REGISTER_CHIP_ID   0x02
+#define UB320I_REGISTER_TIMEOUT   1000
+
+#define UB320I_FIRMWARE_NAME      "ub320i.fw"
+#define UB320I_FIRMWARE_SIZE      0x4000
+#define UB320I_FIRMWARE_WINDEX    0x55dc
+#define UB320I_CONTROL_TIMEOUT   5000
+
+struct ub320i_fw_segment {
+	u8 request;
+	u16 offset;
+	u16 length;
+};
+
+/*
+ * Exact segments recovered from the vendor AS11Loader.sys disassembly and
+ * confirmed by successful OUT completions in the 2026-11-29 USBPcap capture.
+ * The gaps in the 16 KiB image are intentional: only 10 KiB are transferred.
+ */
+static const struct ub320i_fw_segment ub320i_fw_segments[] = {
+	{ .request = 0xab, .offset = 0x0000, .length = 0x0c00 },
+	{ .request = 0xab, .offset = 0x2000, .length = 0x0400 },
+	{ .request = 0xab, .offset = 0x2800, .length = 0x1000 },
+	{ .request = 0xac, .offset = 0x3800, .length = 0x0800 },
+};
+
+/*
+ * usb_control_msg() requires a DMA-capable data buffer. request_firmware()
+ * does not promise that fw->data is DMA-capable; for this image it can be
+ * vmalloc-backed. Copy each (at most 4 KiB) segment into kmalloc memory
+ * before submitting it to the USB host controller.
+ */
+static int ub320i_upload_firmware(struct usb_device *udev,
+				  const struct firmware *fw)
+{
+	unsigned int i;
+	int ret;
+
+	if (fw->size != UB320I_FIRMWARE_SIZE) {
+		dev_err(&udev->dev,
+			"firmware size mismatch: expected %u, got %zu\n",
+			UB320I_FIRMWARE_SIZE, fw->size);
+		return -EINVAL;
+	}
+
+	for (i = 0; i < ARRAY_SIZE(ub320i_fw_segments); i++) {
+		const struct ub320i_fw_segment *seg = &ub320i_fw_segments[i];
+		void *buf;
+
+		buf = kmemdup(fw->data + seg->offset, seg->length, GFP_KERNEL);
+		if (!buf) {
+			dev_err(&udev->dev,
+				"DMA buffer allocation for firmware segment %u failed\n",
+				i);
+			return -ENOMEM;
+		}
+
+		ret = usb_control_msg(udev, usb_sndctrlpipe(udev, 0),
+				      seg->request,
+				      USB_DIR_OUT | USB_TYPE_VENDOR |
+				      USB_RECIP_DEVICE,
+				      seg->offset, UB320I_FIRMWARE_WINDEX,
+				      buf, seg->length, UB320I_CONTROL_TIMEOUT);
+		kfree(buf);
+
+		if (ret < 0) {
+			dev_err(&udev->dev,
+				"firmware segment %u (req=%02x off=%04x len=%u) failed: %d\n",
+				i, seg->request, seg->offset, seg->length, ret);
+			return ret;
+		}
+		if (ret != seg->length) {
+			dev_err(&udev->dev,
+				"short firmware segment %u: expected %u, got %d\n",
+				i, seg->length, ret);
+			return -EREMOTEIO;
+		}
+
+		dev_dbg(&udev->dev,
+			"firmware segment %u transferred (%u bytes)\n",
+			i, seg->length);
+	}
+
+	dev_info(&udev->dev,
+		 "verified firmware uploaded (4 segments, 10240 bytes); waiting for re-enumeration as %04x:%04x\n",
+		 UB320I_WARM_VENDOR_ID, UB320I_WARM_PRODUCT);
+	return 0;
+}
+
+/*
+ * The vendor BDA driver reads register 2 first to distinguish ASV5211
+ * device variants. The captured UB320-i returns status 0x01 and data 0x11,
+ * 0x52. Keep this as a single read-only transaction; no GPIO or write
+ * operation is attempted in this stage.
+ *
+ * Use kmalloc memory here too: usb_control_msg() requires a DMA-capable
+ * buffer, and a stack array is not a suitable general USB transfer buffer.
+ */
+static int ub320i_read_chip_id(struct usb_interface *intf,
+			       struct usb_device *udev)
+{
+	u8 *response;
+	int ret;
+
+	response = kmalloc(3, GFP_KERNEL);
+	if (!response) {
+		dev_err(&intf->dev, "allocating chip-ID response buffer failed\n");
+		return -ENOMEM;
+	}
+
+	ret = usb_control_msg(udev, usb_rcvctrlpipe(udev, 0),
+			      UB320I_REGISTER_READ,
+			      USB_DIR_IN | USB_TYPE_VENDOR | USB_RECIP_DEVICE,
+			      UB320I_REGISTER_CHIP_ID, 0,
+			      response, 3, UB320I_REGISTER_TIMEOUT);
+	if (ret < 0) {
+		dev_err(&intf->dev, "chip-ID register read failed: %d\n", ret);
+		goto out;
+	}
+	if (ret != 3) {
+		dev_err(&intf->dev,
+			"short chip-ID response: expected 3 bytes, got %d\n", ret);
+		ret = -EREMOTEIO;
+		goto out;
+	}
+
+	dev_info(&intf->dev,
+		 "register 0x%02x response: status=%02x, id=%02x%02x\n",
+		 UB320I_REGISTER_CHIP_ID, response[0], response[1], response[2]);
+
+	if (response[1] == 0x11 && response[2] == 0x52) {
+		dev_info(&intf->dev,
+			 "ASV5211 device type 0x11 detected; operational bring-up not yet enabled\n");
+		ret = 0;
+		goto out;
+	}
+	if (response[1] == 0x16 && response[2] == 0x52) {
+		dev_info(&intf->dev,
+			 "ASV5211 device type 0x16 detected; operational bring-up not yet enabled\n");
+		ret = 0;
+		goto out;
+	}
+
+	dev_err(&intf->dev,
+		"unrecognized chip-ID response %02x %02x\n",
+		response[1], response[2]);
+	ret = -ENODEV;
+
+out:
+	kfree(response);
+	return ret;
+}
+
+static int ub320i_fw_probe(struct usb_interface *intf,
+			   const struct usb_device_id *id)
+{
+	struct usb_device *udev = interface_to_usbdev(intf);
+	const struct firmware *fw;
+	int ret;
+
+	if (id->idVendor == UB320I_WARM_VENDOR_ID &&
+	    id->idProduct == UB320I_WARM_PRODUCT) {
+		dev_info(&intf->dev, "UB320-i warm device detected\n");
+		return ub320i_read_chip_id(intf, udev);
+	}
+
+	dev_info(&intf->dev, "UB320-i cold bootloader detected\n");
+
+	ret = request_firmware(&fw, UB320I_FIRMWARE_NAME, &intf->dev);
+	if (ret) {
+		dev_err(&intf->dev, "request_firmware(%s) failed: %d\n",
+			UB320I_FIRMWARE_NAME, ret);
+		return ret;
+	}
+
+	ret = ub320i_upload_firmware(udev, fw);
+	release_firmware(fw);
+	return ret;
+}
+
+static const struct usb_device_id ub320i_fw_id_table[] = {
+	{ USB_DEVICE(UB320I_VENDOR_ID, UB320I_BOOTLOADER_PRODUCT) },
+	{ USB_DEVICE(UB320I_WARM_VENDOR_ID, UB320I_WARM_PRODUCT) },
+	{ }
+};
+MODULE_DEVICE_TABLE(usb, ub320i_fw_id_table);
+
+/*
+ * usbcore invokes disconnect() unconditionally when an interface that
+ * successfully bound to this driver is removed. The firmware upload causes
+ * the cold device to disconnect and re-enumerate, so even this early-stage
+ * driver must provide the callback. There are no persistent URBs or
+ * interface-private allocations to release at this stage.
+ */
+static void ub320i_fw_disconnect(struct usb_interface *intf)
+{
+	dev_dbg(&intf->dev, "UB320-i USB interface disconnected\n");
+}
+
+static struct usb_driver ub320i_fw_driver = {
+	.name = "ub320i_fw",
+	.probe = ub320i_fw_probe,
+	.disconnect = ub320i_fw_disconnect,
+	.id_table = ub320i_fw_id_table,
+};
+module_usb_driver(ub320i_fw_driver);
+
+MODULE_AUTHOR("masterlog80 / UB320-i Linux driver research");
+MODULE_DESCRIPTION("KWorld UB320-i firmware loader and read-only warm probe");
+MODULE_LICENSE("GPL");
+MODULE_FIRMWARE(UB320I_FIRMWARE_NAME);
