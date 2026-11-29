@@ -60,12 +60,10 @@ Also provide the Windows version, KWorld driver version, TV application version,
 These are for analyzing the saved capture, not for limiting the original capture:
 
 - USB device traffic: `usb.device_address == N`
-- Control transfers: `usb.transfer_type == 0x02`
-- Bulk transfers: `usb.transfer_type == 0x03`
 - Endpoint 0x81: `usb.endpoint_address == 0x81`
 - Endpoint 0x82: `usb.endpoint_address == 0x82`
 
-Field availability and exact filter names can vary by Wireshark version. Use the packet-details pane to inspect USB setup fields when a filter is unavailable.
+Use Wireshark's filter autocomplete for fields available in your installed version. Identify control versus bulk traffic from the packet-details pane and endpoint descriptors rather than relying on numeric transfer-type values copied from another Wireshark version. Expand the USB setup section to inspect `bmRequestType`, `bRequest`, `wValue`, `wIndex` and `wLength`.
 
 ## Privacy and size
 
