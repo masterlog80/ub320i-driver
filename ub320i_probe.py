@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Read-only USB descriptor probe for the KWorld UB320-i.
 
-This tool only enumerates USB descriptors. It never claims or detaches an
-interface and never sends vendor control requests, writes, or bulk reads.
+This tool enumerates descriptors only. It never claims or detaches an
+interface and never sends vendor control requests or performs bulk I/O.
 """
 
 import argparse
@@ -20,7 +20,6 @@ DEVICE_IDS = {
     (0x1738, 0x5211): "bootloader",
     (0x1B80, 0xB320): "firmware-loaded",
 }
-
 TRANSFER_TYPES = {
     0: "control",
     1: "isochronous",
@@ -37,34 +36,27 @@ def describe_device(device):
             endpoints = []
             for endpoint in interface:
                 address = int(endpoint.bEndpointAddress)
-                endpoints.append(
-                    {
-                        "address": f"0x{address:02X}",
-                        "direction": "IN" if address & 0x80 else "OUT",
-                        "transfer_type": TRANSFER_TYPES[int(endpoint.bmAttributes) & 0x03],
-                        "max_packet_size": int(endpoint.wMaxPacketSize),
-                        "interval": int(endpoint.bInterval),
-                    }
-                )
-            interfaces.append(
-                {
-                    "number": int(interface.bInterfaceNumber),
-                    "alternate_setting": int(interface.bAlternateSetting),
-                    "class": int(interface.bInterfaceClass),
-                    "subclass": int(interface.bInterfaceSubClass),
-                    "protocol": int(interface.bInterfaceProtocol),
-                    "endpoints": endpoints,
-                }
-            )
-        configurations.append(
-            {
-                "value": int(config.bConfigurationValue),
-                "interfaces": interfaces,
-            }
-        )
+                endpoints.append({
+                    "address": f"0x{address:02X}",
+                    "direction": "IN" if address & 0x80 else "OUT",
+                    "transfer_type": TRANSFER_TYPES[int(endpoint.bmAttributes) & 0x03],
+                    "max_packet_size": int(endpoint.wMaxPacketSize),
+                    "interval": int(endpoint.bInterval),
+                })
+            interfaces.append({
+                "number": int(interface.bInterfaceNumber),
+                "alternate_setting": int(interface.bAlternateSetting),
+                "class": int(interface.bInterfaceClass),
+                "subclass": int(interface.bInterfaceSubClass),
+                "protocol": int(interface.bInterfaceProtocol),
+                "endpoints": endpoints,
+            })
+        configurations.append({
+            "value": int(config.bConfigurationValue),
+            "interfaces": interfaces,
+        })
 
-    vid = int(device.idVendor)
-    pid = int(device.idProduct)
+    vid, pid = int(device.idVendor), int(device.idProduct)
     return {
         "state": DEVICE_IDS[(vid, pid)],
         "vendor_id": f"0x{vid:04X}",
@@ -103,11 +95,7 @@ def print_text(item):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--json",
-        action="store_true",
-        help="print descriptor information as JSON",
-    )
+    parser.add_argument("--json", action="store_true", help="print JSON")
     args = parser.parse_args(argv)
 
     try:
@@ -133,8 +121,7 @@ def main(argv=None):
                 print()
             print_text(item)
         print()
-        print("Read-only descriptor query completed; no interface was claimed and no commands were sent.")
-
+        print("Read-only descriptor query completed; no commands were sent.")
     return 0
 
 
