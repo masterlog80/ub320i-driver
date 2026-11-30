@@ -97,9 +97,8 @@ ub320i_transport_i2c_read(const struct ub320i_transport_io *io,
         for (attempt = 0; attempt < UB320I_RETRY_MAX_ATTEMPTS; attempt++) {
                 ret = io->control_in(io->context, &request, response,
                                      sizeof(response));
-                if (ret >= 0 &&
-                    ub320i_i2c_read_response_ok(response,
-                                                (ub320i_transport_u16)ret,
+                if (ret == request.length &&
+                    ub320i_i2c_read_response_ok(response, request.length,
                                                 data_length)) {
                         memcpy(data, response + 1, data_length);
                         return 0;
