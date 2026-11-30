@@ -1,0 +1,20 @@
+name: Host protocol and crypto tests
+
+on:
+  push:
+    branches:
+      - main
+      - "research/**"
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Run host-side test suite
+        run: make -C tests clean test
