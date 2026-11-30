@@ -103,7 +103,7 @@ ub320i_dvb_read_snr(struct dvb_frontend *fe, u16 *snr)
                 return ret;
 
         /* BDA reports a 0..100 quality percentage; DVB SNR is relative. */
-        *snr = (u16)(((u32)quality * 65535u) / 100u);
+        *snr = ub320i_frontend_quality_to_snr(quality);
         return 0;
 }
 
