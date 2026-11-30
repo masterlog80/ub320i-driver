@@ -115,6 +115,40 @@ static void test_secondary_startup_reuses_tuner_init_sequence(void)
 	}
 }
 
+static void test_device_config_read(void)
+{
+        struct mock_transport mock = {
+                .config_response_override = 1,
+        };
+        struct ub320i_transport_io io = mock_io(&mock);
+        ub320i_transport_u8 config[UB320I_DEVICE_CONFIG_SIZE];
+        unsigned int i;
+
+        for (i = 0; i < UB320I_DEVICE_CONFIG_SIZE; i++)
+                mock.config_response[i] = (ub320i_transport_u8)(0xa0u + i);
+        memset(config, 0x5a, sizeof(config));
+
+        assert(ub320i_transport_read_device_config(&io, config) == 0);
+        assert(memcmp(config, mock.config_response, sizeof(config)) == 0);
+        assert(mock.request_count == 1);
+        assert(mock.requests[0].request == UB320I_REQ_DEVICE_CONFIG_READ);
+        assert(mock.requests[0].value == 0);
+        assert(mock.requests[0].index == 0);
+        assert(mock.requests[0].length == UB320I_DEVICE_CONFIG_SIZE);
+        assert(mock.delay_count == 0);
+
+        memset(&mock, 0, sizeof(mock));
+        mock.config_short_response = 1;
+        io = mock_io(&mock);
+        memset(config, 0x5a, sizeof(config));
+        assert(ub320i_transport_read_device_config(&io, config) ==
+               -EREMOTEIO);
+        for (i = 0; i < sizeof(config); i++)
+                assert(config[i] == 0x5a);
+        assert(mock.request_count == 1);
+        assert(mock.delay_count == 0);
+}
+
 static void test_gpio_raw_readback(void)
 {
 	struct mock_transport mock = { .gpio_readback = 0xf7 };
@@ -389,6 +423,7 @@ int main(void)
 	test_i2c_read_retries_short_response();
 	test_secondary_startup_reuses_tuner_init_sequence();
 	test_gpio_raw_readback();
+	test_device_config_read();
 	test_i2c_retry_success_on_fifth_attempt();
 	test_i2c_retry_exhaustion();
 	test_gated_write_sequence();
