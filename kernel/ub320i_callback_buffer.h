@@ -47,6 +47,7 @@ ub320i_callback_buffered_result_copy(
         ub320i_callback_u32 *copied_length)
 {
         ub320i_callback_u32 length;
+        ub320i_callback_u32 required_destination;
 
         if (!destination || !copied_length)
                 return -EINVAL;
@@ -54,7 +55,8 @@ ub320i_callback_buffered_result_copy(
         length = ub320i_callback_buffered_result_length(
                 length_high, length_low, requested_length);
 
-        if (destination_capacity < 5u ||
+        required_destination = length > 5u ? length : 5u;
+        if (destination_capacity < required_destination ||
             (length && (!source || source_capacity < length)))
                 return -EMSGSIZE;
 
