@@ -168,6 +168,24 @@ The out-of-tree kernel component is in [`kernel/`](kernel/README.md). It matches
 
 Build and installation instructions are in [kernel/README.md](kernel/README.md). **Binding the module to a cold device starts the firmware upload immediately**; binding to a warm device performs only the read-only chip-ID request. Do not treat this bring-up module as a working DVB receiver.
 
+## Offline MPEG-TS validation
+
+After the vendor record transform and the documented sync-byte normalization,
+save the resulting 188-byte packets as a raw binary file and inspect it with:
+
+```bash
+python3 scripts/inspect_ub320i_ts.py /path/to/transformed-stream.ts --normalize-c7
+```
+
+The checker validates packet alignment and sync bytes, parses adaptation-field
+bounds and per-PID continuity counters, checks PSI CRCs, extracts PAT program
+to PMT-PID mappings and PMT elementary-stream entries, and counts PES start
+packets. Use `--json` for machine-readable output. It does not decrypt data,
+infer a missing key, repair malformed packets, or claim reception based only
+on a passing synthetic test. Its input must already be the output of the
+captured AES transform; `--normalize-c7` only applies the separately
+reconstructed `C7 -> 47` sync-bit operation.
+
 ## Linux DVB integration
 
 The previous Armbian target used kernel `5.4.125-legacy-sunxi64` and lacked the required TV/DVB support. The current Ubuntu 24.04.5 LTS x86_64 VM is a suitable development target: the inventory reports kernel `6.8.0-151-generic`, matching headers, DVB core, DVB-USB v1/v2 modules and working USB passthrough for the cold device.
