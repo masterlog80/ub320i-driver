@@ -465,6 +465,20 @@ coverage.
 **Pure parsing only:** the parser is not called from probe or a BDA property
 handler. It does not issue any bridge request or change device state.
 
+## Callback-driven PID snapshot recovery (analyzed; not implemented)
+
+The Windows callback/state branch at VA `0x17960` uses per-channel state
+`+0x3AC` and counters `+0x3BC`/`+0x3C0`. In state 2, after the counters
+change, it queries one byte through request `0x02` at encoded selector
+`0xEE`, register `0x32`; the helper checks mask `0x0A` but its semantic
+meaning is unknown. When the predicate is false and the channel is active,
+the callback stops the channel, releases the reader, resets the filter,
+restores the saved 65-byte image, and restarts the reader/channel path.
+
+This callback/state/counter recovery is not implemented. In particular,
+`0xEE:0x32` must not be described as a tuner-lock indication, and the saved
+snapshot remains per-channel runtime state rather than a fixed configuration.
+
 ## Stream activation lifecycle coordinator (mock-tested; dormant)
 
 `ub320i_stream_lifecycle.h` coordinates the captured parameter/filter/reader
