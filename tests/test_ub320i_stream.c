@@ -1,0 +1,168 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#include <assert.h>
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "../kernel/ub320i_stream.h"
+
+#define TEST_PACKET_COUNT 2u
+#define TEST_BLOCKS_PER_PACKET UB320I_TS_AES_BLOCK_COUNT
+#define TEST_MAX_BLOCKS (TEST_PACKET_COUNT * TEST_BLOCKS_PER_PACKET)
+
+struct mock_encrypt {
+	ub320i_stream_u8 inputs[TEST_MAX_BLOCKS][UB320I_TS_AES_BLOCK_SIZE];
+	unsigned int calls;
+	unsigned int fail_on_call;
+};
+
+static int mock_encrypt_block(
+		void *context,
+		const ub320i_stream_u8 input[UB320I_TS_AES_BLOCK_SIZE],
+		ub320i_stream_u8 output[UB320I_TS_AES_BLOCK_SIZE])
+{
+	struct mock_encrypt *mock = context;
+	unsigned int i;
+	unsigned int call;
+
+	assert(mock != NULL);
+	assert(input != NULL);
+	assert(output != NULL);
+
+	call = mock->calls++;
+	assert(call < TEST_MAX_BLOCKS);
+	memcpy(mock->inputs[call], input, UB320I_TS_AES_BLOCK_SIZE);
+
+	if (mock->fail_on_call && mock->calls == mock->fail_on_call)
+		return -EIO;
+
+	for (i = 0; i < UB320I_TS_AES_BLOCK_SIZE; i++)
+		output[i] = (ub320i_stream_u8)(input[i] ^ (0xa5u + i));
+
+	return 0;
+}
+
+static void fill_packets(ub320i_stream_u8 *packets, size_t length)
+{
+	size_t i;
+
+	for (i = 0; i < length; i++)
+		packets[i] = (ub320i_stream_u8)(i * 37u + 11u);
+}
+
+static void assert_mock_block_output(
+		const ub320i_stream_u8 input[UB320I_TS_AES_BLOCK_SIZE],
+		const ub320i_stream_u8 output[UB320I_TS_AES_BLOCK_SIZE])
+{
+	unsigned int i;
+
+	for (i = 0; i < UB320I_TS_AES_BLOCK_SIZE; i++) {
+		const ub320i_stream_u8 expected =
+			(ub320i_stream_u8)(input[i] ^ (0xa5u + i));
+
+		assert(output[i] == expected);
+	}
+}
+
+static void test_layout_and_overlap_for_two_packets(void)
+{
+	ub320i_stream_u8 source[TEST_PACKET_COUNT * UB320I_TS_PACKET_SIZE];
+	ub320i_stream_u8 destination[TEST_PACKET_COUNT * UB320I_TS_PACKET_SIZE];
+	struct mock_encrypt mock = { 0 };
+	size_t packet_index;
+	unsigned int call = 0;
+
+	fill_packets(source, sizeof(source));
+	memset(destination, 0, sizeof(destination));
+
+	assert(ub320i_stream_transform_type11_packets(
+		source, destination, TEST_PACKET_COUNT,
+		mock_encrypt_block, &mock) == 0);
+	assert(mock.calls == TEST_MAX_BLOCKS);
+
+	for (packet_index = 0; packet_index < TEST_PACKET_COUNT;
+	     packet_index++) {
+		const ub320i_stream_u8 *source_packet =
+			source + packet_index * UB320I_TS_PACKET_SIZE;
+		const ub320i_stream_u8 *destination_packet =
+			destination + packet_index * UB320I_TS_PACKET_SIZE;
+		unsigned int block_index;
+
+		assert(memcmp(destination_packet, source_packet,
+			      UB320I_TS_CLEAR_PREFIX_SIZE) == 0);
+
+		for (block_index = 0;
+		     block_index < UB320I_TS_AES_BLOCK_COUNT;
+		     block_index++, call++) {
+			const size_t offset = UB320I_TS_CLEAR_PREFIX_SIZE +
+				block_index * UB320I_TS_AES_BLOCK_STRIDE;
+			const ub320i_stream_u8 *recorded = mock.inputs[call];
+
+			if (block_index == 0) {
+				assert(memcmp(recorded, source_packet + offset,
+					      UB320I_TS_AES_BLOCK_SIZE) == 0);
+			} else {
+				/* First input byte chains the previous output tail. */
+				assert(recorded[0] == destination_packet[offset]);
+				assert(memcmp(recorded + 1, source_packet + offset + 1,
+					      UB320I_TS_AES_BLOCK_SIZE - 1u) == 0);
+			}
+
+			assert_mock_block_output(recorded,
+						 destination_packet + offset);
+		}
+	}
+
+	assert(call == TEST_MAX_BLOCKS);
+}
+
+static void test_exact_in_place_matches_out_of_place(void)
+{
+	ub320i_stream_u8 source[UB320I_TS_PACKET_SIZE];
+	ub320i_stream_u8 expected[UB320I_TS_PACKET_SIZE];
+	ub320i_stream_u8 in_place[UB320I_TS_PACKET_SIZE];
+	struct mock_encrypt out_mock = { 0 };
+	struct mock_encrypt in_mock = { 0 };
+
+	fill_packets(source, sizeof(source));
+	memcpy(in_place, source, sizeof(source));
+
+	assert(ub320i_stream_transform_type11_packets(
+		source, expected, 1, mock_encrypt_block, &out_mock) == 0);
+	assert(ub320i_stream_transform_type11_packets(
+		in_place, in_place, 1, mock_encrypt_block, &in_mock) == 0);
+
+	assert(memcmp(in_place, expected, sizeof(expected)) == 0);
+	assert(memcmp(out_mock.inputs, in_mock.inputs,
+		      sizeof(out_mock.inputs)) == 0);
+}
+
+static void test_validation_and_callback_failure(void)
+{
+	ub320i_stream_u8 source[UB320I_TS_PACKET_SIZE] = { 0 };
+	ub320i_stream_u8 destination[UB320I_TS_PACKET_SIZE] = { 0 };
+	struct mock_encrypt mock = { .fail_on_call = 5 };
+
+	assert(ub320i_stream_transform_type11_packets(
+		NULL, NULL, 0, NULL, NULL) == 0);
+	assert(ub320i_stream_transform_type11_packets(
+		NULL, destination, 1, mock_encrypt_block, &mock) == -EINVAL);
+	assert(ub320i_stream_transform_type11_packets(
+		source, NULL, 1, mock_encrypt_block, &mock) == -EINVAL);
+	assert(ub320i_stream_transform_type11_packets(
+		source, destination, 1, NULL, &mock) == -EINVAL);
+
+	assert(ub320i_stream_transform_type11_packets(
+		source, destination, 1, mock_encrypt_block, &mock) == -EIO);
+	assert(mock.calls == 5);
+}
+
+int main(void)
+{
+	test_layout_and_overlap_for_two_packets();
+	test_exact_in_place_matches_out_of_place();
+	test_validation_and_callback_failure();
+
+	puts("UB320-i type-0x11 packet transform tests: PASS");
+	return 0;
+}
