@@ -74,6 +74,7 @@ static int __init ub320i_crypto_kat_init(void)
 	static u8 test_record[UB320I_STREAM_RECORD_SIZE];
 	static u8 transformed_record[UB320I_STREAM_RECORD_SIZE];
 	struct crypto_aes_ctx aes = { 0 };
+	struct crypto_aes_ctx packet_aes = { 0 };
 	u8 round10[UB320I_CRYPTO_AES128_KEY_SIZE];
 	u8 ciphertext[UB320I_CRYPTO_AES128_KEY_SIZE];
 	u8 mixed_seed[UB320I_CRYPTO_AES128_KEY_SIZE];
@@ -123,15 +124,24 @@ static int __init ub320i_crypto_kat_init(void)
 		}
 	}
 
-	/* Standard AES-ECB reference vector for the vendor packet layout. */
-	ret = aes_expandkey(&aes, mixed_seed, AES_KEYSIZE_128);
+	/*
+	 * End-to-end synthetic session-input vector: AP key + session key +
+	 * device-information block -> mixed seed -> mode-0 packet AES context.
+	 */
+	ret = ub320i_crypto_init_type11_packet_aes(
+		ap_key, pc_key, device_key, &packet_aes, high);
 	if (ret)
 		goto out_error;
+	if (memcmp(high, expected_high, sizeof(expected_high))) {
+		ret = -EINVAL;
+		goto out_error;
+	}
+
 	for (i = 0; i < UB320I_STREAM_RECORD_SIZE; i++)
 		test_record[i] = (u8)i;
 	ret = ub320i_stream_transform_type11_aes(
-		&aes, test_record, transformed_record, 1);
-	memzero_explicit(&aes, sizeof(aes));
+		&packet_aes, test_record, transformed_record, 1);
+	memzero_explicit(&packet_aes, sizeof(packet_aes));
 	if (ret)
 		goto out_error;
 	if (memcmp(transformed_record, expected_record,
@@ -151,6 +161,7 @@ static int __init ub320i_crypto_kat_init(void)
 
 out_error:
 	memzero_explicit(&aes, sizeof(aes));
+	memzero_explicit(&packet_aes, sizeof(packet_aes));
 	memzero_explicit(round10, sizeof(round10));
 	memzero_explicit(ciphertext, sizeof(ciphertext));
 	memzero_explicit(mixed_seed, sizeof(mixed_seed));
