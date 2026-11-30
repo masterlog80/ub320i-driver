@@ -38,6 +38,26 @@ The opt-in path is still mock-only; it has not been tested against physical
 hardware. The module does not yet issue bridge/pipe initialization, tuning
 requests, bulk reads, packet decryption or DVB registration.
 
+To inspect the parameter compiled into a local module without loading it:
+
+```bash
+modinfo -p kernel/ub320i_fw.ko
+```
+
+The output should include `enable_startup:`. This checks the **file on disk**,
+not the currently loaded module. If `insmod` reports `File exists`, an
+instance is already loaded; rebuilding the `.ko` does not replace it. Do not
+unload a module while the tuner is in active use. After a deliberate,
+controlled unload/reload, inspect the live parameter with:
+
+```bash
+cat /sys/module/ub320i_fw/parameters/enable_startup
+```
+
+It should read `N` by default. Keep the parameter disabled; do not enable
+startup until the outstanding GPIO/tuner and stream behavior has been
+validated on hardware.
+
 ## Protocol request builders and host tests
 
 The shared pure builder in `ub320i_protocol.h` describes vendor-IN setup
