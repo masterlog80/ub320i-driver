@@ -248,7 +248,7 @@ The request-builder routines provide more precise fields than the earlier reques
 | `0x08` | `0x11364` | One-byte vendor-IN GPIO masked update; `wValue` is assembled from two caller bytes, independently corroborated as low byte = value and high byte = mask; raw reply is cached in device state. |
 | `0x09` | `0x11474` | One-byte vendor-IN channel-filter reset request; capture uses `wValue=0x0100`, `wIndex=0`, `wLength=1`. The channel/mode interpretation is corroborated by an independent ASV5211 implementation; exact UB320-i filter preservation behavior is not proven. |
 | `0x0A` | `0x114E0` | Fixed vendor-IN query with `wValue=0`, `wIndex=0`, `wLength=1`; returns the one-byte payload to the caller. Used by a property-read path and during type-`0x11` initialization; device-side meaning unknown. |
-| `0x12` | `0x16A9D` call site | Inline vendor-IN request with zero `wValue`/`wIndex` and one-byte data stage; conditionally issued on the type-`0x11` branch when object byte `+0x4736A` is nonzero. The immediate caller does not inspect the response byte. |
+| `0x12` | `0x16A9D` call site | Inline vendor-IN request with zero `wValue`/`wIndex` and one-byte data stage; conditionally issued on the type-`0x11` branch when capability flag `+0x4736A` is zero (the caller skips it only when the flag equals `1`). The flag is set to `1` on successful `0x02` capability read and `0` on failure. The immediate caller does not inspect the response byte. |
 | `0x13` | `0x11B88` | One-byte vendor IN request; `wValue=(high byte << 8) | low byte`; `wIndex=0`. The captured 16-entry initialization array plus four repeated `391E` requests match the vendor routine's dynamic per-device byte array exactly. |
 | `0x14` | `0x15E78` mode 4 (x64); `0x11574` (x86) | I²C write-without-STOP mode: `wValue` low byte = address byte, high byte = register; caller write data is copied into low `wIndex`; `wLength=data length+1`. The captured caller at `0x1A8E8` sends `EE:02=01`, producing `wValue=0x02EE`, `wIndex=1`, `wLength=2`. It is the gate-open phase of the 22 observed tuner-write triplets. |
 | `0x17` | `0x1179C` | Register-read helper: `wValue` is the one-byte register selector, `wIndex=0`, `wLength=1+requested data length`, one-second timeout. The helper drops the first response byte and copies the rest to the caller. |
@@ -275,7 +275,7 @@ The capture contains two requests `0x0A`, both with zero setup values and one-by
 
 ### Request `0x12`
 
-There is one identified x64 call site at VA `0x16A9D`. It constructs request `0x12` inline and calls the common vendor-IN helper at VA `0x10FC0`. The call is conditional: the device-type byte must be `0x11`, and object byte `+0x4736A` must differ from zero.
+There is one identified x64 call site at VA `0x16A9D`. It constructs request `0x12` inline and calls the common vendor-IN helper at VA `0x10FC0`. The call is conditional: the device-type byte must be `0x11`, and capability flag `+0x4736A` must equal zero. The capability probe stores `1` there on success and `0` on failure; the `0x16A80` comparison skips request `0x12` only when the flag equals `1`.
 
 The capture shows two requests `0x12`, each with `wValue=0`, `wIndex=0`, `wLength=1`, and response byte `01`. The immediate caller does not test or otherwise consume that returned byte. The code/capture combination establishes the conditional request shape but does not identify the firmware-side action.
 
