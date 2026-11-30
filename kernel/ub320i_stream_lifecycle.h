@@ -11,7 +11,8 @@
  *
  * The reader-start callback must be all-or-nothing: on error it must leave no
  * submitted URBs or allocated reader resources behind. Stop callbacks must be
- * synchronous with respect to their resources.
+ * synchronous with respect to their resources. The owner must serialize
+ * start() and stop(); this coordinator deliberately contains no internal lock.
  */
 #ifdef __KERNEL__
 #include <linux/errno.h>
