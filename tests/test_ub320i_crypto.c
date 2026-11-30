@@ -5,6 +5,19 @@
 
 #include "../kernel/ub320i_crypto.h"
 
+static void test_default_ap_key(void)
+{
+	static const ub320i_crypto_u8 expected[16] = {
+		0x07, 0x44, 0xb8, 0x6e, 0xbf, 0x99, 0x46, 0x72,
+		0xbd, 0xcb, 0x76, 0x38, 0xd9, 0x86, 0xf0, 0x98,
+	};
+	ub320i_crypto_u8 ap_key[16];
+
+	assert(ub320i_crypto_copy_default_ap_key(ap_key) == 0);
+	assert(memcmp(ap_key, expected, sizeof(expected)) == 0);
+	assert(ub320i_crypto_copy_default_ap_key(NULL) == -EINVAL);
+}
+
 static void test_bit_reverse(void)
 {
 	unsigned int value;
@@ -137,6 +150,7 @@ static void test_parameter_mapping(void)
 int main(void)
 {
 	test_bit_reverse();
+	test_default_ap_key();
 	test_device_info_key_layout();
 	test_device_info_from_captured_config();
 	test_round10_key_mixing();
