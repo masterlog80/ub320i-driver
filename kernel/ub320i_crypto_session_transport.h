@@ -32,7 +32,7 @@ ub320i_crypto_session_initialize_parameters(
 		const struct ub320i_crypto_session *session)
 {
 	ub320i_crypto_u8 high_bytes[UB320I_CRYPTO_PARAMETER_COUNT];
-	ub320i_crypto_u16 parameter;
+	u16 parameter;
 	unsigned int i;
 	int ret;
 
