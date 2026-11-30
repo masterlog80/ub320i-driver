@@ -30,7 +30,7 @@ The capture reads register `0x40` (`wValue=0x0040`, `wIndex=0`, `wLength=2`). It
 | 17:54:10.842–10.982 | `01 07` |
 | 17:54:11.139–17:55:04.367 | `01 07` then `01 0F` |
 
-The leading `0x01` is the helper's status byte. The second byte is the bridge register value. The underlying functional meaning of register `0x40` is not known.
+The leading `0x01` is the helper's status byte. The second byte is the bridge register value. An independent ASV5211 implementation for PLEX hardware identifies register `0x40` as the channel-filter control register; its bit meanings are detailed below. The UB320-i capture matches those bit transitions exactly, although the external project uses different boards and tuner/demodulator wiring.
 
 ### Request 0x05: write
 
@@ -62,11 +62,38 @@ The register `0x40` helper at VA `0x161D4` reads the current value, clears bits 
 
 A separate routine at VA `0x1643C` writes `1F FF` to registers `0x41` and `0x43`. It retries a failed helper call rather than proceeding after a failed write.
 
-The bit manipulation and setup fields are directly established by disassembly. The semantic names of registers `0x40`, `0x41`, and `0x43` are **not** established. In particular, `1F FF` should be retained as a raw value rather than named as a buffer size, PID filter or endpoint watermark without further evidence.
+The setup fields and KWorld read/modify/write operations are directly established by disassembly. A separate ASV5211 implementation identifies `0x40` as the channel-filter control register and `0x41` and following registers as filter words after the PID table. Its PX-W3U3 V2 board code writes `0x1FFF` specifically to `0x41` and `0x43` before streaming when that board's rate-converter path is present. This corroborates that the UB320-i writes are channel-filter words, but does **not** establish the same rate-converter function on the UB320-i; keep the purpose of its `0x1FFF` values board-specific and unresolved.
 
+## 1a. Cross-model ASV5211 channel-filter semantics
+
+The public [Till0196/coax ASV5211 bridge implementation](https://github.com/Till0196/coax/tree/63643f0019187e6fef80f0e17294bc7535207b6c/internal/coaxd/usb/bridge/asv5211) is an independent implementation of the same ASICEN ASV5211 bridge. Its board backend is for PLEX PX-S3U/S3U2/W3U2/W3U3/W3U3 V2 products, not the KWorld UB320-i; those products have different tuners, demodulators and board wiring. The following are therefore shared-bridge/firmware corroborations, not permission to import PLEX-specific board settings.
+
+The ASV5211 implementation defines a channel filter with `0x45` registers: a PID table below `0x40`, the control register at `0x40`, and filter words above it. It documents these control bits:
+
+| Register `0x40` bit(s) | Independent ASV5211 description | UB320-i capture correlation |
+|---|---|---|
+| `0x03` (bits 0–1) | Enable/take the channel's TS input | `0x04 → 0x07` sets both bits |
+| `0x04` (bit 2) | Reset mode value associated with request `0x09` | Request `0x09` uses `wValue=0x0100`; register is observed as `0x04` before the input bits are enabled |
+| `0x08` (bit 3) | Channel filter run | `0x07 → 0x0F` sets the run bit after request `0x06` in the capture |
+
+This is a close match: the captured channel-zero filter-control values and ordering correspond to the independently documented TS-input, reset-mode and run bits.
+
+### Request `0x09`: channel-filter reset
+
+The independent ASV5211 implementation uses request `0x09` with `wValue = channel | (mode << 8)` to reset one channel filter. For channel zero, mode one is exactly `wValue=0x0100`, as in all nine captured UB320-i request-`0x09` transactions. Its implementation sets bit 2 of the saved control-register value to the requested mode before issuing reset and then restores the saved filter state. The KWorld capture corroborates the request shape and mode value, but does not show the same full 0x45-register snapshot/restore sequence; do not assume identical preservation details.
+
+### Requests `0x06` and `0x07`: per-channel stream start/stop
+
+The independent ASV5211 implementation sends request `0x06` with `wValue=channel` after starting the host-side endpoint reader, and request `0x07` after stopping that reader. Its reader mapping is channel 0 → endpoint `0x81`, channel 1 → endpoint `0x82`. The KWorld capture has one start for `wValue=0`, three stop calls for `wValue=0`, and bulk-IN traffic on endpoint `0x81` only. This corroborates the interpretation as a firmware stream-channel lifecycle, not generic USB endpoint-halt requests.
+
+### Filter words `0x41` and `0x43`
+
+The independent implementation describes registers after `0x40` as channel-filter words and writes 16-bit values high-byte first. Its PLEX PX-W3U3 V2 path specifically writes `0x1FFF` to filter words `0x41` and `0x43` when the optional TS rate-converter path is present. The UB320-i capture uses the same register/value pair, so “channel-filter words” is supported; the PLEX-specific rate-converter purpose is **not** assigned to the UB320-i.
+
+The external code and board documentation are pinned to commit `63643f0019187e6fef80f0e17294bc7535207b6c`: [bridge filter and stream helpers](https://github.com/Till0196/coax/blob/63643f0019187e6fef80f0e17294bc7535207b6c/internal/coaxd/usb/bridge/asv5211/asv5211.go), [PLEX stream startup](https://github.com/Till0196/coax/blob/63643f0019187e6fef80f0e17294bc7535207b6c/internal/coaxd/usb/board/px3/px3.go), [PLEX board scope](https://github.com/Till0196/coax/blob/63643f0019187e6fef80f0e17294bc7535207b6c/docs/boards/px3.md).
 ## 2. Stream-resource lifecycle: requests 0x06 and 0x07
 
-The helpers at VAs `0x112A4` and `0x11304` construct vendor-IN commands `0x06` and `0x07`, respectively. Both use a one-byte control data stage, `wIndex=0`, and place the device-index argument in the low byte of `wValue`. The observed index-zero requests therefore have `wValue=0`, `wLength=1`, and response `01`.
+The helpers at VAs `0x112A4` and `0x11304` construct vendor-IN commands `0x06` and `0x07`, respectively. Both use a one-byte control data stage, `wIndex=0`, and place the stream-channel/device index in the low byte of `wValue`. The observed index-zero requests therefore have `wValue=0`, `wLength=1`, and response `01`. An independent ASV5211 implementation names these commands as per-channel stream start and stop, and associates channel 0 with bulk endpoint `0x81` and channel 1 with `0x82`. The UB320-i capture uses channel 0 and endpoint `0x81` only; it does not establish that a second physical tuner/channel is wired on this product.
 
 ### Request 0x06 is issued after stream resources are prepared
 
@@ -88,7 +115,7 @@ The same capture contains 3,545,088 bytes of bulk-IN data on endpoint `0x81`; en
 
 ## 3. Related controls that remain unnamed
 
-- Request `0x09`: vendor-IN, `wValue=(flag << 8) | device_index`, `wIndex=0`, one-byte response. The capture shows nine successful replies `01`, commonly adjacent to register `0x40` state changes. It is called by the register-40 read/modify/write helpers. Its device-side meaning is not yet established.
+- Request `0x09`: vendor-IN, `wValue=(mode << 8) | channel`, `wIndex=0`, one-byte response. The captured `0x0100` value means channel 0, reset mode 1 in the independent ASV5211 implementation. It is used to reset a channel filter; this matches the KWorld capture and register `0x40` bit-2 behavior. The exact full-filter save/restore behavior of the UB320-i remains unverified.
 - Request `0x0A`: vendor-IN with zero setup values and one-byte response. The high-level caller stores the returned byte as state, but the protocol meaning is unknown.
 - Request `0x12`: vendor-IN with zero setup values and one-byte response. The type-0x11 initialization path issues it after the `0x0A` query; its response is `01`. No more specific semantic name is justified yet.
 - Request `0x13`: ASICEN initialization/control request used for the known initialization parameter sequence and other later values. The `0x00FF` calls occur with request `0x07` during shutdown; their role is not inferred here.
@@ -101,9 +128,9 @@ Before a first hardware operation, review the complete ordering across:
 - chip identity and the GPIO sequence;
 - ASICEN `0x13` initialization;
 - I²C gate and tuner initialization;
-- bridge register `0x40` read/modify/write and `0x41`/`0x43` writes;
-- request `0x09`/`0x0A`/`0x12` checks;
-- stream queue preparation, request `0x06`, endpoint `0x81` reading, and request `0x07` teardown.
+- channel-filter reset (`0x09`), register `0x40` TS-input/run bits and filter-word writes to `0x41`/`0x43`;
+- request `0x0A`/`0x12` checks;
+- host stream-queue preparation, request `0x06`, endpoint `0x81` reading, and request `0x07` teardown.
 
 No kernel code changes and no USB commands were made to prepare this document.
 
