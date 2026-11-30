@@ -120,7 +120,6 @@ ub320i_callback_recovery_decide(
         int common_active_path = 0;
 
         if (!input || !result || input->channel > 1u ||
-            input->active_marker > 1u ||
             input->predicate_known > 1u ||
             input->predicate_value > 1u)
                 return -EINVAL;
