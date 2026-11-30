@@ -839,3 +839,24 @@ It is **not connected** to the encrypted record pipeline, URB callbacks, or a
 DVB demux. Passing synthetic packet tests does not establish that the UB320-i
 type-0x11 decrypted output is valid MPEG-TS; that still requires a real session
 and capture-derived decrypted payload.
+
+
+## Stateful MPEG-TS accounting helper
+
+`ub320i_ts_monitor.h` adds a per-PID, stateful accounting layer on top of the
+188-byte structural parser. It counts payload and adaptation-only packets,
+transport-error and scrambled packets, continuity gaps, repeated continuity
+counters, and explicit adaptation-field discontinuities. Payload continuity
+wraps modulo 16; adaptation-only packets do not advance the payload counter;
+the discontinuity indicator clears the prior expectation.
+
+A repeated continuity counter is reported separately as **ambiguous**, not
+automatically classified as a duplicate: confirming a legal duplicate requires
+byte-for-byte comparison with the previous payload packet, which this bounded
+monitor intentionally does not retain. Null PID packets are excluded from
+per-PID continuity tracking. Invalid packets do not update statistics.
+
+The monitor is compiled by the kernel module and covered by host tests. It is
+still a dormant helper: it is not connected to decrypted records, USB/URB
+callbacks, or DVB demux. Synthetic tests do not prove the hardware output is
+valid MPEG-TS.
