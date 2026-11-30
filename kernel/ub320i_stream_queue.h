@@ -5,8 +5,11 @@
 /*
  * Host-testable model of the UB320-i bulk-reader resource lifecycle.
  *
- * Static KWorld analysis shows eight bulk transfer contexts, each with a
- * 0xFA0-byte transfer size. The reader is prepared before device request
+ * Static KWorld analysis shows eight bulk transfer contexts with a nominal
+ * 0xFA0-byte (4000-byte) allocation input. The Windows bulk-URB builder rounds
+ * that length up to a multiple of the endpoint maximum packet size before
+ * submission. For captured endpoint 0x81 (512-byte max packet), this produces
+ * a 4096-byte transfer buffer. The reader is prepared before device request
  * 0x06; request 0x07 precedes reader-resource cleanup during teardown.
  *
  * This header deliberately does not allocate kernel URBs or perform USB I/O.
@@ -31,7 +34,30 @@ typedef uint16_t ub320i_queue_u16;
 #endif
 
 #define UB320I_STREAM_QUEUE_DEPTH          8u
+/* Nominal vendor buffer size before endpoint-maxpacket rounding. */
 #define UB320I_STREAM_TRANSFER_SIZE        0x0fa0u
+
+/*
+ * Match the Windows bulk-URB builder: round a nominal transfer length up to
+ * the next maximum-packet-size multiple. Zero means invalid input or overflow.
+ */
+static inline size_t
+ub320i_stream_transfer_size_round_up(size_t transfer_size,
+                                     size_t max_packet_size)
+{
+        size_t packets;
+
+        if (!transfer_size || !max_packet_size)
+                return 0;
+
+        packets = transfer_size / max_packet_size;
+        if (transfer_size % max_packet_size)
+                packets++;
+        if (packets > (size_t)-1 / max_packet_size)
+                return 0;
+
+        return packets * max_packet_size;
+}
 
 enum ub320i_stream_queue_state {
         UB320I_STREAM_QUEUE_IDLE = 0,
