@@ -1,3 +1,502 @@
+# UB320-i kernel bring-up: firmware loader
+
+This directory contains the early native Linux kernel component for the KWorld
+UB320-i (AsicEN ASV5211). It performs the verified cold-boot firmware upload
+and a read-only register-2 identification on the warm device. A reconstructed
+GPIO/capability/secondary-helper startup segment is available only through the
+explicit, disabled-by-default `enable_startup` module parameter. It is
+**not yet a complete DVB driver** and does not register a DVB adapter or frontend.
+
+## Scope
+
+The module matches the cold bootloader USB ID `1738:5211` and the warm
+firmware-loaded ID `1b80:b320`. On the cold device it requests `ub320i.fw`
+through the Linux firmware loader and sends the four confirmed vendor
+control-OUT transfers. On the warm device, the default behavior is one read-only register-2
+identification request (`bRequest=0x17`, vendor IN, `wValue=0x0002`,
+`wIndex=0`, `wLength=3`) with the status byte and two returned ID bytes logged.
+The separate `enable_startup=1` module parameter opts into the reconstructed
+GPIO/capability/secondary-helper segment after successful identification.
+
+| Request | Firmware offset (`wValue`) | Length | `wIndex` |
+|---|---:|---:|---:|
+| `0xAB` | `0x0000` | `0x0C00` | `0x55DC` |
+| `0xAB` | `0x2000` | `0x0400` | `0x55DC` |
+| `0xAB` | `0x2800` | `0x1000` | `0x55DC` |
+| `0xAC` | `0x3800` | `0x0800` | `0x55DC` |
+
+The image must be exactly 16 KiB. Only 10 KiB are sent; the non-contiguous
+offsets are intentional and match the vendor loader and the successful
+2026-11-29 capture. Each transfer is checked for a complete byte count.
+
+By default, the warm probe sends only the captured read-only `0x17`
+register-2 request. It recognizes the observed device-type responses `11 52`
+and `16 52`; any other two-byte response is rejected. GPIO/I2C startup
+operations run only when the module is loaded with `enable_startup=1`.
+The default is `false`, and the module parameter is read-only after load.
+The opt-in path is still mock-only; it has not been tested against physical
+hardware. The module does not yet issue bridge/pipe initialization, tuning
+requests, bulk reads, packet decryption or DVB registration.
+
+## Protocol request builders and host tests
+
+The shared pure builder in `ub320i_protocol.h` describes vendor-IN setup
+fields without performing USB I/O. The active chip-ID probe uses its `0x17` register-read builder. The
+`enable_startup=1` path additionally uses the shared builders for the captured
+`0x02` capability read, `0x08` GPIO masked update, and reconstructed `0x03`
+/ `0x14` I2C-write-shaped requests. With the default parameter value, none of
+those operational requests is sent.
+
+Run the host-side serialization tests from the repository root:
+
+```bash
+make -C tests clean test
+```
+
+The tests compare all eight USB setup bytes, including little-endian
+`wValue`, `wIndex` and `wLength`. They also exercise raw GPIO readback,
+status-prefixed I2C responses, the retry limit, and the open/write/close
+sequence (including gate closure after a target-write failure). They do not
+open USB devices or send commands.
+
+## Operational transport helpers
+
+The module now also contains an injected-I/O transport layer for the captured
+GPIO and I2C request families. Its USB adapter uses a kmalloc-backed bounce
+buffer for every control-IN response; the mock layer can run without USB.
+
+- GPIO `0x08` performs one masked update and returns the one-byte value as raw
+  readback. It does not interpret that byte as status `0x01`.
+- I2C writes `0x03` and write-without-STOP `0x14` require a complete,
+  status-prefixed response beginning with `0x01`. Each individual request
+  retries up to 10 times with 10 ms gaps.
+- The gated write helper performs `0x14` gate-open, one `0x03` target write,
+  then `0x03` gate-close. Once gate-open succeeds it attempts gate-close even
+  when the target write fails.
+
+The warm probe remains read-only unless `enable_startup=1` was supplied when
+the module was loaded. The transport layer is mockable, but no tuner lock,
+streaming or DVB functionality is implemented.
+
+## Bridge, filter and stream-control helpers (offline only)
+
+The pure and injected-I/O helpers in `ub320i_bridge.h` reconstruct the
+captured request fields for bridge register read/write (`0x04`/`0x05`),
+channel-filter reset (`0x09`), and stream-channel start/stop
+(`0x06`/`0x07`). The helpers are included by the kernel module so the
+kernel compiler checks their types, but **the warm-device probe does not call
+them**. The same header also exposes the exact one-byte zero-setup request
+shapes for opaque requests `0x0A` and `0x12`.
+
+- `0x04`: register selector in the low byte of `wValue`; response is status
+  `0x01` followed by register data.
+- `0x05`: first data byte in the high byte of `wValue`; subsequent bytes
+  are packed into `wIndex`, low byte first. Writes are limited to the
+  captured helper's one-to-three-byte range.
+- `0x09`: channel in the low byte and mode in the high byte of `wValue`.
+- `0x06`/`0x07`: channel in `wValue`, with the one-byte `0x01` response
+  observed in the capture.
+- `0x0A`/`0x12`: zero `wValue`/`wIndex`, one-byte response. The new
+  `ub320i_transport_opaque_query()` returns that byte unchanged; it does not
+  interpret `0x01` as success, lock, readiness or power state. The `0x12`
+  call belongs to the type-`0x11` path when capability flag `+0x4736A` is
+  zero (the flag is `1` on successful `0x02` capability read and `0` on
+  failure); the native driver does not invoke it.
+
+Filter register `0x40` helpers preserve unrelated bits while updating only
+the corroborated TS-input bits 0–1 or filter-run bit 3. The filter reset
+request is kept separate; no cross-model register snapshot/restore behavior
+is assumed. The UB320-i's captured `0x1FFF` values for registers `0x41`
+and `0x43` are not assigned a PLEX-specific purpose.
+
+The host regression suite also checks the captured filter-preparation
+success-path ordering: request `0x09` for channel 0/mode 1; read/modify/write
+register `0x40` to enable TS input; write `1F FF` to each of `0x41` and
+`0x43`; then issue the opaque `0x0A` query and retain its raw response. This
+is an in-test call sequence, not a new production initializer. The exact
+retry count/loop around the two `0x1FFF` filter-word writes remains unresolved,
+so no retry behavior is invented here and the captured word purpose remains
+unassigned.
+
+These helpers are not called from probe, startup, or disconnect paths. They
+do not send USB commands by themselves, do not configure PID tables, and do
+not start a stream. In particular, the KWorld startup ordering must be
+preserved in any future integration: allocate/start the host reader, issue
+`0x06`, then set filter-run bit 3. No physical hardware operation or live
+bulk test is part of this change.
+
+Run `make -C tests clean test` for request-encoding, status handling,
+read/modify/write preservation, stream-command and opaque-query mock tests.
+All tests use an injected mock I/O function and do not open USB devices.
+
+## Tuner frequency selection (offline only)
+
+The recovered x86/x64 KWorld frequency table is implemented as a pure helper
+in `ub320i_tuner.h`. It contains 56 entries for ISDB-T channels 13–68
+(473000–803000 kHz). The vendor's matching tolerance is reproduced exactly:
+a requested frequency must be within ±1000 kHz of a table center; values
+outside that range are rejected rather than rounded or clamped.
+
+The mockable `ub320i_transport_tuner_set_frequency()` helper performs the
+captured channel-zero sequence:
+
+1. Encoded tuner selector `0xC0:05 = 0x70`.
+2. Encoded tuner selector `0xC0:06 =` the table's first channel byte.
+3. Encoded tuner selector `0xC0:07 =` the table's second channel byte.
+
+Each byte is sent through the reconstructed `0xEE:02` gate-open,
+`0xC0` write, and `0xEE:02` gate-close sequence. It waits 30 ms after
+all three writes, matching the vendor frequency routine. The code retains
+vendor-encoded bytes `0xEE` and `0xC0`; it does not claim physical 7-bit
+I²C addresses or measured electrical bus behavior.
+
+The header is included by the kernel module so the target kernel compiler
+checks it, but **the warm-device probe and startup path do not call it**.
+No tuner command is sent by ordinary module binding. Successful mocked
+register writes prove neither tuner lock nor reception.
+
+Run `make -C tests clean test` to check all 56 table entries, the exact
+±1000 kHz acceptance boundary, rejection outside the supported range,
+the channel-22 register values and the three gate-wrapped write triplets.
+Failure tests confirm that a failed target write still attempts gate closure,
+and that a failed gate-open does not continue to the target write.
+
+## Bulk-reader queue lifecycle model (offline only)
+
+The Windows x64 disassembly reconstructs a host-reader setup with eight transfer
+contexts and a `0x0FA0`-byte transfer size. The host reader is prepared before
+the device-side stream-channel start request `0x06`. During teardown,
+request `0x07` precedes cleanup of the old reader resources.
+
+The mockable lifecycle model in `ub320i_stream_queue.h` captures the resource
+ordering without allocating real URBs or issuing USB commands:
+
+1. Allocate every queue slot.
+2. Submit every initial read only after all allocations succeed.
+3. On an allocation or initial-submit error, cancel submitted slots in
+   reverse order and release allocated slots in reverse order.
+4. On a successful completion, re-submit that slot while the queue is running.
+   A failed re-submit transitions the model to `FAILED`; the owner must
+   schedule teardown rather than retrying automatically.
+5. Teardown synchronously cancels remaining in-flight slots before releasing
+   any buffers/URB resources.
+
+The model is included by the kernel module so the target compiler checks it,
+but it has **no probe, startup, completion or disconnect caller**. Its
+callbacks are deterministic test seams, not a production USB adapter. In
+particular, they do not implement the spinlock/anchor/reference-count and
+disconnect synchronization required by a real asynchronous URB completion
+path. The future adapter must supply those rules, use DMA-capable transfer
+buffers and prevent completion callbacks from re-arming a queue after stop.
+
+The model does not send device request `0x06` or `0x07`, does not alter filter
+register `0x40`, and does not make the stream active. Preserve the reconstructed
+KWorld order in a later integration: prepare the host reader, issue `0x06`,
+then set filter-run bit 3. For teardown, issue `0x07` before killing/freeing
+the stream resources. No experimental command is permitted by this helper.
+
+Run `make -C tests clean test` to exercise the captured eight-slot /
+`0x0FA0` shape, allocation and submit rollback, completion re-submit,
+failed-queue shutdown, reverse-order cancellation/release and restart after
+stop.
+
+## Real USB bulk-URB adapter (dormant; not hardware-enabled)
+
+The kernel-compiled adapter in `ub320i_bulk_urb.h` now owns a real usbcore
+bulk-IN reader implementation for the captured endpoint `0x81`: eight URBs.
+The vendor reader setup supplies a nominal `0x0FA0`-byte length. The Windows
+URB builder rounds that length up to an endpoint-max-packet multiple; the
+captured endpoint `0x81` has a 512-byte max packet, so the submitted transfer
+length and DMA-coherent buffer size are 4096 bytes. Linux now reads the active
+endpoint descriptor and applies the same rounding before allocating or
+submitting the URBs.
+
+The adapter provides explicit init, start-reader, stop-reader and destroy
+operations. It allocates every URB and coherent buffer before submitting the
+initial set, anchors submitted URBs, re-submits successful completions with
+`GFP_ATOMIC`, records terminal transfer/resubmit errors without inventing
+retries, and uses a stopping flag plus per-URB `usb_kill_urb()` calls. Killing
+each URB synchronously waits for its completion callback to finish before
+its coherent buffer and URB are released. Allocation or
+initial-submit failure rolls back all resources.
+
+The data callback runs in URB completion/atomic context. It must not sleep or
+retain the supplied transfer buffer after returning; any expensive framing,
+AES or DVB work must be handed to a separately managed worker. The callback
+must not synchronously stop/destroy the reader.
+
+**This is transport infrastructure only.** The adapter is included by the
+kernel module for target compiler checking but is not instantiated or called
+from probe, startup or disconnect. It does not send request `0x06` or `0x07`,
+does not change filter register `0x40`, and does not connect the framer,
+decryption or DVB layer. The next integration must arrange the captured order:
+prepare the reader, send `0x06`, then set filter-run bit 3. Teardown must send
+`0x07` before stopping/freeing the reader. No physical streaming test is
+claimed by this change.
+
+## Captured startup state machine (opt-in)
+
+`ub320i_transport_run_startup()` models the known index-zero portion of
+the main Windows initialization routine at VA `0x164DC`:
+
+1. Run GPIO mode-nonzero (`0x0C00`, 80 ms, `0xF4F4`, 100 ms).
+2. For type `0x11`, run `0x10FF/0x1000/0x10FF`, with 50 ms after each update.
+   Type `0x16` skips this pulse group.
+3. Run the ten-attempt `0x02 / wValue=0x095A` capability check. A response
+   with leading status byte `0x00` is a protocol-level unsupported result,
+   not a USB transfer failure. It is recorded in the report and does not abort
+   startup.
+4. Invoke the secondary helper at VA `0x1A6C4` once. If it succeeds, skip
+   recovery and continue to the later Windows initialization path.
+5. If it fails, run `0x0400` / 30 ms / `0xF000`, GPIO `0x0808`, wait
+   200 ms, run mode-nonzero again, and invoke the secondary helper a second
+   time.
+6. If the second invocation also fails, run mode zero again. The final
+   `0x0808` / 1-second operation is conditional on Windows state bits
+   `0x02` and `0x10`; the Linux caller currently passes zero because no
+   verified Linux source for that Windows extension byte exists.
+
+The capture shows three helper invocations across two top-level initialization
+runs: one aborts on its first operation after ten unsuccessful attempts; the
+recovery call in that run succeeds on attempt five; the next top-level run
+succeeds on attempt ten. The two complete runs each write all 19 `0xEE`
+registers and all eight gated `0xC0` registers. Every operation uses up to ten
+attempts with 10 ms intervals; a failed operation aborts its current group
+rather than replaying the whole group.
+
+The later `0x13` parameter initialization is exposed separately as
+`ub320i_transport_parameter_initialize()`. It requires the 16 per-device
+high bytes and repeated high byte as caller inputs. The capture's values are
+used only as host-test fixtures; they are not embedded as device constants
+because the Windows driver generates them dynamically. This function is not
+called by the main startup routine or USB probe yet.
+
+## Type-0x11 AES seed research helpers
+
+The offline Windows analysis has now traced the property-ID-9 inputs and the
+type-0x11 seed derivation. The application sends two 16-byte blocks: the first
+is validated by the Windows driver, while the second is supplied as a
+PC/session-key input to AES derivation. The Windows application derives its PC
+key from local Windows identifiers; Linux does not need to reproduce that
+fingerprint because the second block is not checked against an allow-list.
+A fresh random 16-byte value per device session is a plausible Linux
+replacement, but it is not yet hardware-validated.
+
+The driver combines the final AES-128 round keys of three inputs (selected AP
+key, PC/session key, and device-information block) bytewise modulo 256. For
+the type-0x11 path, the 16 dynamic high bytes for request `0x13` are the
+bit-reversed bytes of this mixed seed. The 16 low bytes are generated by
+bit-reversing `index * 8`; the four trailing entries repeat the final high
+byte with low byte `0x1e`. The helper in `ub320i_crypto.h` contains the
+host-testable byte mapping and mixing routines, and uses Linux
+`aes_expandkey()` to extract AES-128 round 10 in kernel builds.
+
+The captured packet transform is now implemented as a host-testable
+helper in `ub320i_stream.h`. The disassembled vendor routine at VA
+`0x19AE4` establishes the exact buffer layout:
+
+1. Copy bytes 0–6 unchanged.
+2. For block 0, AES-encrypt source bytes 7–22.
+3. For blocks 1–11, use the previous output block's final byte as input byte
+   0, followed by the next 15 source bytes.
+4. Write each 16-byte result at offset `7 + 15 * block_index`.
+
+The transform uses forward AES-128 (the mode-0 context at device-extension
+offset `+0x46ED4`) and supports exact in-place or separate source/destination
+buffers. Twelve overlapping blocks cover bytes 7–187. The new host test uses
+a mock block callback to verify the packet boundaries, all 12 block calls,
+the one-byte chain and in-place behavior. The CPU-only kernel KAT additionally
+checks a full synthetic 188-byte output packet against an independent
+AES-128-ECB reference computation using a synthetic key and deterministic
+input bytes.
+
+This validates the software block layout and AES invocation against the
+static reconstruction; it does **not** yet validate a real tuner stream or
+MPEG-TS contents. The exact Windows call-site and per-block mapping are
+recorded in [the type-0x11 packet transform reconstruction](../docs/TYPE11-PACKET-TRANSFORM-RECONSTRUCTION-2026-11-30.md).
+The transform is not integrated into the USB bulk path or a DVB demux.
+
+A separate `ub320i_crypto_kat.ko` module runs only CPU-side known-answer
+tests for AES-128, final-round-key extraction, synthetic three-key seed
+mixing, `0x13` byte mapping and the synthetic packet transform. It has no USB
+ID table and sends no USB requests; it can be tested without the tuner
+attached. It is not installed by `make install` and is separate from the
+hardware firmware-loader module. After building, it can be run independently
+(with no tuner attached):
+
+```bash
+sudo insmod kernel/ub320i_crypto_kat.ko
+dmesg | tail -n 10
+sudo rmmod ub320i_crypto_kat
+```
+
+The expected log line is
+`UB320-i crypto KAT: PASS (AES-128, round-10, seed, session, framer, sync and 188-byte record transform)`.
+The module exits initialization with an error if any AES, seed or record
+vector fails.
+
+## Ephemeral type-0x11 crypto session (not connected to USB)
+
+`ub320i_crypto_session.h` contains a private kernel helper for deriving the
+captured type-0x11 mode-0 packet context and the matching dynamic
+`0x13` parameter values. It uses the documented default AP-key branch,
+the captured warm-device information block, and a fresh 16-byte value from
+the kernel CSPRNG as a per-session PC-key substitute. The temporary random
+input is wiped immediately after derivation. The retained session state
+contains only the AES schedule and the 16 dynamic parameter high bytes;
+there are no logs, sysfs/debugfs attributes, persistent files, or userspace
+interfaces for the key material. On 2026-11-30, the expanded KAT built and
+ran successfully on the target Ubuntu 24.04 VM with kernel
+`6.8.0-151-generic`; it reported the session/framer/sync/188-byte transform
+PASS result. This is target-kernel CPU-only validation, not hardware
+acceptance or live decryption.
+
+The helper rejects device IDs other than the captured warm UB320-i ID
+`1b80:b320`. Its deterministic derivation entry point supports the CPU-only
+known-answer test. The expanded `ub320i_crypto_kat.ko` now checks the
+captured device-information layout, an independently calculated synthetic
+seed/parameter vector, derived AES block output, and a smoke test of the
+CSPRNG initializer. The KAT never prints or retains the generated random
+value and requires no tuner to be attached.
+
+**This is not yet called from probe, startup, stream setup, or disconnect.**
+It does not send the `0x13` writes, start endpoint `0x81`, or decrypt live
+bulk records. The default AP key is based on the supplied
+`NsDEV.INI` value `DisableEncryption=0`; because the Windows application
+uses a relative INI path, the effective working-directory resolution remains
+a caveat. Although the CPU-only KAT now passes on the target kernel, a random
+Linux session value remains a static-code-flow-based design proposal, not a
+hardware-validated equivalent of the Windows viewer key.
+Keep `enable_startup=false` and the URB reader dormant.
+
+## Session-derived `0x13` transport bridge (mock-tested; not connected to probe)
+
+`ub320i_crypto_session_transport.h` joins an initialized private crypto
+session to the existing captured `0x13` parameter-write helper. It obtains
+the 16 high bytes and repeated final high byte from the session accessors,
+then delegates the exact 16-entry plus four-repeat sequence to
+`ub320i_transport_parameter_initialize()`. The temporary high-byte array is
+explicitly wiped when the helper returns.
+
+The CPU-only KAT exercises this bridge with an injected mock I/O callback. It
+checks all 20 request values and setup fields, the initial 30 ms delay, and
+that a failed parameter exhausts the existing retry count and aborts the
+remaining sequence. No USB control transfer is made by the KAT.
+
+**The bridge is not called from probe, startup, stream setup, or disconnect.**
+It is a compile-tested and mock-tested building block only; it does not show
+that a random Linux session is accepted by the physical tuner. Keep
+`enable_startup=false` and the URB reader dormant until the operational path
+has been reviewed and hardware validation is explicitly scheduled.
+
+## Generic chunked bridge-table restore writer (mock-tested; dormant)
+
+`ub320i_transport_bridge_write_block()` reproduces the Windows helper at VA
+`0x15BD8`. It sends sequential request-`0x05` writes in chunks of at most
+three bytes, advances the register selector by each actual chunk length, and
+optionally skips an individual chunk only when every byte in that chunk is
+zero. It stops on the first failed control transaction without adding retries.
+
+The paired helper `ub320i_transport_read_pid_filter_snapshot()` reads the
+65-byte channel image (`0x00..0x40`) in one status-prefixed request-`0x04`
+transaction. Tests check the read length, payload copying, channel-one
+selector encoding, failure handling, and bounds. The writer tests check chunk
+packing, register advancement across skipped zero chunks, the non-skipping
+mode, range validation, and fail-fast behavior.
+
+**Both remain offline transport primitives.** No per-channel snapshot is
+owned by the Linux device state, and neither helper is called from probe,
+startup, PID-list programming, or stream setup.
+
+## 32-entry PID filter-table writer (mock-tested; dormant)
+
+`ub320i_transport_program_pid_filter_table()` implements the separate
+Windows BDA PID-list path recovered from the archived driver. It accepts up
+to 32 16-bit entries and writes all 32 slots, zero-filling unused entries.
+Each PID is encoded high byte first in request `0x05` at register
+`2 * index`, covering register pairs `0x00..0x3F`. Channel index one uses
+the vendor's alternate register-selector bit-7 encoding; channel zero is the
+UB320-i path observed in the capture.
+
+The host tests verify all 32 addresses and payloads, high-byte-first packing,
+zero-fill writes (including a completely empty list), channel-one selector
+encoding, input validation and immediate abort on the first failed write.
+The helper adds no retry policy because the recovered `0x15B50` routine also
+stops at the first failed register write.
+
+**This is a transport primitive only.** It is not connected to a BDA property
+handler, probe, startup, or stream lifecycle. The original Windows caller has
+additional object-state preconditions; the Linux driver does not yet recreate
+that property/control flow. No PID table is sent to the tuner by this helper
+unless a future caller explicitly invokes it.
+
+## Downstream uses of request-`0x0A` state fields (static analysis)
+
+The fields assigned by the type-`0x11` initialization call at VA `0x16939`
+have additional references in the Windows driver:
+
+- Device-context byte `+0x6D0` is checked when the asynchronous transfer
+  helper returns `STATUS_INVALID_PARAMETER` (`0xC000000D`). If it is not 1,
+  the transfer context length is changed to `0x1000` before error handling
+  continues; if it is 1, the ordinary error path is followed.
+- Device-context dword `+0x684` suppresses the 32-entry PID-list table write
+  when it equals 1. In the state-2 callback buffer scan, the same value selects
+  search start offset `0x200`; otherwise the state-derived offset is used
+  (`0x40` for state 2).
+
+These uses are recorded as raw data-flow only. They do not establish semantic
+names for either field. In particular, neither is documented as tuner lock,
+readiness, or reception state. Linux has no production caller for this
+initialization sequence, and these fields are not added to Linux device state.
+
+## Channel-zero filter preparation coordinator (mock-tested; dormant)
+
+`ub320i_transport_prepare_channel0_filter()` composes the captured
+success-path sequence through injected transport I/O:
+
+1. Reset channel zero using request `0x09`, mode one.
+2. Read/modify/write bridge register `0x40` to enable TS-input bits 0–1,
+   preserving unrelated bits.
+3. Write the captured `0x1FFF` values to filter words `0x41` and `0x43`.
+4. Issue request `0x0A` and return its raw byte without interpreting it.
+
+The host test checks the exact request order and encodings, as well as early
+abort on failures at filter reset, register read/write and the final opaque
+query. The `0x1FFF` values are retained as capture-backed writes; their
+board-specific functional purpose is still unknown.
+
+**This helper has no production caller.** It does not issue request `0x12`,
+tune the tuner, start the channel or enable filter-run.
+Do not interpret the `0x0A` reply as readiness or tuner lock.
+
+## Single-PID property payload parser (host-tested; not connected)
+
+`ub320i_pid_property.h` parses the exact 8-byte BDA property payload used by
+the archived handler at VA `0x17758`. It preserves the opaque byte at offset
+2 and the unused byte at offset 3, masks the little-endian PID to 13 bits,
+and reproduces the observed arithmetic on the little-endian dword at offset
+4: ceiling division by five, clamp to 40, and substitute one for zero.
+
+The parser calls the derived dword result only `bounded_value`; its actual
+downstream semantic role remains unknown. The host tests cover byte order,
+PID masking, all rounding boundaries, zero/max clamping, and invalid lengths.
+The firmware-loader translation unit includes the header for kernel compiler
+coverage.
+
+**Pure parsing only:** the parser is not called from probe or a BDA property
+handler. It does not issue any bridge request or change device state.
+
+## Callback-driven PID snapshot recovery (mock-tested executor; dormant)
+
+The Windows callback/state branch at VA `0x17960` uses per-channel state
+`+0x3AC`, active marker `+0x3A8`, and counters `+0x3BC`/`+0x3C0`.
+State 1 copies a bounded slice from per-channel buffer `+0x40A`; after the
+copy it overlays caller-buffer offsets `+1..+4` with extension bytes
+`+0x40C`, `+0x40B`, `+0x40E`, `+0x40D` respectively, and reports the byte
+count through the separate output-length pointer. The pure decision result now
+exposes both the capped length and this exact overlay order; it still does not
+copy the buffer. State 2 compares counters and,
+when changed, calls helper `0x1AEDC`. A true predicate returns state 2; a
 false predicate changes state to 4. Other states enter common active-channel
 handling. The predicate's meaning is unknown.
 
@@ -9,6 +508,12 @@ transport-backed `ub320i_transport_callback_predicate()` now performs the
 channel-zero request-`0x02` read at encoded address `0xEE`, register `0x32`,
 using the ten-attempt/10-ms retry helper, then applies the pure mask test.
 It returns false for nonzero channels and has no production caller.
+`ub320i_callback_channel.h` describes the two per-channel records at
+extension `+0x3A8 + channel * 0x11C`: active marker `+0x00`, state dword
+`+0x04`, producer/consumer counters `+0x14/+0x18`, 65-byte snapshot `+0x1C`,
+and 183-byte buffered result `+0x62`. Compile-time host assertions verify the
+full `0x11C` stride and every recovered offset. Reserved spans remain opaque.
+
 `ub320i_callback_buffer.h` now provides a bounds-checked copy helper for the
 state-1 source slice and exact four-byte overlay. It requires destination
 capacity of at least `max(copied_length, 5)` and sufficient source capacity.
@@ -25,3 +530,251 @@ recovery sequence through injected synchronous callbacks:
 3. Issue filter reset request `0x09` with the caller-supplied mode.
 4. Restore that channel's saved 65-byte bridge image through the generic
    three-byte-chunk writer.
+5. Prepare the new reader.
+6. Issue channel start request `0x06`.
+7. Clear parent/channel active markers only after successful restart.
+
+The executor is host-tested and compiled through the kernel build. Tests cover
+successful order, every failure stage, the requirement to release the host
+reader even if request `0x07` fails, terminal handling of a potentially
+partial snapshot restore, and cleanup of the newly prepared reader if request
+`0x06` fails. The helper records original and rollback errors separately.
+
+The failure policy is intentionally conservative, not a claim that every
+Windows error edge is identical: any old-stop/release failure prevents reset
+and restart; a failed restore is terminal because it may have partially
+modified hardware; no automatic retry is attempted. The helper has no USB,
+URB, buffer-copy, lock, probe, startup, or production caller. It requires the
+owner to serialize calls and provide synchronous resource callbacks. The
+saved image remains per-channel runtime state, not a fixed startup table.
+
+## Stream activation lifecycle coordinator (mock-tested; dormant)
+
+`ub320i_stream_lifecycle.h` coordinates the captured parameter/filter/reader
+sub-sequence through injected callbacks. The owner must still complete the
+GPIO/secondary startup and tuner/demodulator initialization first. PID-table
+programming is not represented because its full setup remains unresolved.
+
+1. Initialize the session-derived `0x13` parameter sequence.
+2. Prepare channel zero: request `0x09`, register `0x40` TS-input RMW,
+   filter-word writes to `0x41`/`0x43`, then opaque request `0x0A`.
+3. Start the host bulk reader.
+4. Start channel zero with request `0x06`.
+5. Set filter register `0x40` run bit 3.
+
+The mock lifecycle callback for step 2 can call
+`ub320i_transport_prepare_channel0_filter()`; the helper returns the opaque
+`0x0A` byte to its owner without interpreting it.
+
+On shutdown it sends the channel stop operation (`0x07`) before stopping and
+freeing the host reader. On activation failures, it unwinds only operations
+whose callbacks reported success. It preserves ownership flags when cleanup
+fails so a later stop can retry, and refuses a new start while cleanup remains
+incomplete. The reader-start callback is required to roll back all partial
+resources when it reports failure.
+
+The host regression test injects mock callbacks and checks the exact success
+order, parameter/filter-preparation/reader/channel/filter failure branches, reverse cleanup,
+and retry after a failed channel stop. It does not instantiate URBs or issue
+USB requests. Filter-run disable is intentionally not added to shutdown
+because its teardown semantics are not established by the capture. The
+separate shutdown `0x13` requests with value `0x00FF` are also omitted; their
+role is still unknown.
+
+**This coordinator has no production call site.** The real bulk reader,
+channel commands and filter operations remain disconnected from probe,
+startup and disconnect. It is a software lifecycle model, not evidence that
+the proposed random session is accepted or that the resulting records form
+valid MPEG-TS. Keep `enable_startup=false` and the URB reader dormant.
+
+## Type-0x11 framed decrypt pipeline (target-VM CPU KAT passed; not connected to USB)
+
+`ub320i_crypto_pipeline.h` composes the existing incremental record framer,
+the captured sync-marker normalization and the mode-0 AES transform. Its
+input is arbitrary-sized endpoint data chunks. It confirms three `0xC7`
+markers at 188-byte spacing, clears bit 7 of each record's first byte
+(`C7 → 47`), applies the twelve-block overlapping AES transform in place,
+then synchronously calls a record consumer.
+
+The pipeline is compatible with the dormant ordered bulk-URB worker callback.
+The consumer runs in process context, must consume or copy the record before
+returning, and must not retain the internal buffer. The pipeline borrows the
+crypto session; the caller must stop the reader and destroy the pipeline
+before wiping the session.
+
+The expanded CPU-only KAT feeds three deterministic synthetic device records
+across a split chunk boundary and checks that all three records are emitted
+with the expected transformed bytes and normalized sync marker. This KAT
+passed on the target Ubuntu 24.04 VM with kernel `6.8.0-151-generic` on
+2026-11-30. It tests the software composition only: it does not establish
+valid MPEG-TS, and it does not parse PAT/PMT or continuity counters.
+
+**Not connected to probe, startup, the real URB adapter, or DVB.** The helper
+does not send request `0x13`, request `0x06`/`0x07`, or change filter
+register `0x40`. The random session key remains a static-code-flow-based proposal pending physical-device
+validation. Keep `enable_startup=false` and the URB reader dormant.
+
+## Captured bulk device-record framing
+
+The USBPcap capture contains 188-byte vendor records marked with `0xC7`.
+These are **not yet established as MPEG-TS packets**: the transform preserves
+the first seven bytes, and `0xC7` is not the MPEG-TS sync byte `0x47`.
+
+The incremental host-testable framer in `ub320i_bulk_framer.h` handles
+arbitrary completion chunk sizes, confirms sync using three `0xC7` markers
+188 bytes apart, and keeps incomplete bytes across calls. It recognizes the
+one exact duplicate-tail pattern found in the capture (16 bytes identical to
+the preceding record's final 16 bytes, immediately followed by the next
+`0xC7` marker). Other alignment failures return to marker-based resynchronization.
+Finishing a stream discards an incomplete final record instead of fabricating
+a padded 188-byte record.
+
+A capture-backed regression is now part of `make -C tests clean test`. It
+parses `capture/ub320i-full-session.pcapng`, reconstructs non-empty bulk-IN
+completion payloads for bus 1/device 8/endpoint `0x81`, and feeds those bytes
+through the C framer. The capture contains 865 successful 4096-byte
+completions plus one cancelled 2048-byte completion with a recorded payload,
+for 3,545,088 total bytes. The framer recovers 18,856 complete device records,
+removes one verified duplicate 16-byte tail block, and discards the 144-byte
+incomplete ending. The non-zero-status completion is included because the
+USBPcap record has a non-empty `dataLength`; its status is reported separately
+by the test rather than silently omitting the captured bytes.
+
+This validates offline reassembly of the supplied capture, not a live Linux
+URB stream. The framer is not yet connected to a USB bulk-completion callback,
+and the AES record transform is not yet connected to the framer or DVB demux.
+See [the detailed bulk-record reconstruction](../docs/BULK-RECORD-FRAMING-RECONSTRUCTION-2026-11-30.md).
+
+To keep the GPIO operations disabled, use the normal module load with no
+parameter. The optional parameter `enable_startup=1` executes the captured
+startup segment on the warm device and is intended only for a later deliberate
+hardware bring-up after physical GPIO/polarity review. **Do not enable it for
+the current build/test checkpoint.**
+
+Run the expanded host suite with:
+
+```bash
+make -C tests clean test
+```
+
+It covers protocol setup serialization, transport retries and gate handling,
+the exact startup call branches, the capture-observed retry outcomes, the
+dynamic `0x13` request vector and type-0x11 packet layout/chaining using a
+mock AES callback. This remains CPU/mock-only validation; no hardware test has
+been performed with the opt-in startup sequence.
+
+## Build
+
+On Ubuntu 24.04, install the matching headers and build tools:
+
+```bash
+sudo apt update
+sudo apt install build-essential linux-headers-$(uname -r)
+make
+```
+
+The request-builder, operational-transport and secondary-helper revisions
+passed clean `W=1` out-of-tree builds against the Ubuntu 24.04.5 target kernel
+`6.8.0-151-generic`; their `vermagic` matched the running kernel. The three
+host test targets also passed on that earlier revision. This complete
+state-machine revision expands the protocol and startup tests to cover the
+capability read, both main-flow branches, retry chronology and dynamic
+parameter vector. Its new test/build results are pending validation on the
+target VM. GCC emitted only
+a compiler executable-name warning (`gcc-13` versus
+`x86_64-linux-gnu-gcc-13`; both report GCC 13.3.0). BTF generation was
+skipped because `vmlinux` is unavailable; this did not fail the module
+build. The installed firmware SHA-256 was
+`46d0b61554f436516445a8afbc7114de434cc7d13a8bc964cb870d68c090967`.
+
+Hardware validation was completed in two stages. The DMA-safe upload path
+transferred all four captured firmware segments (10,240 bytes), after which
+the device re-enumerated as `1b80:b320`. The final source revision, which also
+includes the required USB `disconnect` callback, was then loaded against the
+warm device; its read-only register-2 request returned status `01` and ID
+`11 52`. A complete cold-to-warm cycle with this final callback revision has
+not yet been repeated, so that lifecycle path remains a follow-up check.
+
+## Install
+
+From this directory:
+
+```bash
+sudo make install
+```
+
+This installs the module under the running kernel's `extra` directory and
+the firmware at `/lib/firmware/ub320i.fw`, then runs `depmod -a`.
+
+## Deliberate firmware-load test
+
+**Binding this module starts the firmware upload immediately.** The upload can
+start either when the module is loaded while the cold device is already
+connected, or automatically when the cold device is plugged in after the
+module has loaded. Do not install/load it or connect the tuner unless you are
+ready to perform this test.
+
+1. Connect the tuner in its cold `1738:5211` state.
+2. In one terminal, start the kernel log monitor:
+
+   ```bash
+   sudo dmesg -w
+   ```
+
+3. In a second terminal, load the module:
+
+   ```bash
+   sudo modprobe ub320i_fw
+   ```
+
+   If the module was already loaded before the tuner was connected, USB
+   modalias autoload should bind it when the device appears.
+
+4. Confirm that the device disconnects and re-enumerates as the warm ID:
+
+   ```bash
+   lsusb -d 1b80:b320
+   ```
+
+5. Check the kernel log for the read-only register-2 response. For the
+   captured UB320-i, the expected data bytes are `11 52` (preceded by status
+   byte `01`). The driver also recognizes the documented alternate `16 52`
+   device type. With the default parameter value, no GPIO or tuner
+   initialization is performed.
+
+Do not run this test unless you are ready to upload firmware to the tuner.
+If a transfer fails part-way through, unplug/replug or power-cycle the tuner
+before retrying. This module does not attempt an undocumented recovery/reset
+command. Do not add `enable_startup=1` for this test; the startup path is a
+separate hardware operation and is not part of firmware-loader validation.
+
+For Proxmox USB passthrough, prefer the physical USB port rather than the
+vendor/product ID: the tuner changes from `1738:5211` to `1b80:b320` after the
+firmware upload. The tested VM mapping used `host=1-6`; use the port path that
+matches your own host's USB topology.
+
+## Next implementation stages
+
+1. Validate this complete-state-machine revision with the host tests and a
+   `W=1` build against the target Ubuntu kernel. Keep `enable_startup` false.
+2. Before any hardware run, review GPIO pin mapping/electrical polarity and
+   prepare a controlled bring-up plan. Encoded bytes `0xEE` and `0xC0`
+   remain unnamed pending board-level evidence.
+3. Reconstruct the source of the dynamic `0x13` high-byte array; do not
+   substitute the values from one capture.
+4. Reconstruct bridge/pipe initialization, channel-filter programming and
+   tuner-lock checks using the captured call paths rather than assumptions.
+5. Validate the type-`0x11` seed and packet-transform helpers on the target
+   kernel. The host mock and synthetic AES KATs do not replace a hardware
+   stream test.
+6. Connect the tested bulk framer and record transform to a Linux bulk-URB
+   completion path. This remains a code-integration task; do not send tuner
+   startup requests while GPIO mapping and polarity are unresolved.
+7. Identify the post-decryption record payload and prove how MPEG-TS packets
+   are reconstructed. Then validate TS sync, PAT/PMT, continuity counters and
+   service PIDs before adding DVB-USB v2 demux/frontend integration.
+
+The current Linux host inventory established that Ubuntu 24.04.5 has DVB core,
+DVB-USB and DVB-USB v2 modules available. The eventual adapter can use the
+kernel DVB-USB v2 framework rather than implementing DVB registration and
+URB plumbing from scratch.
