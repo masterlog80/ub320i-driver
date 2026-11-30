@@ -4,7 +4,8 @@
  *
  * This module has no USB ID table, USB calls, hardware access, or dependency
  * on the tuner being connected. It uses deterministic synthetic test inputs
- * with deterministic synthetic inputs; no hardware session is claimed.
+ * with deterministic test AP/PC keys and the captured device configuration;
+ * no live hardware session is claimed.
  */
 #include <crypto/aes.h>
 #include <linux/errno.h>
@@ -339,7 +340,7 @@ static int __init ub320i_crypto_kat_init(void)
 	}
 	ret = ub320i_crypto_derive_mixed_seed(
 		test_ap_key, ub320i_pc_session_key,
-		synthetic_device_info, mixed_seed);
+		device_info, mixed_seed);
 	if (ret)
 		goto out_error;
 	if (memcmp(mixed_seed, expected_ub320i_seed,
