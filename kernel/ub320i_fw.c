@@ -302,6 +302,7 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 	    id->idProduct == UB320I_WARM_PRODUCT) {
 		struct ub320i_startup_report report;
 		struct ub320i_transport_io io;
+		unsigned int i;
 		u8 device_type = 0;
 
 		dev_info(&intf->dev, "UB320-i warm device detected\n");
@@ -318,17 +319,21 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 		ret = ub320i_transport_run_startup(&io, device_type, 0,
 						   &report);
 		dev_info(&intf->dev,
-			 "startup report: capability=%s attempts=%u last_error=%d helper_calls=%u recovery=%u\n",
+			 "startup report: capability=%s attempts=%u last_error=%d helper_calls=%u first=%d second=%d recovery=%u\n",
 			 report.capability_supported ? "supported" : "unsupported",
 			 report.capability_attempts, report.capability_last_error,
-			 report.helper_invocations, report.recovery_path_used);
+			 report.helper_invocations, report.helper_results[0],
+			 report.helper_results[1], report.recovery_path_used);
+		for (i = 0; i < report.gpio_readback_count; i++)
+			dev_info(&intf->dev, "startup GPIO readback[%u]=%02x\n",
+				 i, report.gpio_readbacks[i]);
 		if (ret) {
 			dev_err(&intf->dev, "UB320-i startup failed: %d\n", ret);
 			return ret;
 		}
 
 		dev_info(&intf->dev,
-			 "UB320-i captured startup control sequence completed\n");
+			 "UB320-i captured GPIO/capability/secondary-helper segment completed; later bridge and stream initialization is not run\n");
 		return 0;
 	}
 
