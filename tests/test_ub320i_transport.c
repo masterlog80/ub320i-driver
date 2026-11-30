@@ -108,6 +108,64 @@ static void test_i2c_retry_success_on_fifth_attempt(void)
 	}
 }
 
+static void test_i2c_read_retry_success_on_fifth_attempt(void)
+{
+        struct mock_transport mock = { .fail_status_remaining = 4 };
+        struct ub320i_transport_io io = mock_io(&mock);
+        ub320i_transport_u8 value = 0xee;
+
+        assert(ub320i_transport_i2c_read(&io, 0xee, 0x32, 0,
+                                         &value, 1) == 0);
+        assert(value == 0x32);
+        assert(mock.request_count == 5);
+        assert(mock.delay_count == 4);
+        assert(mock.delay_total_ms == 4 * UB320I_RETRY_DELAY_MS);
+
+        for (unsigned int i = 0; i < mock.request_count; i++) {
+                assert(mock.requests[i].request == UB320I_REQ_I2C_READ);
+                assert(mock.requests[i].value == 0x32ee);
+                assert(mock.requests[i].index == 0);
+                assert(mock.requests[i].length == 2);
+        }
+}
+
+static void test_i2c_read_retry_exhaustion_preserves_output(void)
+{
+        struct mock_transport mock = { .fail_all_status = 1 };
+        struct ub320i_transport_io io = mock_io(&mock);
+        ub320i_transport_u8 value = 0xa5;
+
+        assert(ub320i_transport_i2c_read(&io, 0xee, 0x32, 0,
+                                         &value, 1) == -EREMOTEIO);
+        assert(value == 0xa5);
+        assert(mock.request_count == UB320I_RETRY_MAX_ATTEMPTS);
+        assert(mock.delay_count == UB320I_RETRY_MAX_ATTEMPTS - 1);
+        assert(mock.delay_total_ms ==
+               (UB320I_RETRY_MAX_ATTEMPTS - 1) * UB320I_RETRY_DELAY_MS);
+}
+
+static void test_i2c_read_two_byte_result_and_validation(void)
+{
+        struct mock_transport mock = { 0 };
+        struct ub320i_transport_io io = mock_io(&mock);
+        ub320i_transport_u8 data[2] = { 0xaa, 0xbb };
+
+        assert(ub320i_transport_i2c_read(&io, 0x5a, 0x09, 0,
+                                         data, 2) == 0);
+        assert(data[0] == 0x09);
+        assert(data[1] == 0xbb);
+        assert(mock.requests[0].value == 0x095a);
+        assert(mock.requests[0].length == 3);
+
+        assert(ub320i_transport_i2c_read(&io, 0xee, 0x32, 0,
+                                         data, 0) == -EINVAL);
+        assert(ub320i_transport_i2c_read(&io, 0xee, 0x32, 0,
+                                         data, 3) == -EINVAL);
+        assert(ub320i_transport_i2c_read(&io, 0xee, 0x32, 0,
+                                         NULL, 1) == -EINVAL);
+        assert(mock.request_count == 1);
+}
+
 static void test_i2c_retry_exhaustion(void)
 {
 	struct mock_transport mock = { .fail_all_status = 1 };
@@ -217,6 +275,9 @@ static void test_gate_close_is_attempted_after_target_failure(void)
 
 int main(void)
 {
+	test_i2c_read_retry_success_on_fifth_attempt();
+	test_i2c_read_retry_exhaustion_preserves_output();
+	test_i2c_read_two_byte_result_and_validation();
 	test_gpio_raw_readback();
 	test_i2c_retry_success_on_fifth_attempt();
 	test_i2c_retry_exhaustion();
