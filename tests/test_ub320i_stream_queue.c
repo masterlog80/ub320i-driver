@@ -205,7 +205,7 @@ static void test_completion_resubmit_failure_requires_stop(void)
         struct mock_queue mock = {
                 .fail_allocate_slot = -1,
                 .fail_submit_slot = 2,
-                .fail_submit_count = 1,
+                .fail_submit_count = 0,
         };
         unsigned int i;
 
@@ -214,6 +214,8 @@ static void test_completion_resubmit_failure_requires_stop(void)
                        &queue, &mock_ops, &mock, 4, 0x0fa0) == 0);
         assert(queue.state == UB320I_STREAM_QUEUE_RUNNING);
 
+        /* Arm the slot-specific failure only for the completion re-submit. */
+        mock.fail_submit_count = 1;
         assert(ub320i_stream_queue_resubmit_completed(&queue, 2) == -EIO);
         assert(queue.state == UB320I_STREAM_QUEUE_FAILED);
         assert(!queue.slots[2].in_flight);
