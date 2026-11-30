@@ -118,6 +118,18 @@ ub320i_protocol_i2c_write_gated(struct usb_device *udev, u8 address_byte,
 						data, data_length);
 }
 
+static int __maybe_unused
+ub320i_protocol_secondary_startup_helper(struct usb_device *udev)
+{
+	const struct ub320i_transport_io io = {
+		.context = udev,
+		.control_in = ub320i_usb_control_in,
+		.delay_ms = ub320i_usb_delay_ms,
+	};
+
+	return ub320i_transport_secondary_startup_helper(&io);
+}
+
 /*
  * Exact segments recovered from the vendor AS11Loader.sys disassembly and
  * confirmed by successful OUT completions in the 2026-11-29 USBPcap capture.
