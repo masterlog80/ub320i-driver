@@ -146,7 +146,7 @@ static int __init ub320i_crypto_kat_init(void)
 	memzero_explicit(ciphertext, sizeof(ciphertext));
 	memzero_explicit(mixed_seed, sizeof(mixed_seed));
 	memzero_explicit(high, sizeof(high));
-	pr_info("UB320-i crypto KAT: PASS (AES-128, round-10, seed, 0x13 and TS device-record transform)\n");
+	pr_info("UB320-i crypto KAT: PASS (AES-128, round-10, seed, 0x13 and 188-byte record transform)\n");
 	return 0;
 
 out_error:
