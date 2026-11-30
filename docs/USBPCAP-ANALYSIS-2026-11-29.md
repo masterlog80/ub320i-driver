@@ -124,12 +124,12 @@ Requests `0x02` and `0x03` occur frequently with two-byte responses. Their setup
 
 The operational BDA driver contains a `bRequest=0x02` capability probe that controls its stream transform. For device index zero (the branch selected by this device), the vendor routine uses `wValue=0x095A`, `wIndex=0`, and `wLength=2`; it retries up to ten times with 10 ms delays. The capture contains **20** such requests, each returning `00 11`. The USB control transactions all complete with USB status zero, but the driver's helper expects response byte zero to equal `01`; therefore the capability check fails on all attempts. The device is type `0x11` from its `bRequest=0x17` register-2 response `01 11 52`. The driver leaves its capability flag clear and selects its alternate sync-normalization/AES packet path. This distinguishes a successful USB transaction from a failed capability result. The other 210 `0x02` calls in the capture are not all this probe.
 
-The warm device receives bulk IN reads on endpoint `0x81` only.
+The warm device receives bulk IN reads on endpoint `0x81` only. Its descriptor advertises a 512-byte maximum packet size.
 
 - Read sequence begins at 17:54:11.139 JST, immediately after `bRequest=0x06`.
 - First non-empty bulk completion: 17:54:14.191 JST.
 - Last non-empty bulk completion: 17:55:30.639 JST.
-- Payload captured: 865 × 4096 bytes plus one 2048-byte partial completion, 3,545,088 bytes total.
+- Payload captured: 865 × 4096 bytes plus one 2048-byte partial completion, 3,545,088 bytes total. This matches the vendor URB builder rounding its nominal `0x0FA0` (4000-byte) buffer length up to a 512-byte packet multiple (`0x1000`, 4096 bytes).
 - No transfers on endpoint `0x82` were observed.
 
 Eight bulk completions carry `USBD_STATUS_CANCELED`; most are zero-length cancellations around stream startup/teardown, and one is a 2048-byte partial completion during the stream. This status is consistent with a pipe being aborted/cancelled by the client; it is not by itself evidence of a device fault.
