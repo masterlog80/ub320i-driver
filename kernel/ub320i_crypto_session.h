@@ -16,6 +16,7 @@
 #ifdef __KERNEL__
 #include <crypto/aes.h>
 #include <linux/errno.h>
+#include <linux/random.h>
 #include <linux/string.h>
 #include <linux/types.h>
 
@@ -127,6 +128,40 @@ ub320i_crypto_session_derive_from_config(
         memzero_explicit(device_info, sizeof(device_info));
         if (ret)
                 memzero_explicit(session, sizeof(*session));
+        return ret;
+}
+
+/*
+ * Experimental Linux alternative to the Windows-derived PC key.
+ *
+ * The property-ID-9 path validates the AP-key block but consumes the PC-key
+ * block as a derivation input without an independent allow-list check. A
+ * fresh CSPRNG key per initialized device session is therefore plausible,
+ * but has not yet been validated by live hardware reception. The key exists
+ * only on the stack and is explicitly wiped after derivation.
+ */
+static inline int
+ub320i_crypto_session_derive_random_from_config(
+                struct ub320i_crypto_session *session,
+                const ub320i_crypto_u8 config[UB320I_CRYPTO_DEVICE_CONFIG_SIZE])
+{
+        ub320i_crypto_u8 ap_key[UB320I_CRYPTO_AES128_KEY_SIZE];
+        ub320i_crypto_u8 pc_session_key[UB320I_CRYPTO_AES128_KEY_SIZE];
+        int ret;
+
+        if (!session || !config)
+                return -EINVAL;
+
+        ret = ub320i_crypto_copy_default_ap_key(ap_key);
+        if (ret)
+                return ret;
+
+        get_random_bytes(pc_session_key, sizeof(pc_session_key));
+        ret = ub320i_crypto_session_derive_from_config(
+                        session, ap_key, pc_session_key, config);
+
+        memzero_explicit(ap_key, sizeof(ap_key));
+        memzero_explicit(pc_session_key, sizeof(pc_session_key));
         return ret;
 }
 
