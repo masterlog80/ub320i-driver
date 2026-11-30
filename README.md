@@ -81,16 +81,15 @@ The reconstructed host-reader allocator uses eight transfer contexts with a
 initial submission, per-slot completion re-submission, failure rollback and
 reverse-order teardown.
 
-A separate dormant Linux usbcore adapter now allocates eight URBs and
-DMA-coherent transfer buffers for endpoint `0x81`. Each non-empty completion
-copies its data into a per-slot staging buffer and queues it on a dedicated
-ordered workqueue. The consumer callback therefore runs serially in
-process/workqueue context and may sleep; the corresponding URB is re-submitted
-only after that callback has finished using the staging buffer. A negative
-callback return marks the reader failed and stops further re-submission;
-queued work skips consumption after stop or terminal failure. Stop/rollback
-first prevent re-arming, synchronously kill submitted URBs, cancel outstanding
-work, and only then release buffers.
+A separate dormant Linux usbcore adapter allocates eight URBs and
+DMA-coherent transfer buffers for endpoint `0x81`. Each completion stages
+bytes with the sequence assigned at URB submission. A shared drain worker
+consumes only the next expected sequence, preserving chunk order even if
+completion callbacks run concurrently or arrive out of order. Empty
+completions retain their sequence position. The consumer callback runs in
+process/workqueue context, and a slot is re-submitted only after its staged
+data has been consumed. Shutdown prevents re-arming, kills URBs and cancels
+the drain worker before freeing buffers.
 
 The adapter and worker are compile-checked but remain disconnected from
 probe/startup/disconnect. No request `0x06`/ `0x07`, filter-run change, live
