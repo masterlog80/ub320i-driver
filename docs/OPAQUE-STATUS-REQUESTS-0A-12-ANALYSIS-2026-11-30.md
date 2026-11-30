@@ -11,14 +11,18 @@ The helper at VA `0x114E0` issues a vendor-IN control transfer with `wValue=0`, 
 Two call contexts are identified:
 
 1. A property-read path at VA `0x156A4` calls the helper and forwards the one-byte result through the upper Windows property interface.
-2. The type-`0x11` initialization path at VA `0x16939` calls the same helper after the filter reset request `0x09`, the channel-filter register-`0x40` update, and the writes to filter words `0x41`/`0x43`. The return value is stored/propagated into device state.
+2. The type-`0x11` initialization path at VA `0x16939` calls the same helper after filter reset request `0x09`, the channel-filter register-`0x40` update, and the writes to filter words `0x41`/`0x43`. This call site does not simply store the raw byte. It combines the common vendor-IN helper's transfer status with the received byte and writes the resulting Boolean-like value to two fields: `[rsi+0x6D0]` (one byte) and `[rdi+0x684]` (a dword).
 
-The capture contains two `0x0A` submissions. Both use `bmRequestType=0xC0`, `wValue=0`, `wIndex=0`, `wLength=1`, and receive the byte `01`.
+The exact fold is:
+`state_value = (transfer_status != 0) || (response_byte != 0)`.
+Thus the fields are set to `1` if the control transfer reports an error **or** the received byte is nonzero; they are set to `0` only when the transfer succeeds and the byte is zero. This describes the assignment logic only; it does not establish what either field means.
+
+The capture contains two `0x0A` submissions. Both use `bmRequestType=0xC0`, `wValue=0`, `wIndex=0`, `wLength=1`, and receive byte `01` with successful control transfers. At this initialization call site, that combination sets both fields to `1`.
 
 What can be stated:
 - It is a vendor-IN, one-byte query with zero setup fields.
-- The Windows driver exposes the received byte to a property-read caller and consumes it as state during initialization.
-- Both captured replies are `01`.
+- The property-read caller at VA `0x156A4` forwards the raw response; the initialization caller at VA `0x16939` folds the raw byte with transfer status as described above.
+- Both captured replies are `01`, with successful USB control transfers.
 
 What cannot yet be stated:
 - Whether the byte represents readiness, lock, signal, mode, GPIO state or another device-specific property.
