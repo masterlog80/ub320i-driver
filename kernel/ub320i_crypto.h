@@ -25,6 +25,7 @@ typedef uint8_t ub320i_crypto_u8;
 #define UB320I_CRYPTO_AES128_KEY_SIZE 16u
 #define UB320I_CRYPTO_PARAMETER_COUNT 16u
 #define UB320I_CRYPTO_AES128_ROUNDS   10u
+#define UB320I_CRYPTO_DEVICE_CONFIG_SIZE 58u
 
 #define UB320I_CRYPTO_DEVICE_INFO_PREFIX_SIZE 12u
 #define UB320I_CRYPTO_DEVICE_INFO_SUFFIX_SIZE 4u
@@ -74,7 +75,7 @@ ub320i_crypto_build_device_info_key(
  */
 static inline int
 ub320i_crypto_build_device_info_from_config(
-                const ub320i_crypto_u8 config[58],
+                const ub320i_crypto_u8 config[UB320I_CRYPTO_DEVICE_CONFIG_SIZE],
                 ub320i_crypto_u8 device_info[UB320I_CRYPTO_AES128_KEY_SIZE])
 {
         if (!config || !device_info)
