@@ -369,6 +369,35 @@ that a random Linux session is accepted by the physical tuner. Keep
 `enable_startup=false` and the URB reader dormant until the operational path
 has been reviewed and hardware validation is explicitly scheduled.
 
+## Stream activation lifecycle coordinator (mock-tested; dormant)
+
+`ub320i_stream_lifecycle.h` coordinates the reconstructed activation order
+through injected callbacks:
+
+1. Initialize the session-derived `0x13` parameter sequence.
+2. Start the host bulk reader.
+3. Start channel zero with request `0x06`.
+4. Set filter register `0x40` run bit 3.
+
+On shutdown it sends the channel stop operation (`0x07`) before stopping and
+freeing the host reader. On activation failures, it unwinds only operations
+whose callbacks reported success. It preserves ownership flags when cleanup
+fails so a later stop can retry, and refuses a new start while cleanup remains
+incomplete. The reader-start callback is required to roll back all partial
+resources when it reports failure.
+
+The host regression test injects mock callbacks and checks the exact success
+order, parameter/reader/channel/filter failure branches, reverse cleanup,
+and retry after a failed channel stop. It does not instantiate URBs or issue
+USB requests. Filter-run disable is intentionally not added to shutdown
+because its teardown semantics are not established by the capture.
+
+**This coordinator has no production call site.** The real bulk reader,
+channel commands and filter operations remain disconnected from probe,
+startup and disconnect. It is a software lifecycle model, not evidence that
+the proposed random session is accepted or that the resulting records form
+valid MPEG-TS. Keep `enable_startup=false` and the URB reader dormant.
+
 ## Type-0x11 framed decrypt pipeline (target-VM CPU KAT passed; not connected to USB)
 
 `ub320i_crypto_pipeline.h` composes the existing incremental record framer,
