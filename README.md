@@ -2,7 +2,7 @@
 
 > **Status: native Linux USB bring-up verified; full DVB receiver still in development.** The current out-of-tree kernel module uploads the verified firmware and performs a captured read-only chip-ID probe on the warm device. The low-level GPIO/I²C transport helpers and one mock-tested secondary startup-helper invocation are present but dormant; the complete startup state machine, tuner programming and device-side stream start are not yet enabled. The host-side framer/AES/TS-validation chain is composed but remains dormant; live decryption and DVB frontend/stream registration are not enabled. The earlier Python tuner and DVB-USB prototype used an incorrect operational register protocol and remain archived as disabled historical references.
 
-The implementation strategy is **kernel-driver-first**, using the recovered vendor protocol as evidence and the Linux DVB-USB v2 framework for eventual adapter/frontend integration. The current kernel module handles the cold bootloader firmware upload and, after warm re-enumeration, one captured read-only chip-identification request. It does not issue unverified operational commands.
+The implementation strategy is **kernel-driver-first**, using the recovered vendor protocol as evidence, a custom ordered USB stream path, and the public Linux DVB-core APIs for eventual frontend/demux registration. The current kernel module handles the cold bootloader firmware upload and, after warm re-enumeration, one captured read-only chip-identification request. It does not issue unverified operational commands.
 
 ## Hardware identity
 
@@ -28,7 +28,7 @@ USB identifiers and descriptors are useful for identifying the device. They do n
 | Startup | Two complete 19-write `0xEE` + eight-write `0xC0` groups captured; one earlier helper call aborts after ten failures, then recovery succeeds on attempt five; second run succeeds on attempt ten | Hardware validation; GPIO pin mapping/polarity; Windows state-byte mapping for final failure path |
 | Tuning | 56-entry channels 13–68 table; three-register selector sequence; 22 captured I²C gate-open/write/close triplets | Device identities behind encoded address bytes `EE`/`C0`, electrical I²C behavior, demodulator lock checks and Linux hardware validation |
 | Streaming | Host-tested primitives cover session-derived parameters, channel filters, PID tables/properties, snapshot restore, stream lifecycle, type-0x11 framing/AES, callback state/predicate/buffer/recovery, a host-tested MPEG-TS packet parser, per-PID continuity monitor and validated downstream sink; target Ubuntu 24.04.5 VM `W=1` build and CPU-only KAT passed | Live callback/USB integration, per-channel locking and ownership in production, GPIO/secondary startup, tuner/demodulator integration, decrypted MPEG-TS validation and DVB registration |
-| Linux DVB | Ubuntu 24.04.5 VM reports DVB core, DVB-USB v1/v2 and matching 6.8.0-151-generic headers | Verify the framework API/exported symbols against the target build tree, then integrate only after the operational path is validated |
+| Linux DVB | Ubuntu 24.04.5 VM reports DVB core, DVB-USB v1/v2 and matching 6.8.0-151-generic headers | Public DVB-core frontend APIs compile against the target headers; use these with the custom ordered USB path, not the private DVB-USB v2 driver header |
 
 A first Windows USBPcap session was collected on 2026-11-29. It confirms the four firmware OUT transfers, warm-device enumeration, vendor control traffic and sustained reads from endpoint `0x81`. The user confirmed that the official KWorld application displayed actual live, moving TV video during this capture. This is now the successful end-to-end reference session. The capture confirms the driver's alternate `0xC7` marker at 188-byte spacing, except for one 16-byte discontinuity. The `bRequest=0x02` capability probe returned `00 11` on all 20 index-0 attempts; because the driver expects a leading `01`, its alternate AES transform path is selected. The AES context is dynamically derived from two 16-byte blocks supplied through Kernel Streaming property ID 9 (a 32-byte property payload), plus device-state bytes. USBPcap does not contain that upper-layer property payload, so packet decryption and full TS validation remain outstanding. Details and unresolved fields are in [the capture analysis](docs/USBPCAP-ANALYSIS-2026-11-29.md). See [the Windows capture guide](docs/WINDOWS-USBCAP-CAPTURE.md) for repeat captures.
 
@@ -191,9 +191,9 @@ reconstructed `C7 -> 47` sync-bit operation.
 
 The previous Armbian target used kernel `5.4.125-legacy-sunxi64` and lacked the required TV/DVB support. The current Ubuntu 24.04.5 LTS x86_64 VM is a suitable development target: the inventory reports kernel `6.8.0-151-generic`, matching headers, DVB core, DVB-USB v1/v2 modules and working USB passthrough for the cold device.
 
-The presence of `CONFIG_DVB_CORE` alone is not sufficient: the exact DVB-USB v2 framework API, matching kernel headers and exported symbols must still be checked against the target build tree.
+The public DVB-core frontend/demux APIs and exported symbols are checked against the target build. DVB-USB v2's driver header is internal under `drivers/media/usb/dvb-usb-v2`, and its generic completion callback runs in URB completion context; the UB320-i's ordered process-context decrypt path therefore uses its own USB adapter and public DVB-core APIs.
 
-The old kernel prototype is retained under `research/legacy/` as a disabled reference. It must not be built or loaded: it still contains the incorrect `0x90`/`0x91` protocol and provisional tuning/status/stream logic. Continue with the new firmware-loader component and implement the warm-device side as a fresh, evidence-backed driver; use DVB-USB v2 for adapter/frontend and stream integration only after the hardware operations and decrypted transport stream are validated.
+The old kernel prototype is retained under `research/legacy/` as a disabled reference. It must not be built or loaded: it still contains the incorrect `0x90`/`0x91` protocol and provisional tuning/status/stream logic. Continue with the new firmware-loader component and implement the warm-device side as a fresh, evidence-backed driver; use public DVB-core APIs for frontend/demux registration and the existing custom ordered USB adapter for streaming, only after hardware operations and decrypted transport-stream output are validated.
 
 ## Historical prototypes
 
@@ -276,7 +276,7 @@ The remaining work should be completed in evidence-backed kernel-driver stages:
 3. Resolve the demodulator-gate and tuner I²C transaction serialization for selectors 5/6/7, then implement channel tuning using the recovered 56-entry table.
 4. Determine bridge and pipe/PID configuration and preserve the observed endpoint framing and packet boundaries.
 5. Reproduce the type-0x11 AES context without exposing machine identifiers. The PC-key algorithm is known, but the Windows-derived input values, Linux key-provisioning strategy and `NsDEV.ini` AP-key selection remain open; do not use guessed replacements.
-6. Validate the packet transform against the existing capture, then establish valid TS adaptation fields, continuity counters, PAT/PMT and PES before registering the DVB frontend and stream path through DVB-USB v2.
+6. Validate the packet transform against the existing capture, then establish valid TS adaptation fields, continuity counters, PAT/PMT and PES before registering the DVB frontend/demux through public DVB-core APIs and connecting the custom stream consumer.
 
 A successful firmware upload, descriptor enumeration, frontend registration or mocked test is not proof of reception. The project is not a working DVB tuner until a valid transport stream has been captured and checked.
 
