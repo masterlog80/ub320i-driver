@@ -13,6 +13,7 @@
 #ifdef __KERNEL__
 #include <linux/errno.h>
 #include <linux/jiffies.h>
+#include <linux/mutex.h>
 #include <linux/string.h>
 #include <linux/types.h>
 #include <media/dvb_frontend.h>
@@ -24,6 +25,7 @@
 struct ub320i_dvb_frontend {
         struct dvb_frontend frontend;
         struct ub320i_transport_io transport;
+        struct mutex *control_lock;
         bool registered;
 };
 
@@ -40,12 +42,17 @@ ub320i_dvb_set_frontend(struct dvb_frontend *fe)
                 ub320i_dvb_frontend_from_fe(fe);
         ub320i_tuner_u32 frequency_khz;
 
-        if (!state)
+        int ret;
+
+        if (!state || !state->control_lock)
                 return -EINVAL;
 
         frequency_khz = fe->dtv_property_cache.frequency / 1000u;
-        return ub320i_transport_tuner_set_frequency(
+        mutex_lock(state->control_lock);
+        ret = ub320i_transport_tuner_set_frequency(
                 &state->transport, frequency_khz, NULL);
+        mutex_unlock(state->control_lock);
+        return ret;
 }
 
 static inline int
@@ -56,12 +63,14 @@ ub320i_dvb_read_status(struct dvb_frontend *fe, enum fe_status *status)
         bool locked;
         int ret;
 
-        if (!state || !status)
+        if (!state || !state->control_lock || !status)
                 return -EINVAL;
 
         *status = 0;
+        mutex_lock(state->control_lock);
         ret = ub320i_transport_frontend_lock_indicator(
                 &state->transport, 0, &locked);
+        mutex_unlock(state->control_lock);
         if (ret)
                 return ret;
 
@@ -80,11 +89,13 @@ ub320i_dvb_read_signal_strength(struct dvb_frontend *fe, u16 *strength)
         ub320i_frontend_u8 level;
         int ret;
 
-        if (!state || !strength)
+        if (!state || !state->control_lock || !strength)
                 return -EINVAL;
 
+        mutex_lock(state->control_lock);
         ret = ub320i_transport_frontend_read_strength(
                 &state->transport, 0, &level);
+        mutex_unlock(state->control_lock);
         if (ret)
                 return ret;
 
@@ -142,16 +153,18 @@ static const struct dvb_frontend_ops ub320i_dvb_frontend_ops = {
 static inline int
 ub320i_dvb_frontend_register(struct ub320i_dvb_frontend *state,
                              struct dvb_adapter *adapter,
-                             const struct ub320i_transport_io *transport)
+                             const struct ub320i_transport_io *transport,
+                             struct mutex *control_lock)
 {
         int ret;
 
         if (!state || !adapter || !transport || !transport->control_in ||
-            !transport->delay_ms)
+            !transport->delay_ms || !control_lock)
                 return -EINVAL;
 
         memset(state, 0, sizeof(*state));
         state->transport = *transport;
+        state->control_lock = control_lock;
         state->frontend.ops = ub320i_dvb_frontend_ops;
         state->frontend.demodulator_priv = state;
 
