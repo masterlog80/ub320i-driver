@@ -202,6 +202,7 @@ static void test_reader_release_failure_stops_before_reset(void)
         assert(executor.failed_stage ==
                UB320I_CALLBACK_EXECUTOR_RELEASING_READER);
         assert(executor.reader_owned == 1);
+        assert(executor.cleanup_error == -ETIMEDOUT);
         assert(!mock.cleared);
         assert_events(&mock, expected, sizeof(expected) / sizeof(expected[0]));
 }
