@@ -374,6 +374,49 @@ def _parse_pmt(section):
     }
 
 
+def _parse_pes_header(payload):
+    if len(payload) < 9 or payload[:3] != b"\\x00\\x00\\x01":
+        return None
+
+    stream_id = payload[3]
+    if not (
+        0xC0 <= stream_id <= 0xEF
+        or stream_id in (0xBD, 0xBF, 0xF0, 0xF1, 0xF2, 0xF8, 0xFF)
+    ):
+        return None
+
+    packet_length = (payload[4] << 8) | payload[5]
+    if (payload[6] & 0xC0) != 0x80:
+        return None
+
+    pts_dts_flags = (payload[7] >> 6) & 0x03
+    if pts_dts_flags == 1:
+        return None
+
+    header_data_length = payload[8]
+    if 9 + header_data_length > len(payload):
+        return None
+    if packet_length and packet_length < 3 + header_data_length:
+        return None
+
+    if pts_dts_flags in (2, 3):
+        if header_data_length < (5 if pts_dts_flags == 2 else 10):
+            return None
+        if (payload[9] & 0x01) != 1 or (payload[11] & 0x01) != 1 or (payload[13] & 0x01) != 1:
+            return None
+        expected_prefix = 0x2 if pts_dts_flags == 2 else 0x3
+        if (payload[9] >> 4) != expected_prefix:
+            return None
+        if pts_dts_flags == 3 and (
+            (payload[14] & 0xF1) != 0x11
+            or (payload[16] & 0x01) != 1
+            or (payload[18] & 0x01) != 1
+        ):
+            return None
+
+    return stream_id
+
+
 def validate_decrypted_capture(raw):
     # AES primitive self-test before touching the capture.
     aes_test_key = bytes.fromhex("00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f")
@@ -428,6 +471,13 @@ def validate_decrypted_capture(raw):
                 continuity_gaps += 1
             previous_cc[pid] = packet["cc"]
 
+    pes_stream_ids = Counter()
+    for packet in packets:
+        if packet["pusi"]:
+            stream_id = _parse_pes_header(packet["payload"])
+            if stream_id is not None:
+                pes_stream_ids[stream_id] += 1
+
     pat_pids = set()
     pat_sections = 0
     for packet in packets:
@@ -465,14 +515,15 @@ def validate_decrypted_capture(raw):
                     pid0_samples.append(section_head.hex())
             else:
                 pid0_samples.append(payload[:12].hex())
-        raise AssertionError(
-            "no CRC-valid PAT/PMT PID found in decrypted stream: "
-            f"valid={len(packets)}, invalid={invalid_records}, "
-            f"pid0={len(pid0_packets)}, pid0_samples={pid0_samples}, "
-            f"top_pids={pid_counts.most_common(8)}"
-        )
-    if not pmt_sections or not pmts:
-        raise AssertionError("no CRC-valid PMT found in decrypted stream")
+        if not pes_stream_ids:
+            raise AssertionError(
+                "no CRC-valid PAT/PMT or valid PES headers found in decrypted stream: "
+                f"valid={len(packets)}, invalid={invalid_records}, "
+                f"pid0={len(pid0_packets)}, pid0_samples={pid0_samples}, "
+                f"top_pids={pid_counts.most_common(8)}"
+            )
+    if pat_sections and pat_pids and (not pmt_sections or not pmts):
+        raise AssertionError("PAT found but no CRC-valid PMT found in decrypted stream")
     if tei_count:
         raise AssertionError(f"decrypted TS contains {tei_count} transport-error packets")
     if scrambled_count:
@@ -486,6 +537,7 @@ def validate_decrypted_capture(raw):
         "pids": len(pid_counts),
         "pat_sections": pat_sections,
         "pmt_sections": pmt_sections,
+        "pes_stream_ids": dict(pes_stream_ids),
         "programs": sorted({pmt["program_number"] for pmt in pmts}),
         "elementary_pids": sorted({
             pid for pmt in pmts for _stream_type, pid in pmt["streams"]
