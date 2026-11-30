@@ -446,6 +446,8 @@ The preceding sequence is a separate BDA property/reconfiguration operation, not
 
 The 65-byte image is per-channel state, not a universal table constant. The callback/state branch at VA `0x17960` uses a state field at per-channel offset `+0x3AC`, an active marker at `+0x3A8`, and counters at `+0x3BC` and `+0x3C0`.
 
+The state-1 copy helper at VA `0x17960` copies the calculated length from extension `+0x40A` to the caller's buffer. It then stores the four bytes at caller-buffer offsets `+1`, `+2`, `+3`, and `+4` from extension offsets `+0x40C`, `+0x40B`, `+0x40E`, and `+0x40D`, respectively. The returned length is written as a 32-bit value through the separate output-length pointer. This ordering is now represented by `buffer_overlay[0..3]` in `ub320i_callback_recovery.h`; no copy operation or caller-buffer-capacity assumption is added.
+
 - **State 1:** under the per-channel lock, it calculates a buffered byte count from the low nibble of byte `+0x40B` and byte `+0x40C`: `((+0x40B & 0x0F) * 256) + +0x40C + 3`. The count is capped at `0xB7` (183) and at the caller's requested length. It copies that many bytes from the per-channel buffer at `+0x40A`, returns the count and four adjacent metadata bytes, then enters the common active-channel handling below.
 - **State 2:** if counters `+0x3BC` and `+0x3C0` match, it returns state 2 with a zero byte count. If they differ, it copies the newer counter into `+0x3C0` and calls helper VA `0x1AEDC`. A true result returns state 2 with a zero byte count. A false result changes `+0x3AC` to state 4 and enters the common active-channel handling.
 - **Other states:** skip the state-1 delivery and state-2 predicate branches and enter common active-channel handling with a zero byte count.
