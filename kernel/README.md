@@ -192,9 +192,13 @@ stop.
 ## Real USB bulk-URB adapter (dormant; not hardware-enabled)
 
 The kernel-compiled adapter in `ub320i_bulk_urb.h` now owns a real usbcore
-bulk-IN reader implementation for the captured endpoint `0x81`: eight URBs,
-each backed by a DMA-coherent `0x0FA0`-byte buffer. It validates that endpoint
-`0x81` is present as bulk-IN in the current interface alternate setting.
+bulk-IN reader implementation for the captured endpoint `0x81`: eight URBs.
+The vendor reader setup supplies a nominal `0x0FA0`-byte length. The Windows
+URB builder rounds that length up to an endpoint-max-packet multiple; the
+captured endpoint `0x81` has a 512-byte max packet, so the submitted transfer
+length and DMA-coherent buffer size are 4096 bytes. Linux now reads the active
+endpoint descriptor and applies the same rounding before allocating or
+submitting the URBs.
 
 The adapter provides explicit init, start-reader, stop-reader and destroy
 operations. It allocates every URB and coherent buffer before submitting the

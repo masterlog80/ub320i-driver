@@ -343,7 +343,7 @@ This narrows the remaining AES-key recovery task substantially: identify the cal
 
 The x64 BDA driver creates bulk-transfer URBs separately from the vendor-control helper:
 
-- VA `0x120C0` builds `URB_FUNCTION_BULK_OR_INTERRUPT_TRANSFER` (URB function `0x09`), sets `TransferFlags=3` (IN plus short-transfer-OK), supplies the selected pipe handle, buffer and transfer length, and rounds the transfer length to a multiple of the endpoint maximum packet size.
+- VA `0x120C0` builds `URB_FUNCTION_BULK_OR_INTERRUPT_TRANSFER` (URB function `0x09`), sets `TransferFlags=3` (IN plus short-transfer-OK), supplies the selected pipe handle, buffer and transfer length, and rounds the transfer length to a multiple of the endpoint maximum packet size. For endpoint `0x81`, the captured descriptor reports a 512-byte max packet; rounding the nominal `0x0FA0` (4000-byte) request yields `0x1000` (4096 bytes), matching the observed full completion payloads.
 - VA `0x12168` allocates the IRP/MDL and submits the URB using `IRP_MJ_INTERNAL_DEVICE_CONTROL` and `IOCTL_INTERNAL_USB_SUBMIT_URB` (`0x220003`).
 - VA `0x123C4` sets up two transfer contexts and completion/requeue handling.
 - Completion routine VA `0x11ED0` hands completed data into the stream-processing path and schedules subsequent transfers.

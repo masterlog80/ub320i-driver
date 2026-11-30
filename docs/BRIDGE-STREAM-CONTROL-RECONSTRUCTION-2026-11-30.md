@@ -97,7 +97,7 @@ The helpers at VAs `0x112A4` and `0x11304` construct vendor-IN commands `0x06` a
 
 ### Request 0x06 is issued after stream resources are prepared
 
-The helper at VA `0x16268` first invokes the stream-resource allocator at VA `0x123C4` with parameters for eight entries and a `0xFA0`-byte transfer size. Only after successful allocation does it call request `0x06`. If the command fails, it invokes the matching cleanup helper at VA `0x125F0`.
+The helper at VA `0x16268` first invokes the stream-resource allocator at VA `0x123C4` with parameters for eight entries and a nominal `0xFA0`-byte transfer size. The bulk-URB builder at VA `0x120C0` rounds the submitted length up to a multiple of the endpoint maximum packet size. The captured endpoint `0x81` has a 512-byte maximum packet, so `0xFA0` (4000) rounds to `0x1000` (4096), matching the capture's 4096-byte completions. Only after successful allocation does the driver call request `0x06`; if the command fails, it invokes the matching cleanup helper at VA `0x125F0`. The Linux URB adapter now reproduces this descriptor-based rounding.
 
 The supplied capture contains one request `0x06` at 17:54:11.139088 JST, after the bridge-register setup sequence. 155 microseconds later, the KWorld path reads register `0x40` as `0x07` and writes it to `0x0F`. The independent PLEX implementation performs the analogous filter-run update before its `0x06` command, so the activation order differs between products/drivers. This still strongly supports interpreting request `0x06` as the device-side start/enable action for the prepared acquisition path, but the exact KWorld order must be preserved.
 
