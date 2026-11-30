@@ -28,6 +28,7 @@
 #include <linux/workqueue.h>
 
 #include "ub320i_stream_queue.h"
+#include "ub320i_stream_order.h"
 
 /* Return 0 to continue streaming, or a negative errno to stop the reader. */
 typedef int (*ub320i_bulk_urb_data_fn)(void *context,
@@ -43,7 +44,7 @@ struct ub320i_bulk_urb_slot {
         dma_addr_t dma;
         void *work_buffer;
         size_t work_length;
-        struct work_struct work;
+        struct ub320i_stream_order_slot order;
         u8 index;
 };
 
@@ -51,10 +52,12 @@ struct ub320i_bulk_urb {
         struct usb_device *udev;
         struct usb_interface *intf;
         struct workqueue_struct *workqueue;
+        struct work_struct drain_work;
         struct usb_anchor submitted;
         struct mutex lifecycle_lock;
         spinlock_t state_lock;
         struct ub320i_bulk_urb_slot slots[UB320I_STREAM_QUEUE_DEPTH];
+        struct ub320i_stream_order order;
         ub320i_bulk_urb_data_fn data;
         void *data_context;
         unsigned int slot_count;
@@ -113,6 +116,7 @@ ub320i_bulk_urb_release_slots(struct ub320i_bulk_urb *stream)
                 kfree(slot->work_buffer);
                 slot->work_buffer = NULL;
                 slot->work_length = 0;
+                slot->order.ready = false;
         }
 }
 
@@ -127,6 +131,7 @@ ub320i_bulk_urb_submit_locked(struct ub320i_bulk_urb *stream,
         if (stream->stopping || stream->failed)
                 return -ESHUTDOWN;
 
+        ub320i_stream_order_assign(&stream->order, &slot->order);
         usb_anchor_urb(slot->urb, &stream->submitted);
         ret = usb_submit_urb(slot->urb, flags);
         if (ret) {
@@ -138,88 +143,119 @@ ub320i_bulk_urb_submit_locked(struct ub320i_bulk_urb *stream,
 }
 
 /*
- * Process one completed transfer outside URB completion context. The slot is
- * not re-submitted until this callback has consumed its staging buffer, so
- * the buffer cannot be overwritten while the consumer is using it.
+ * Drain completed URBs strictly in submission order. Completion callbacks
+ * may run concurrently; a single worker consumes only the next expected
+ * sequence and leaves later completions staged until their predecessors
+ * arrive. The slot is not re-submitted until its data callback has returned.
  */
-static inline void ub320i_bulk_urb_worker(struct work_struct *work)
+static inline void ub320i_bulk_urb_drain_worker(struct work_struct *work)
 {
-        struct ub320i_bulk_urb_slot *slot =
-                container_of(work, struct ub320i_bulk_urb_slot, work);
-        struct ub320i_bulk_urb *stream = slot->owner;
-        unsigned long flags;
-        bool process;
-        int ret = 0;
+        struct ub320i_bulk_urb *stream =
+                container_of(work, struct ub320i_bulk_urb, drain_work);
 
-        spin_lock_irqsave(&stream->state_lock, flags);
-        process = !stream->stopping && !stream->failed;
-        spin_unlock_irqrestore(&stream->state_lock, flags);
+        for (;;) {
+                struct ub320i_bulk_urb_slot *slot;
+                unsigned int index;
+                size_t length;
+                unsigned long flags;
+                int ret = 0;
 
-        if (process && slot->work_length && stream->data)
-                ret = stream->data(stream->data_context, slot->work_buffer,
-                                   slot->work_length);
-        slot->work_length = 0;
+                spin_lock_irqsave(&stream->state_lock, flags);
+                if (stream->stopping || stream->failed) {
+                        stream->order.drain_scheduled = false;
+                        spin_unlock_irqrestore(&stream->state_lock, flags);
+                        return;
+                }
+                if (!ub320i_stream_order_take_next(
+                            &stream->order, &stream->slots[0].order,
+                            stream->slot_count, &index, &length)) {
+                        spin_unlock_irqrestore(&stream->state_lock, flags);
+                        return;
+                }
+                slot = &stream->slots[index];
+                spin_unlock_irqrestore(&stream->state_lock, flags);
 
-        spin_lock_irqsave(&stream->state_lock, flags);
-        if (ret) {
-                stream->failed = true;
-                stream->last_status = ret;
-        } else if (!stream->stopping && !stream->failed) {
-                ub320i_bulk_urb_submit_locked(stream, slot, GFP_ATOMIC);
+                if (length && stream->data)
+                        ret = stream->data(stream->data_context,
+                                           slot->work_buffer, length);
+                slot->work_length = 0;
+
+                spin_lock_irqsave(&stream->state_lock, flags);
+                if (ret) {
+                        stream->failed = true;
+                        stream->last_status = ret;
+                        stream->order.drain_scheduled = false;
+                } else if (!stream->stopping && !stream->failed) {
+                        ub320i_stream_order_consumed(&stream->order);
+                        ret = ub320i_bulk_urb_submit_locked(
+                                stream, slot, GFP_ATOMIC);
+                        if (ret)
+                                stream->order.drain_scheduled = false;
+                } else {
+                        stream->order.drain_scheduled = false;
+                }
+                spin_unlock_irqrestore(&stream->state_lock, flags);
+
+                if (ret)
+                        return;
         }
-        spin_unlock_irqrestore(&stream->state_lock, flags);
 }
 
 /*
- * Completion context only validates status, copies into preallocated memory
- * and queues a worker. Empty successful transfers are re-submitted directly.
+ * Completion context validates status, stages bytes in the completed slot,
+ * and schedules the shared ordered drain worker. Zero-length completions
+ * retain their sequence position and are re-submitted only when reached.
  */
 static inline void ub320i_bulk_urb_complete(struct urb *urb)
 {
         struct ub320i_bulk_urb_slot *slot = urb->context;
         struct ub320i_bulk_urb *stream = slot->owner;
         unsigned long flags;
-        bool deliver;
+        int ret;
+        bool queue_drain = false;
 
         usb_unanchor_urb(urb);
 
-        spin_lock_irqsave(&stream->state_lock, flags);
-        deliver = !stream->stopping && !stream->failed;
-        if (urb->status && deliver) {
-                stream->failed = true;
-                stream->last_status = urb->status;
-                deliver = false;
-        }
-        spin_unlock_irqrestore(&stream->state_lock, flags);
-
-        if (!deliver)
+        if (urb->status) {
+                spin_lock_irqsave(&stream->state_lock, flags);
+                if (!stream->stopping && !stream->failed) {
+                        stream->failed = true;
+                        stream->last_status = urb->status;
+                }
+                spin_unlock_irqrestore(&stream->state_lock, flags);
                 return;
+        }
 
-        if (urb->status == 0 && urb->actual_length > 0) {
-                if (urb->actual_length > stream->transfer_size) {
-                        spin_lock_irqsave(&stream->state_lock, flags);
+        if (urb->actual_length > stream->transfer_size) {
+                spin_lock_irqsave(&stream->state_lock, flags);
+                if (!stream->stopping && !stream->failed) {
                         stream->failed = true;
                         stream->last_status = -EOVERFLOW;
-                        spin_unlock_irqrestore(&stream->state_lock, flags);
-                        return;
                 }
-
-                memcpy(slot->work_buffer, urb->transfer_buffer,
-                       urb->actual_length);
-                slot->work_length = urb->actual_length;
-                if (!queue_work(stream->workqueue, &slot->work)) {
-                        spin_lock_irqsave(&stream->state_lock, flags);
-                        stream->failed = true;
-                        stream->last_status = -EBUSY;
-                        spin_unlock_irqrestore(&stream->state_lock, flags);
-                }
+                spin_unlock_irqrestore(&stream->state_lock, flags);
                 return;
         }
 
+        if (urb->actual_length)
+                memcpy(slot->work_buffer, urb->transfer_buffer,
+                       urb->actual_length);
+        slot->work_length = urb->actual_length;
+
         spin_lock_irqsave(&stream->state_lock, flags);
-        if (!stream->stopping && !stream->failed)
-                ub320i_bulk_urb_submit_locked(stream, slot, GFP_ATOMIC);
+        if (!stream->stopping && !stream->failed) {
+                ret = ub320i_stream_order_complete(
+                        &stream->order, &slot->order, urb->actual_length);
+                if (ret < 0) {
+                        stream->failed = true;
+                        stream->last_status = ret;
+                } else {
+                        queue_drain = ret > 0;
+                }
+        }
         spin_unlock_irqrestore(&stream->state_lock, flags);
+
+        if (queue_drain)
+                queue_work(stream->workqueue, &stream->drain_work);
 }
 
 /*
@@ -268,8 +304,9 @@ ub320i_bulk_urb_init(struct ub320i_bulk_urb *stream,
 
                 slot->owner = stream;
                 slot->index = (u8)i;
-                INIT_WORK(&slot->work, ub320i_bulk_urb_worker);
         }
+        ub320i_stream_order_init(&stream->order);
+        INIT_WORK(&stream->drain_work, ub320i_bulk_urb_drain_worker);
         init_usb_anchor(&stream->submitted);
         mutex_init(&stream->lifecycle_lock);
         spin_lock_init(&stream->state_lock);
@@ -304,6 +341,7 @@ ub320i_bulk_urb_start_reader(struct ub320i_bulk_urb *stream)
         stream->stopping = false;
         stream->failed = false;
         stream->last_status = 0;
+        ub320i_stream_order_init(&stream->order);
         spin_unlock_irqrestore(&stream->state_lock, flags);
 
         for (i = 0; i < stream->slot_count; i++) {
@@ -359,8 +397,7 @@ rollback:
                 if (stream->slots[i].urb)
                         usb_kill_urb(stream->slots[i].urb);
         }
-        for (i = 0; i < stream->slot_count; i++)
-                cancel_work_sync(&stream->slots[i].work);
+        cancel_work_sync(&stream->drain_work);
         ub320i_bulk_urb_release_slots(stream);
         stream->started = false;
 out_unlock:
@@ -389,8 +426,7 @@ ub320i_bulk_urb_stop_reader(struct ub320i_bulk_urb *stream)
                         if (stream->slots[i].urb)
                                 usb_kill_urb(stream->slots[i].urb);
                 }
-                for (i = 0; i < stream->slot_count; i++)
-                        cancel_work_sync(&stream->slots[i].work);
+                cancel_work_sync(&stream->drain_work);
         }
         ub320i_bulk_urb_release_slots(stream);
         stream->started = false;
