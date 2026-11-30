@@ -495,7 +495,12 @@ when changed, calls helper `0x1AEDC`. A true predicate returns state 2; a
 false predicate changes state to 4. Other states enter common active-channel
 handling. The predicate's meaning is unknown.
 
-`ub320i_callback_recovery.h` models those branch decisions only.
+`ub320i_callback_recovery.h` models those branch decisions only. It also
+computes the state-1 returned length from bytes `+0x40B/+0x40C`, including the
+three-byte addition and `0xB7`/caller-length caps, and evaluates the channel-zero
+predicate from a successful read plus mask `0x0A`. These are pure helpers; the
+predicate's bit meanings remain unknown and the ten-attempt USB retry wrapper
+is not implemented here.
 `ub320i_callback_executor.h` now models the subsequent active-channel
 recovery sequence through injected synchronous callbacks:
 
