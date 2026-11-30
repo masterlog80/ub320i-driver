@@ -238,7 +238,7 @@ ub320i_transport_filter_update_control(
                 ub320i_transport_u8 value,
                 ub320i_transport_u8 *updated_value)
 {
-        ub320i_transport_u8 current;
+        ub320i_transport_u8 current_value;
         ub320i_transport_u8 next;
         int ret;
 
@@ -249,12 +249,12 @@ ub320i_transport_filter_update_control(
 
         ret = ub320i_transport_bridge_read(io,
                                            UB320I_FILTER_CONTROL_REGISTER,
-                                           &current, 1);
+                                           &current_value, 1);
         if (ret)
                 return ret;
 
-        next = (current & (ub320i_transport_u8)~mask) | value;
-        if (next != current) {
+        next = (current_value & (ub320i_transport_u8)~mask) | value;
+        if (next != current_value) {
                 ret = ub320i_transport_bridge_write(
                         io, UB320I_FILTER_CONTROL_REGISTER, &next, 1);
                 if (ret)
