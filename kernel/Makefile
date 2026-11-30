@@ -1,4 +1,5 @@
 obj-m += ub320i_fw.o
+obj-m += ub320i_crypto_kat.o
 
 KDIR ?= /lib/modules/$(shell uname -r)/build
 PWD := $(shell pwd)
