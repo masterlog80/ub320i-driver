@@ -14,7 +14,7 @@ Static analysis of the supplied x64 `KWORLD_UB320i.sys` establishes:
 - The GPIO caller/helper at VA `0x11364` uses USB `bRequest=0x08`, assembles `wValue` from two caller bytes, and receives one byte that is cached in device state.
 - The request has `wIndex=0` and a one-byte data stage. No USB OUT payload is used for this operation.
 - The startup caller at VA `0x164DC` invokes the helper at VA `0x162C8` around the chip-type decision and performs further type- and device-index-dependent GPIO calls.
-- The static GPIO helper includes another state-dependent `0xFBxx` path at VA `0x13240`; it is not part of the fully reconstructed common sequence below.
+- The function at VA `0x13240` is registered as the AVStream `KSDEVICE` SetPower callback. Its `0xFBxx` GPIO requests belong to Windows device-power transitions, not the normal startup sequence.
 
 The original Windows driver therefore establishes the direction, request ID, pair-of-bytes input shape, one-byte reply and call ordering. It does not, by itself, explain the electrical meaning of the pair or map bits to UB320-i pins.
 
@@ -66,12 +66,12 @@ The x64 startup flow recovered from VA `0x164DC` and helper VA `0x162C8` is as f
    - nonzero device index: `0x80FF`, 50 ms; `0x8000`, 50 ms; `0x80FF`, 50 ms.
 
    The capture records the index-zero GPIO reads as `10FF → F7`, `1000 → E7`, and `10FF → F7`. Other captured helper values include `0C00 → 03`, `F4F4 → F7`, `0400 → F3`, `F000 → 03`, and `0808 → 0B`. These are raw one-byte GPIO results, not a fixed success code.
-4. Run the capability probe (`bRequest=0x02`; index zero uses `wValue=0x095A`, nonzero uses `0x0900`), then a secondary device-state helper.
+4. Run the capability probe (`bRequest=0x02`; index zero uses `wValue=0x095A`, nonzero uses `0x0900`), then the secondary startup helper at VA `0x1A6C4`.
 5. Invoke the mode-zero helper. For device index zero it emits `0x0400`, waits 30 ms, then emits `0xF000`; for a nonzero device index it performs no GPIO transfer. For device index zero, also issue `0x0808` and wait 200 ms.
 6. Invoke mode nonzero again, then mode zero again. As above, these helper calls emit their `0x0C00`/`0xF4F4` and `0x0400`/`0xF000` pairs only for device index zero.
 7. Additional `0x0808` / 1-second handling is conditional on device-configuration bits.
 
-The static source confirms the constants and call order, but not a complete retry policy. Some later paths also call the separate `0xFBxx` GPIO helper at VA `0x13240`.
+The secondary startup helper is now reconstructed in [the startup-helper and power-callback note](STARTUP-HELPER-AND-POWER-CALLBACK-RECONSTRUCTION-2026-11-30.md): it performs two ordered programming groups against encoded address bytes `0xEE` and `0xC0`, and the main startup routine invokes it twice around additional GPIO phases. Individual vendor operations use up to 10 attempts with 10 ms intervals; a failed operation aborts its current group. The `0xFBxx` helper at VA `0x13240` is separately identified as the AVStream SetPower callback and must not be interpreted as a normal-startup step.
 
 ## What this does and does not establish
 
@@ -88,15 +88,16 @@ Still unresolved for the UB320-i:
 - Which GPIO bit connects to which physical reset, enable, mux or other signal.
 - Electrical polarity and whether a high or low transition asserts a given function.
 - Which exact edge in the device-index-zero sequence is the demodulator/tuner reset.
-- The purpose and preconditions of the secondary state helper and `0xFBxx` helper.
-- Full retry conditions, counts and timeout behavior.
+- Physical device identities behind encoded address bytes `0xEE` and `0xC0`, their electrical functions, and the exact relationship between their registers and board signals.
+- GPIO pin-to-function mapping, electrical polarity and the physical meaning of each reset/enable transition.
+- The complete device-level recovery policy outside the per-operation 10-attempt retry wrapper.
 - Whether the PLEX and UB320-i boards share every GPIO electrical function (they must not be assumed to).
 
 The independent implementation must not be used to import PLEX-specific GPIO roles such as satellite LNB control into the UB320-i.
 
 ## Linux implementation gate
 
-The next code change may add a small, DMA-safe `0x08` transfer wrapper that records the raw one-byte response. It must not run the startup sequence automatically until the entire UB320-i call path, prerequisite state helper, retry behavior and device-index mapping have been reviewed together.
+The startup helper and its operation-level retry behavior are now statically reconstructed. A next code change may add isolated, DMA-safe transfer wrappers with mock coverage, but it must keep the startup sequence disabled until the UB320-i GPIO pin mapping, electrical behavior and complete device-level recovery policy are validated.
 
 Do not add GPIO calls to the warm-device `.probe` path yet. Do not guess pin names, polarity, or use the old `0x90`/`0x91` prototype. No new USB command was sent for this note.
 
@@ -104,4 +105,5 @@ Do not add GPIO calls to the warm-device `.probe` path yet. Do not guess pin nam
 
 - [UB320-i Windows driver static analysis](WINDOWS-DRIVER-STATIC-ANALYSIS-2026-11-29.md), especially the `0x08` helper and GPIO startup sequence.
 - [UB320-i protocol status](PROTOCOL-STATUS.md).
+- [Startup helper and AVStream power callback reconstruction](STARTUP-HELPER-AND-POWER-CALLBACK-RECONSTRUCTION-2026-11-30.md).
 - Independent ASV5211 implementation (different PLEX hardware): [GPIO builder](https://github.com/Khronos31/asicen-userland/blob/ed215c847979634245fb6a189c582831c462cf44/userland/src/write_protocol.cpp), [hardware validation](https://github.com/Khronos31/asicen-userland/blob/ed215c847979634245fb6a189c582831c462cf44/HARDWARE-VALIDATION.md).
