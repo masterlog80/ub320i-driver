@@ -11,11 +11,13 @@
  * expected sequence, even if later URBs complete first.
  */
 #ifdef __KERNEL__
+#include <linux/errno.h>
 #include <linux/types.h>
 typedef u64 ub320i_order_u64;
 #else
 #include <stdbool.h>
 #include <stddef.h>
+#include <errno.h>
 #include <stdint.h>
 typedef uint64_t ub320i_order_u64;
 #endif
@@ -62,9 +64,9 @@ ub320i_stream_order_complete(struct ub320i_stream_order *order,
                              size_t length)
 {
         if (!order || !slot)
-                return -22; /* -EINVAL */
+                return -EINVAL;
         if (slot->ready)
-                return -114; /* -EALREADY */
+                return -EALREADY;
 
         slot->length = length;
         slot->ready = true;
