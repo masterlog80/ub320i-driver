@@ -6,7 +6,7 @@ This note records static analysis of the original x64 KWORLD_UB320i.sys supplied
 
 Two call paths that were previously grouped together are now separated:
 
-- 0x1A6C4 is a secondary normal-startup initialization helper. It performs two ordered groups of I2C-shaped vendor-IN writes for device index zero. The main startup routine calls it twice.
+- 0x1A6C4 is a secondary normal-startup initialization helper. It performs two ordered groups of I2C-shaped vendor-IN writes for device index zero. The main startup routine has two call sites for it; the second is reached only if the first call fails.
 - 0x13240 is the AVStream KSDEVICE SetPower callback. It handles Windows device-power transitions and issues conditional 0xFBxx GPIO masked updates. It is not a normal-startup helper and must not be inserted into Linux USB probe.
 
 The physical identities behind the encoded address bytes and the electrical meaning of the GPIO bits remain unverified.
