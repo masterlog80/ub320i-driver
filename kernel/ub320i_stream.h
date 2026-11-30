@@ -1,0 +1,142 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef UB320I_STREAM_H
+#define UB320I_STREAM_H
+
+/*
+ * Host-testable implementation of the captured type-0x11 188-byte packet
+ * transform. The callback boundary keeps the byte-layout tests independent
+ * of an AES library. Kernel builds also expose a wrapper around aes_encrypt().
+ *
+ * Source and destination must either be the same buffer (in-place operation)
+ * or non-overlapping buffers. Packet data is not retained between calls.
+ */
+#ifdef __KERNEL__
+#include <crypto/aes.h>
+#include <linux/errno.h>
+#include <linux/string.h>
+#include <linux/types.h>
+typedef u8 ub320i_stream_u8;
+#else
+#include <errno.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+typedef uint8_t ub320i_stream_u8;
+#endif
+
+#define UB320I_TS_PACKET_SIZE          188u
+#define UB320I_TS_CLEAR_PREFIX_SIZE      7u
+#define UB320I_TS_AES_BLOCK_SIZE        16u
+#define UB320I_TS_AES_BLOCK_STRIDE      15u
+#define UB320I_TS_AES_BLOCK_COUNT       12u
+
+typedef int (*ub320i_stream_encrypt_block_fn)(
+		void *context,
+		const ub320i_stream_u8 input[UB320I_TS_AES_BLOCK_SIZE],
+		ub320i_stream_u8 output[UB320I_TS_AES_BLOCK_SIZE]);
+
+/*
+ * Transform a sequence of 188-byte packets:
+ *
+ * - Copy bytes 0..6 unchanged.
+ * - Encrypt twelve 16-byte blocks at offsets 7 + 15*i.
+ * - For i > 0, prepend the previous output block's final byte, then append
+ *   the next 15 source bytes. This is the one-byte overlap/chaining observed
+ *   in the vendor's type-0x11 stream routine.
+ *
+ * For one packet, the final block starts at offset 172 and ends at byte 187.
+ * The function supports exact in-place transformation or separate buffers.
+ */
+static inline int
+ub320i_stream_transform_type11_packets(
+		const ub320i_stream_u8 *source,
+		ub320i_stream_u8 *destination,
+		size_t packet_count,
+		ub320i_stream_encrypt_block_fn encrypt_block,
+		void *encrypt_context)
+{
+	ub320i_stream_u8 input_block[UB320I_TS_AES_BLOCK_SIZE];
+	ub320i_stream_u8 output_block[UB320I_TS_AES_BLOCK_SIZE];
+	size_t packet_index;
+
+	if (!packet_count)
+		return 0;
+	if (!source || !destination || !encrypt_block)
+		return -EINVAL;
+	if (packet_count > (size_t)-1 / UB320I_TS_PACKET_SIZE)
+		return -EOVERFLOW;
+
+	for (packet_index = 0; packet_index < packet_count; packet_index++) {
+		const ub320i_stream_u8 *source_packet =
+			source + packet_index * UB320I_TS_PACKET_SIZE;
+		ub320i_stream_u8 *destination_packet =
+			destination + packet_index * UB320I_TS_PACKET_SIZE;
+		unsigned int block_index;
+		int ret;
+
+		memmove(destination_packet, source_packet,
+			UB320I_TS_CLEAR_PREFIX_SIZE);
+
+		for (block_index = 0;
+		     block_index < UB320I_TS_AES_BLOCK_COUNT;
+		     block_index++) {
+			const size_t offset =
+				UB320I_TS_CLEAR_PREFIX_SIZE +
+				block_index * UB320I_TS_AES_BLOCK_STRIDE;
+
+			if (block_index == 0) {
+				memcpy(input_block, source_packet + offset,
+				       UB320I_TS_AES_BLOCK_SIZE);
+			} else {
+				input_block[0] = destination_packet[offset];
+				memcpy(input_block + 1, source_packet + offset + 1,
+				       UB320I_TS_AES_BLOCK_SIZE - 1u);
+			}
+
+			ret = encrypt_block(encrypt_context, input_block,
+					   output_block);
+			if (ret)
+				return ret;
+
+			memcpy(destination_packet + offset, output_block,
+			       UB320I_TS_AES_BLOCK_SIZE);
+		}
+	}
+
+	return 0;
+}
+
+#ifdef __KERNEL__
+static inline int
+ub320i_stream_aes_encrypt_block(
+		void *context,
+		const ub320i_stream_u8 input[UB320I_TS_AES_BLOCK_SIZE],
+		ub320i_stream_u8 output[UB320I_TS_AES_BLOCK_SIZE])
+{
+	const struct crypto_aes_ctx *aes = context;
+
+	if (!aes || !input || !output)
+		return -EINVAL;
+
+	aes_encrypt(aes, output, input);
+	return 0;
+}
+
+/* Kernel AES-128 wrapper for the captured type-0x11 packet transform. */
+static noinline int
+ub320i_stream_transform_type11_aes(
+		const struct crypto_aes_ctx *aes,
+		const ub320i_stream_u8 *source,
+		ub320i_stream_u8 *destination,
+		size_t packet_count)
+{
+	if (!aes)
+		return -EINVAL;
+
+	return ub320i_stream_transform_type11_packets(
+		source, destination, packet_count,
+		ub320i_stream_aes_encrypt_block, (void *)aes);
+}
+#endif /* __KERNEL__ */
+
+#endif /* UB320I_STREAM_H */
