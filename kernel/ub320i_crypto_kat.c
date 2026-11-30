@@ -155,6 +155,11 @@ static void ub320i_crypto_pipeline_kat_record(
 
 static int __init ub320i_crypto_kat_init(void)
 {
+	/* Deterministic AP-key candidate for the synthetic CPU-only vector. */
+	static const u8 test_ap_key[UB320I_CRYPTO_AES128_KEY_SIZE] = {
+		0x07, 0x44, 0xb8, 0x6e, 0xbf, 0x99, 0x46, 0x72,
+		0xbd, 0xcb, 0x76, 0x38, 0xd9, 0x86, 0xf0, 0x98,
+	};
 	static const u8 aes_key[UB320I_CRYPTO_AES128_KEY_SIZE] = {
 		0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
 		0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
@@ -321,7 +326,7 @@ static int __init ub320i_crypto_kat_init(void)
 	 */
 	memcpy(device_info, synthetic_device_info, sizeof(device_info));
 	ret = ub320i_crypto_session_derive(
-		session, ub320i_crypto_default_ap_key, ub320i_pc_session_key,
+		session, test_ap_key, ub320i_pc_session_key,
 		device_info);
 	if (ret)
 		goto out_error;
@@ -332,7 +337,7 @@ static int __init ub320i_crypto_kat_init(void)
 	}
 	ub320i_crypto_session_destroy(session);
 	ret = ub320i_crypto_session_derive_from_extension(
-		session, ub320i_crypto_default_ap_key, ub320i_pc_session_key,
+		session, test_ap_key, ub320i_pc_session_key,
 		synthetic_extension_611, synthetic_extension_5e3,
 		synthetic_extension_5e5);
 	if (ret || memcmp(session->parameter_high, expected_ub320i_high,
@@ -341,8 +346,8 @@ static int __init ub320i_crypto_kat_init(void)
 		goto out_error;
 	}
 	ret = ub320i_crypto_derive_mixed_seed(
-		ub320i_crypto_default_ap_key, ub320i_pc_session_key,
-		expected_ub320i_device_info, mixed_seed);
+		test_ap_key, ub320i_pc_session_key,
+		synthetic_device_info, mixed_seed);
 	if (ret)
 		goto out_error;
 	if (memcmp(mixed_seed, expected_ub320i_seed,
