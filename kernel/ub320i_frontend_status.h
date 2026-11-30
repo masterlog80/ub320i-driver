@@ -4,8 +4,8 @@
 
 /*
  * Reconstructed frontend status metrics from the original KWorld Windows
- * driver. These helpers are deliberately not wired into probe, startup, or
- * DVB registration yet.
+ * driver. They are wired into the dormant DVB frontend callbacks, but the
+ * frontend is not registered from probe.
  */
 #ifdef __KERNEL__
 #include <linux/errno.h>
