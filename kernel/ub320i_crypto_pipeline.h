@@ -5,7 +5,7 @@
 /*
  * Offline-capable type-0x11 record pipeline:
  * bulk byte chunks -> 0xC7/188-byte framer -> 0x47 normalization ->
- * captured AES record transform -> caller-owned record consumer.
+ * mode-selected copy/AES record processing -> caller-owned consumer.
  *
  * The consumer is called synchronously in the caller's context. When used as
  * the dormant bulk-URB adapter callback, that is the adapter's ordered
@@ -24,6 +24,7 @@
 #include "ub320i_bulk_framer.h"
 #include "ub320i_crypto_session.h"
 #include "ub320i_stream.h"
+#include "ub320i_stream_mode.h"
 #else
 #include <errno.h>
 #include <stddef.h>
@@ -40,6 +41,7 @@ typedef void (*ub320i_crypto_pipeline_record_fn)(
 struct ub320i_crypto_pipeline {
 	struct ub320i_bulk_framer framer;
 	const struct ub320i_crypto_session *session;
+	enum ub320i_stream_transform_mode transform_mode;
 	ub320i_crypto_pipeline_record_fn record;
 	void *record_context;
 	ub320i_stream_u8 transformed[UB320I_STREAM_RECORD_SIZE];
@@ -48,37 +50,39 @@ struct ub320i_crypto_pipeline {
 	bool initialized;
 };
 
-/* Callback used by the framer; data is copied before it is transformed. */
+/* AES callback passed to the portable mode-aware record processor. */
+static inline int
+ub320i_crypto_pipeline_apply_aes(
+		void *context,
+		ub320i_mode_u8 record[UB320I_STREAM_MODE_RECORD_SIZE])
+{
+	const struct ub320i_crypto_session *session = context;
+
+	if (!session || !session->initialized)
+		return -ENOKEY;
+
+	return ub320i_stream_transform_type11_aes(
+			&session->packet_aes, record, record, 1);
+}
+
+/* Callback used by the framer; the selected branch owns record processing. */
 static inline void
 ub320i_crypto_pipeline_emit_framed(
 		void *context,
 		const ub320i_framer_u8 raw[UB320I_BULK_RECORD_SIZE])
 {
 	struct ub320i_crypto_pipeline *pipeline = context;
+	ub320i_stream_record_transform_fn transform = NULL;
 	int ret;
 
 	if (pipeline->last_error)
 		return;
-	if (!pipeline->session || !pipeline->session->initialized) {
-		pipeline->last_error = -ENOKEY;
-		return;
-	}
-	if (raw[0] != UB320I_BULK_RECORD_SYNC) {
-		pipeline->last_error = -EBADMSG;
-		return;
-	}
+	if (pipeline->transform_mode == UB320I_STREAM_TRANSFORM_TYPE11_AES)
+		transform = ub320i_crypto_pipeline_apply_aes;
 
-	memcpy(pipeline->transformed, raw, UB320I_STREAM_RECORD_SIZE);
-
-	/*
-	 * The vendor type-0x11 path normalizes the captured C7 sync marker to
-	 * MPEG-TS sync 47 before applying the overlapping AES record transform.
-	 * The transform itself preserves bytes 0..6.
-	 */
-	pipeline->transformed[0] &= 0x7fu;
-	ret = ub320i_stream_transform_type11_aes(
-			&pipeline->session->packet_aes,
-			pipeline->transformed, pipeline->transformed, 1);
+	ret = ub320i_stream_record_process(
+			pipeline->transform_mode, raw, pipeline->transformed,
+			transform, (void *)pipeline->session);
 	if (ret) {
 		pipeline->last_error = ret;
 		memzero_explicit(pipeline->transformed,
@@ -92,22 +96,31 @@ ub320i_crypto_pipeline_emit_framed(
 }
 
 /*
- * Bind a previously derived session to a record consumer. The pipeline does
- * not own the session; keep it alive until after this pipeline is destroyed.
+ * Bind the selected packet branch to a record consumer. AES mode borrows a
+ * derived session; copy mode does not require one. Any supplied session remains
+ * caller-owned and must outlive this pipeline.
  */
 static inline int
 ub320i_crypto_pipeline_init(
 		struct ub320i_crypto_pipeline *pipeline,
+		enum ub320i_stream_transform_mode transform_mode,
 		const struct ub320i_crypto_session *session,
 		ub320i_crypto_pipeline_record_fn record,
 		void *record_context)
 {
-	if (!pipeline || !session || !session->initialized || !record)
+	if (!pipeline || !record)
 		return -EINVAL;
+	if (transform_mode != UB320I_STREAM_TRANSFORM_COPY &&
+	    transform_mode != UB320I_STREAM_TRANSFORM_TYPE11_AES)
+		return -EINVAL;
+	if (transform_mode == UB320I_STREAM_TRANSFORM_TYPE11_AES &&
+	    (!session || !session->initialized))
+		return -ENOKEY;
 
 	memset(pipeline, 0, sizeof(*pipeline));
 	ub320i_bulk_framer_init(&pipeline->framer);
 	pipeline->session = session;
+	pipeline->transform_mode = transform_mode;
 	pipeline->record = record;
 	pipeline->record_context = record_context;
 	pipeline->initialized = true;

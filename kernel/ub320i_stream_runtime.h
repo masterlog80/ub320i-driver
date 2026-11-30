@@ -6,7 +6,8 @@
  * End-to-end dormant host-side stream chain:
  *
  * bulk-IN URBs -> submission-ordered process-context drain -> type-0x11
- * framer/AES transform -> 188-byte TS validator/monitor -> caller consumer.
+ * framer/mode-selected copy-or-AES transform -> 188-byte TS validator/monitor
+ * -> caller consumer.
  *
  * The optional lifecycle adapter at the end composes the captured type-0x11
  * activation order through injected transport callbacks. Neither runtime nor
@@ -27,36 +28,45 @@
 #include "ub320i_crypto_session.h"
 #include "ub320i_crypto_session_transport.h"
 #include "ub320i_ts_sink.h"
+#include "ub320i_stream_mode.h"
 
 struct ub320i_stream_runtime {
         struct ub320i_crypto_session session;
         struct ub320i_crypto_pipeline crypto;
         struct ub320i_ts_sink sink;
         struct ub320i_bulk_urb bulk;
+        enum ub320i_stream_transform_mode transform_mode;
         size_t discarded_tail_bytes;
         bool initialized;
         bool reader_started;
 };
 
 /*
- * Bind an already-derived session to the software stream components.
+ * Bind the selected packet mode and optional AES session to the software
+ * stream components.
  * This allocates host resources only; it sends no device control request and
  * submits no URB.
  */
 static inline int
 ub320i_stream_runtime_bind(struct ub320i_stream_runtime *runtime,
                            struct usb_interface *intf,
+                           enum ub320i_stream_transform_mode transform_mode,
                            ub320i_ts_sink_record_fn consume,
                            void *consume_context)
 {
         int ret;
+
+        if (!runtime || !intf || !consume)
+                return -EINVAL;
 
         ret = ub320i_ts_sink_init(&runtime->sink, consume, consume_context);
         if (ret)
                 goto err_session;
 
         ret = ub320i_crypto_pipeline_init(&runtime->crypto,
-                                          &runtime->session,
+                                          transform_mode,
+                                          transform_mode == UB320I_STREAM_TRANSFORM_TYPE11_AES ?
+                                                  &runtime->session : NULL,
                                           ub320i_ts_sink_record,
                                           &runtime->sink);
         if (ret)
@@ -68,6 +78,7 @@ ub320i_stream_runtime_bind(struct ub320i_stream_runtime *runtime,
         if (ret)
                 goto err_crypto;
 
+        runtime->transform_mode = transform_mode;
         runtime->initialized = true;
         return 0;
 
@@ -113,8 +124,9 @@ ub320i_stream_runtime_init(struct ub320i_stream_runtime *runtime,
                 return ret;
         }
 
-        return ub320i_stream_runtime_bind(runtime, intf, consume,
-                                          consume_context);
+        return ub320i_stream_runtime_bind(
+                        runtime, intf, UB320I_STREAM_TRANSFORM_TYPE11_AES,
+                        consume, consume_context);
 }
 
 /*
@@ -148,14 +160,101 @@ ub320i_stream_runtime_init_random(
                 return ret;
         }
 
-        return ub320i_stream_runtime_bind(runtime, intf, consume,
-                                          consume_context);
+        return ub320i_stream_runtime_bind(
+                        runtime, intf, UB320I_STREAM_TRANSFORM_TYPE11_AES,
+                        consume, consume_context);
 }
 
 /*
- * Convenience initializer for the normal/default application AP-key branch.
- * It performs only the captured read-only 0x0C configuration request, derives
- * a fresh random PC/session input, and prepares the host-side software chain.
+ * Prepare a copy-mode runtime without deriving or retaining an AES session.
+ * The caller must select this mode from a successful read-only capability
+ * probe using ub320i_stream_mode_select(). No device control request is sent
+ * and no URB is submitted here.
+ */
+static inline int
+ub320i_stream_runtime_init_copy(
+                           struct ub320i_stream_runtime *runtime,
+                           struct usb_interface *intf,
+                           ub320i_ts_sink_record_fn consume,
+                           void *consume_context)
+{
+        if (!runtime || !intf || !consume)
+                return -EINVAL;
+
+        memset(runtime, 0, sizeof(*runtime));
+        return ub320i_stream_runtime_bind(
+                        runtime, intf, UB320I_STREAM_TRANSFORM_COPY,
+                        consume, consume_context);
+}
+
+/*
+ * Select the Windows type-0x11 packet branch using the captured read-only
+ * capability probe. The separate stream-mode byte is explicit because its
+ * nonzero branch is not reconstructed. AES mode reads the validated EEPROM
+ * block and derives a fresh Linux session; copy mode needs no AES session.
+ * This performs only read-only control requests and host-side allocation.
+ */
+static inline int
+ub320i_stream_runtime_init_default_from_device_mode(
+                           struct ub320i_stream_runtime *runtime,
+                           struct usb_interface *intf,
+                           const struct ub320i_transport_io *transport,
+                           ub320i_transport_u8 device_type,
+                           ub320i_transport_u8 alternate_stream_mode,
+                           ub320i_ts_sink_record_fn consume,
+                           void *consume_context)
+{
+        struct ub320i_startup_report report = { 0 };
+        ub320i_crypto_u8 device_config[UB320I_CRYPTO_DEVICE_CONFIG_SIZE] = { 0 };
+        enum ub320i_stream_transform_mode mode;
+        int ret;
+
+        if (!runtime || !intf || !transport || !transport->control_in ||
+            !transport->delay_ms || !consume)
+                return -EINVAL;
+
+        ret = ub320i_stream_mode_select(device_type, false,
+                                        alternate_stream_mode, &mode);
+        if (ret)
+                return ret;
+
+        ret = ub320i_transport_capability_probe(transport, &report);
+        if (ret)
+                return ret;
+
+        ret = ub320i_stream_mode_select(device_type,
+                                        report.capability_supported,
+                                        alternate_stream_mode, &mode);
+        if (ret)
+                return ret;
+
+        memset(runtime, 0, sizeof(*runtime));
+        runtime->transform_mode = mode;
+        if (mode == UB320I_STREAM_TRANSFORM_COPY)
+                return ub320i_stream_runtime_bind(
+                        runtime, intf, mode, consume, consume_context);
+
+        ret = ub320i_transport_read_device_config(transport, device_config);
+        if (!ret)
+                ret = ub320i_crypto_session_derive_random_from_config(
+                        &runtime->session, ub320i_crypto_default_ap_key,
+                        device_config);
+        memzero_explicit(device_config, sizeof(device_config));
+        if (ret) {
+                memzero_explicit(runtime, sizeof(*runtime));
+                return ret;
+        }
+
+        return ub320i_stream_runtime_bind(
+                        runtime, intf, mode, consume, consume_context);
+}
+
+/*
+ * Explicit AES-path convenience initializer for the normal/default AP-key
+ * branch. Unlike the mode-aware initializer above, this does not probe the
+ * capability branch; use it only when AES mode is already established. It
+ * performs the read-only 0x0C configuration request and derives a fresh
+ * random PC/session input.
  * It does not send 0x13, initialize GPIO, submit URBs, or start the channel.
  */
 static inline int
@@ -193,9 +292,14 @@ ub320i_stream_runtime_program_crypto_parameters(
                 struct ub320i_stream_runtime *runtime,
                 const struct ub320i_transport_io *transport)
 {
-        if (!runtime || !runtime->initialized ||
-            !runtime->session.initialized)
+        if (!runtime || !runtime->initialized)
                 return -EINVAL;
+        if (runtime->transform_mode == UB320I_STREAM_TRANSFORM_COPY)
+                return 0;
+        if (runtime->transform_mode != UB320I_STREAM_TRANSFORM_TYPE11_AES)
+                return -EINVAL;
+        if (!runtime->session.initialized)
+                return -ENOKEY;
 
         return ub320i_crypto_session_initialize_parameters(
                         transport, &runtime->session);

@@ -152,9 +152,10 @@ Only implement an operation after its direction, setup fields, payload, response
 pure, host-testable decision:
 
 - Device type other than `0x11` is rejected as unsupported.
-- A successful capability probe selects byte-for-byte record copying.
-- A failed capability probe selects the type-0x11 `0xC7` sync normalization
-  and AES transform.
+- A successful capability probe selects byte-for-byte packet copying after
+  the preceding sync-normalization stage.
+- A failed capability probe selects that same sync normalization followed by
+  the type-0x11 AES transform.
 - A nonzero separate stream-mode flag is rejected because its alternate
   packet routine is not reconstructed.
 
@@ -165,3 +166,15 @@ runtime. In particular, it does not resolve the missing KS property-ID-9
 inputs needed to reproduce the Windows packet AES context. It is a guard
 against silently treating every type-0x11 session as AES-capable, not proof
 of decryption or Linux reception.
+
+
+The helper is now consumed by the dormant record pipeline. The pipeline keeps
+the two Windows type-0x11 branches explicit: it always applies the captured
+188-byte sync normalization, then either forwards the normalized record
+without AES or invokes the type-0x11 AES transform. AES mode requires an
+initialized session; copy mode does not create or retain one. The new
+`ub320i_stream_runtime_init_default_from_device_mode()` performs the
+read-only capability probe, rejects an unknown nonzero alternate stream-mode
+byte, and initializes the matching software pipeline. It sends no
+state-changing request and submits no URB. Existing deterministic/random
+initializers remain explicitly AES-mode APIs.
