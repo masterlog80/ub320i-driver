@@ -1,6 +1,6 @@
 # KWorld UB320-i (ASV5211) Linux USB research
 
-> **Status: native Linux USB bring-up verified; full DVB receiver still in development.** The current out-of-tree kernel module uploads the verified firmware and performs a captured read-only chip-ID probe on the warm device. GPIO startup, tuner/I²C control, stream decryption and DVB frontend/stream registration are not yet implemented. The earlier Python tuner and DVB-USB prototype used an incorrect operational register protocol and remain archived as disabled historical references.
+> **Status: native Linux USB bring-up verified; full DVB receiver still in development.** The current out-of-tree kernel module uploads the verified firmware and performs a captured read-only chip-ID probe on the warm device. The low-level GPIO/I²C transport helpers are present but dormant; startup sequencing, tuner programming, stream decryption and DVB frontend/stream registration are not yet enabled. The earlier Python tuner and DVB-USB prototype used an incorrect operational register protocol and remain archived as disabled historical references.
 
 The implementation strategy is **kernel-driver-first**, using the recovered vendor protocol as evidence and the Linux DVB-USB v2 framework for eventual adapter/frontend integration. The current kernel module handles the cold bootloader firmware upload and, after warm re-enumeration, one captured read-only chip-identification request. It does not issue unverified operational commands.
 
@@ -132,7 +132,7 @@ The rules grant USB-device access only. They do not create DVB nodes or enable D
 
 ## Native Linux kernel driver
 
-The out-of-tree kernel component is in [`kernel/`](kernel/README.md). It matches cold bootloader ID `1738:5211`, requests the verified `ub320i.fw`, and performs the four captured control-OUT transfers. On warm ID `1b80:b320`, it performs one captured read-only register-2 request (`0x17`). The DMA-safe upload path was exercised on the Ubuntu VM and completed all four segments; the final source revision (including the USB disconnect callback) was built with `W=1` against kernel `6.8.0-151-generic` and its warm-device probe returned status `01`, ID `11 52`. The final revision has not yet been repeated through a cold-to-warm cycle, so the disconnect callback's runtime path remains to be confirmed. No GPIO/I²C/bridge/pipe operations, tuning, bulk reads, decryption or DVB registration are implemented.
+The out-of-tree kernel component is in [`kernel/`](kernel/README.md). It matches cold bootloader ID `1738:5211`, requests the verified `ub320i.fw`, and performs the four captured control-OUT transfers. On warm ID `1b80:b320`, it performs one captured read-only register-2 request (`0x17`). The DMA-safe upload path was exercised on the Ubuntu VM and completed all four segments; the final source revision (including the USB disconnect callback) was built with `W=1` against kernel `6.8.0-151-generic` and its warm-device probe returned status `01`, ID `11 52`. The final revision has not yet been repeated through a cold-to-warm cycle, so the disconnect callback's runtime path remains to be confirmed. Dormant GPIO and I²C transport primitives are present but are not called from probe. No startup sequence, bridge/pipe operations, tuning, bulk reads, decryption or DVB registration is implemented or enabled.
 
 Build and installation instructions are in [kernel/README.md](kernel/README.md). **Binding the module to a cold device starts the firmware upload immediately**; binding to a warm device performs only the read-only chip-ID request. Do not treat this bring-up module as a working DVB receiver.
 
@@ -168,7 +168,9 @@ ub320i-driver/
 ├── kernel/
 │   ├── Makefile
 │   ├── README.md
-│   └── ub320i_fw.c
+│   ├── ub320i_fw.c
+│   ├── ub320i_protocol.h
+│   └── ub320i_transport.h
 ├── docs/
 │   ├── KS-PROPERTY-ID-9-AES-ANALYSIS-2026-11-29.md
 │   ├── LINUX-HOST-INVENTORY.md
@@ -188,6 +190,10 @@ ub320i-driver/
 │   ├── inspect_ub320i_capture.py
 │   └── ubuntu-dvb-check.sh
 ├── ub320i_probe.py
+├── tests/
+│   ├── Makefile
+│   ├── test_ub320i_protocol.c
+│   └── test_ub320i_transport.c
 ├── driver/
 │   ├── 90-ub320i.rules
 │   └── Windows/

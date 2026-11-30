@@ -6,12 +6,15 @@
  * read-only warm-device chip-ID request. It does not issue operational tuner,
  * GPIO, I2C, bridge or stream commands, or register a DVB frontend.
  */
+#include <linux/delay.h>
 #include <linux/firmware.h>
 #include <linux/module.h>
 #include <linux/slab.h>
+#include <linux/string.h>
 #include <linux/usb.h>
 
 #include "ub320i_protocol.h"
+#include "ub320i_transport.h"
 
 #define UB320I_VENDOR_ID          0x1738
 #define UB320I_BOOTLOADER_PRODUCT 0x5211
@@ -31,6 +34,89 @@ struct ub320i_fw_segment {
 	u16 offset;
 	u16 length;
 };
+
+/*
+ * Operational transport adapter.
+ *
+ * These functions are intentionally not called from probe. They are the
+ * DMA-safe USB boundary for the subsequently staged startup implementation.
+ * Every request is vendor IN; the 0x03/0x14 write data remains in setup wIndex.
+ */
+static int ub320i_usb_control_in(void *context,
+				 const struct ub320i_control_request *request,
+				 u8 *response, u16 response_capacity)
+{
+	struct usb_device *udev = context;
+	u8 *buffer;
+	int ret;
+
+	if (!udev || !request || !response ||
+	    request->length > response_capacity)
+		return -EINVAL;
+
+	buffer = kmalloc(request->length, GFP_KERNEL);
+	if (!buffer)
+		return -ENOMEM;
+
+	ret = usb_control_msg(udev, usb_rcvctrlpipe(udev, 0),
+			      request->request,
+			      USB_DIR_IN | USB_TYPE_VENDOR | USB_RECIP_DEVICE,
+			      request->value, request->index,
+			      buffer, request->length, UB320I_REGISTER_TIMEOUT);
+	if (ret > 0 && ret <= response_capacity)
+		memcpy(response, buffer, ret);
+
+	kfree(buffer);
+	return ret;
+}
+
+static void ub320i_usb_delay_ms(void *context, unsigned int milliseconds)
+{
+	(void)context;
+	msleep(milliseconds);
+}
+
+static int __maybe_unused
+ub320i_protocol_gpio_update(struct usb_device *udev, u8 value, u8 mask,
+			    u8 *readback)
+{
+	const struct ub320i_transport_io io = {
+		.context = udev,
+		.control_in = ub320i_usb_control_in,
+		.delay_ms = ub320i_usb_delay_ms,
+	};
+
+	return ub320i_transport_gpio_update(&io, value, mask, readback);
+}
+
+static int __maybe_unused
+ub320i_protocol_i2c_write(struct usb_device *udev, u8 request_id,
+			   u8 address_byte, u8 reg, const u8 *data,
+			   u8 data_length)
+{
+	const struct ub320i_transport_io io = {
+		.context = udev,
+		.control_in = ub320i_usb_control_in,
+		.delay_ms = ub320i_usb_delay_ms,
+	};
+
+	return ub320i_transport_i2c_write(&io, request_id, address_byte,
+					  reg, data, data_length);
+}
+
+static int __maybe_unused
+ub320i_protocol_i2c_write_gated(struct usb_device *udev, u8 address_byte,
+				u8 reg, const u8 *data, u8 data_length)
+{
+	const struct ub320i_transport_io io = {
+		.context = udev,
+		.control_in = ub320i_usb_control_in,
+		.delay_ms = ub320i_usb_delay_ms,
+	};
+
+	return ub320i_transport_i2c_write_gated(&io, address_byte, reg,
+						data, data_length);
+}
 
 /*
  * Exact segments recovered from the vendor AS11Loader.sys disassembly and
