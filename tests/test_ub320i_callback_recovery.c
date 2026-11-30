@@ -181,6 +181,18 @@ static void test_nonzero_channel_predicate_is_false_without_query(void)
         assert(result.restart_required == 1);
 }
 
+static void test_other_state_values_preserve_full_dword(void)
+{
+        struct ub320i_callback_recovery_input input = input_base();
+        struct ub320i_callback_recovery_result result;
+
+        input.state = 0x100u;
+        input.active_marker = 1;
+        assert(ub320i_callback_recovery_decide(&input, &result) == 0);
+        assert(result.next_state == 0x100u);
+        assert(result.action == UB320I_CALLBACK_RESTART_CHANNEL);
+}
+
 static void test_other_states_use_common_active_check(void)
 {
         struct ub320i_callback_recovery_input input = input_base();
@@ -241,6 +253,7 @@ int main(void)
         test_true_predicate_returns_state_two();
         test_false_predicate_enters_state_four_and_restarts();
         test_nonzero_channel_predicate_is_false_without_query();
+        test_other_state_values_preserve_full_dword();
         test_other_states_use_common_active_check();
         test_invalid_inputs_leave_result_unchanged();
 
