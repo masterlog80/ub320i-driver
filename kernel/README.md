@@ -78,6 +78,41 @@ The warm probe remains read-only unless `enable_startup=1` was supplied when
 the module was loaded. The transport layer is mockable, but no tuner lock,
 streaming or DVB functionality is implemented.
 
+## Bridge, filter and stream-control helpers (offline only)
+
+The pure and injected-I/O helpers in `ub320i_bridge.h` reconstruct the
+captured request fields for bridge register read/write (`0x04`/`0x05`),
+channel-filter reset (`0x09`), and stream-channel start/stop
+(`0x06`/`0x07`). The helpers are included by the kernel module so the
+kernel compiler checks their types, but **the warm-device probe does not call
+them**.
+
+- `0x04`: register selector in the low byte of `wValue`; response is status
+  `0x01` followed by register data.
+- `0x05`: first data byte in the high byte of `wValue`; subsequent bytes
+  are packed into `wIndex`, low byte first. Writes are limited to the
+  captured helper's one-to-three-byte range.
+- `0x09`: channel in the low byte and mode in the high byte of `wValue`.
+- `0x06`/`0x07`: channel in `wValue`, with the one-byte `0x01` response
+  observed in the capture.
+
+Filter register `0x40` helpers preserve unrelated bits while updating only
+the corroborated TS-input bits 0–1 or filter-run bit 3. The filter reset
+request is kept separate; no cross-model register snapshot/restore behavior
+is assumed. The UB320-i's captured `0x1FFF` values for registers `0x41`
+and `0x43` are not assigned a PLEX-specific purpose.
+
+These helpers are not called from probe, startup, or disconnect paths. They
+do not send USB commands by themselves, do not configure PID tables, and do
+not start a stream. In particular, the KWorld startup ordering must be
+preserved in any future integration: allocate/start the host reader, issue
+`0x06`, then set filter-run bit 3. No physical hardware operation or live
+bulk test is part of this change.
+
+Run `make -C tests clean test` for request-encoding, status handling,
+read/modify/write preservation and stream-command mock tests. All tests use
+an injected mock I/O function and do not open USB devices.
+
 ## Captured startup state machine (opt-in)
 
 `ub320i_transport_run_startup()` models the known index-zero portion of
