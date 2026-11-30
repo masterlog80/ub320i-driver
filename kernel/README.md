@@ -377,10 +377,13 @@ vector fails.
 
 `ub320i_crypto_session.h` contains the private derivation helper for the
 type-0x11 mode-0 packet context and matching dynamic `0x13` parameter values.
-The AP key and PC/session-key inputs remain explicit because the Windows
-Kernel Streaming property ID 9 supplies them as a 32-byte payload split into
-two 16-byte blocks. A random Linux substitute is not yet validated against
-the physical device.
+The AP key remains explicit because Windows property ID 9 validates its first
+16-byte block against the challenge/candidate state. The second 16-byte block
+is only an AES input and is not checked against that candidate table. The
+Linux helper `ub320i_crypto_session_derive_random_from_config()` now
+generates a fresh 16-byte value with the kernel CSPRNG, uses it to derive the
+session, and wipes it immediately. This follows the static-analysis-based
+Linux design, but acceptance by the physical tuner remains unvalidated.
 
 The device-information input is now grounded in the captured read-only
 configuration request. Windows issues vendor-IN request
@@ -401,18 +404,19 @@ USB descriptors. `ub320i_transport_read_device_config()` issues the
 read-only request once and rejects short responses without modifying the
 caller's output buffer.
 
-The dormant `ub320i_stream_runtime_init()` now requires the AP key,
-PC/session input, and raw 58-byte device-configuration response. This composes
-the captured device fields into the crypto derivation, but does not establish
-that the two property-ID-9 inputs or the Linux PC/session-key strategy are
-valid for live reception. The CPU-only KAT uses the captured device config
-with deterministic test AP/PC keys; it is not a live-session validation.
+The dormant `ub320i_stream_runtime_init()` retains its deterministic
+AP/PC-key form for tests and controlled callers. The additional
+`ub320i_stream_runtime_init_random()` accepts the AP key and raw 58-byte
+configuration response, then derives the session with a fresh ephemeral
+random PC/session input. The CPU-only KAT exercises that random derivation
+without logging or retaining the random input. Neither path has been
+validated against a live device.
 
 The config-read helper and runtime remain disconnected from probe. No
 `0x0C` request, `0x13` write, GPIO operation, endpoint `0x81` submission,
 or DVB registration is activated by this change. Keep `enable_startup=false`
-and the URB reader dormant until the remaining session inputs and
-device-side behavior are validated.
+and the URB reader dormant until the AP-key selection and device-side behavior
+are validated.
 
 ## Session-derived `0x13` transport bridge (mock-tested; not connected to probe)
 
