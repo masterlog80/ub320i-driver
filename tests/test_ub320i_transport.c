@@ -20,6 +20,9 @@ struct mock_transport {
 	unsigned int read_data_override;
 	ub320i_transport_u8 read_data_value;
 	ub320i_transport_u8 gpio_readback;
+	ub320i_transport_u8 config_response[UB320I_DEVICE_CONFIG_SIZE];
+	unsigned int config_response_override;
+	unsigned int config_short_response;
 };
 
 static int mock_control_in(void *context,
@@ -37,6 +40,19 @@ static int mock_control_in(void *context,
 	assert(mock->request_count < MOCK_MAX_REQUESTS);
 
 	mock->requests[mock->request_count++] = *request;
+
+	if (request->request == UB320I_REQ_DEVICE_CONFIG_READ) {
+		if (mock->config_response_override)
+			memcpy(response, mock->config_response,
+			       UB320I_DEVICE_CONFIG_SIZE);
+		else
+			for (ub320i_transport_u16 i = 0;
+			     i < UB320I_DEVICE_CONFIG_SIZE; i++)
+				response[i] = (ub320i_transport_u8)i;
+		if (mock->config_short_response)
+			return UB320I_DEVICE_CONFIG_SIZE - 1u;
+		return UB320I_DEVICE_CONFIG_SIZE;
+	}
 
 	if (request->request == UB320I_REQ_GPIO_UPDATE) {
 		response[0] = mock->gpio_readback;
