@@ -145,7 +145,7 @@ static void test_reader_start_failure_is_all_or_nothing(void)
 	assert(ub320i_stream_lifecycle_start(&lifecycle) == -ENOMEM);
 	assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_STOPPED);
 	assert(!lifecycle.reader_started && !lifecycle.channel_started);
-	assert_events(&mock, expected, ARRAY_SIZE(expected));
+	assert_events(&mock, expected, (sizeof(expected) / sizeof(expected[0])));
 }
 
 static void test_channel_start_failure_stops_reader(void)
@@ -165,7 +165,7 @@ static void test_channel_start_failure_stops_reader(void)
 	assert(ub320i_stream_lifecycle_start(&lifecycle) == -EREMOTEIO);
 	assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_STOPPED);
 	assert(!lifecycle.reader_started && !lifecycle.channel_started);
-	assert_events(&mock, expected, ARRAY_SIZE(expected));
+	assert_events(&mock, expected, (sizeof(expected) / sizeof(expected[0])));
 }
 
 static void test_filter_run_failure_stops_channel_then_reader(void)
@@ -185,7 +185,7 @@ static void test_filter_run_failure_stops_channel_then_reader(void)
 	assert(ub320i_stream_lifecycle_start(&lifecycle) == -EIO);
 	assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_STOPPED);
 	assert(!lifecycle.reader_started && !lifecycle.channel_started);
-	assert_events(&mock, expected, ARRAY_SIZE(expected));
+	assert_events(&mock, expected, (sizeof(expected) / sizeof(expected[0])));
 }
 
 static void test_stop_attempts_reader_even_if_channel_stop_fails(void)
@@ -214,7 +214,7 @@ static void test_stop_attempts_reader_even_if_channel_stop_fails(void)
 	assert(ub320i_stream_lifecycle_stop(&lifecycle) == 0);
 	assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_STOPPED);
 	assert(!lifecycle.channel_started && !lifecycle.reader_started);
-	assert_events(&mock, expected, ARRAY_SIZE(expected));
+	assert_events(&mock, expected, (sizeof(expected) / sizeof(expected[0])));
 }
 
 static void test_init_rejects_incomplete_operations(void)
