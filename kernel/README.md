@@ -372,7 +372,12 @@ has been reviewed and hardware validation is explicitly scheduled.
 ## Stream activation lifecycle coordinator (mock-tested; dormant)
 
 `ub320i_stream_lifecycle.h` coordinates the reconstructed activation order
-through injected callbacks:
+through injected callbacks. This is only the reader/channel/run-bit portion
+of the full device initialization. Before calling it, the owner must already
+have completed the separately reconstructed startup sequence, channel-filter
+reset, PID/filter-word configuration and TS-input enable (register `0x40`
+bits 0–1). Those prerequisites are not bundled here because the complete
+ordering and board-specific filter setup are not yet validated.
 
 1. Initialize the session-derived `0x13` parameter sequence.
 2. Start the host bulk reader.
@@ -390,7 +395,9 @@ The host regression test injects mock callbacks and checks the exact success
 order, parameter/reader/channel/filter failure branches, reverse cleanup,
 and retry after a failed channel stop. It does not instantiate URBs or issue
 USB requests. Filter-run disable is intentionally not added to shutdown
-because its teardown semantics are not established by the capture.
+because its teardown semantics are not established by the capture. The
+separate shutdown `0x13` requests with value `0x00FF` are also omitted; their
+role is still unknown.
 
 **This coordinator has no production call site.** The real bulk reader,
 channel commands and filter operations remain disconnected from probe,
