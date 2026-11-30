@@ -549,6 +549,43 @@ def _parse_pes_header(payload):
     return stream_id
 
 
+def _candidate_diagnostics(records, key, decrypt):
+    key_words = _expand_aes128_key(key)
+    packets = []
+    invalid = 0
+    for record in records:
+        transformed = transform_type11_record(record, key_words, decrypt=decrypt)
+        packet = _parse_ts_packet(transformed)
+        if packet is None:
+            invalid += 1
+        else:
+            packets.append(packet)
+
+    pes = Counter()
+    for packet in packets:
+        if packet["pusi"]:
+            stream_id = _parse_pes_header(packet["payload"])
+            if stream_id is not None:
+                pes[stream_id] += 1
+
+    psi_crc = Counter()
+    psi_bad = 0
+    for _pid, section in _collect_psi_sections(packets):
+        if section[1] & 0x80:
+            if _mpeg2_crc32(section) == 0:
+                psi_crc[section[0]] += 1
+            else:
+                psi_bad += 1
+
+    return {
+        "valid": len(packets),
+        "invalid": invalid,
+        "pes": dict(pes),
+        "psi_crc": dict(psi_crc),
+        "psi_bad": psi_bad,
+    }
+
+
 def validate_decrypted_capture(raw):
     # AES primitive self-test before touching the capture.
     aes_test_key = bytes.fromhex("00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f")
@@ -646,6 +683,23 @@ def validate_decrypted_capture(raw):
             (packet["pid"], packet["payload"][:16].hex())
             for packet in pusi_packets[:20]
         ]
+        parameter_high_key = bytes(
+            parameter >> 8 for parameter in CAPTURED_PARAMETER_WORDS[:16]
+        )
+        alternatives = {
+            "parameter-high/AES-encrypt": _candidate_diagnostics(
+                vendor_records, parameter_high_key, False
+            ),
+            "reversed-seed/AES-encrypt": _candidate_diagnostics(
+                vendor_records, CAPTURED_MIXED_SEED[::-1], False
+            ),
+            "mixed-seed/AES-decrypt": _candidate_diagnostics(
+                vendor_records, CAPTURED_MIXED_SEED, True
+            ),
+            "parameter-high/AES-decrypt": _candidate_diagnostics(
+                vendor_records, parameter_high_key, True
+            ),
+        }
         raise AssertionError(
             "no CRC-valid PSI/private sections or valid PES headers found "
             "in decrypted stream: "
@@ -653,7 +707,8 @@ def validate_decrypted_capture(raw):
             f"pid0={len(pid0_packets)}, pusi={len(pusi_packets)}, "
             f"pusi_samples={pusi_samples}, pes={dict(pes_stream_ids)}, "
             f"psi_crc={dict(psi_crc_counts)}, psi_bad_crc={psi_bad_crc}, "
-            f"top_pids={pid_counts.most_common(8)}"
+            f"top_pids={pid_counts.most_common(8)}, "
+            f"alternate_key_modes={alternatives}"
         )
     if tei_count:
         raise AssertionError(f"decrypted TS contains {tei_count} transport-error packets")
