@@ -181,6 +181,19 @@ static int mock_control_in_fail_target(void *context,
 	return request->length;
 }
 
+static void test_gated_write_rejects_invalid_data_before_open(void)
+{
+	struct mock_transport mock = { 0 };
+	struct ub320i_transport_io io = mock_io(&mock);
+	const ub320i_transport_u8 data[] = { 0x73, 0x74, 0x75 };
+
+	assert(ub320i_transport_i2c_write_gated(&io, 0xc0, 0x06,
+						NULL, 1) == -EINVAL);
+	assert(ub320i_transport_i2c_write_gated(&io, 0xc0, 0x06,
+						data, 3) == -EINVAL);
+	assert(mock.request_count == 0);
+}
+
 static void test_gate_close_is_attempted_after_target_failure(void)
 {
 	struct fail_target_mock mock = { 0 };
@@ -208,6 +221,7 @@ int main(void)
 	test_i2c_retry_success_on_fifth_attempt();
 	test_i2c_retry_exhaustion();
 	test_gated_write_sequence();
+	test_gated_write_rejects_invalid_data_before_open();
 	test_gate_close_is_attempted_after_target_failure();
 
 	printf("UB320-i transport tests: PASS\n");
