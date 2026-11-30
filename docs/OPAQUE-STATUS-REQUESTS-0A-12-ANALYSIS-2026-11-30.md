@@ -1,0 +1,65 @@
+# UB320-i opaque one-byte request analysis: 0x0A and 0x12 (2026-11-30)
+
+## Scope
+
+This note records the original KWorld x64 call sites and the matching USBPcap observations for vendor requests `0x0A` and `0x12`. It deliberately does not assign functional names to requests whose firmware semantics are not established. It is static/capture analysis only; no Linux driver code or hardware commands are changed.
+
+## Request 0x0A: one-byte query with two identified callers
+
+The helper at VA `0x114E0` issues a vendor-IN control transfer with `wValue=0`, `wIndex=0`, and a one-byte data stage (`wLength=1`). It returns the received byte to the caller.
+
+Two call contexts are identified:
+
+1. A property-read path at VA `0x156A4` calls the helper and forwards the one-byte result through the upper Windows property interface.
+2. The type-`0x11` initialization path at VA `0x16939` calls the same helper after the filter reset request `0x09`, the channel-filter register-`0x40` update, and the writes to filter words `0x41`/`0x43`. The return value is stored/propagated into device state.
+
+The capture contains two `0x0A` submissions. Both use `bmRequestType=0xC0`, `wValue=0`, `wIndex=0`, `wLength=1`, and receive the byte `01`.
+
+What can be stated:
+- It is a vendor-IN, one-byte query with zero setup fields.
+- The Windows driver exposes the received byte to a property-read caller and consumes it as state during initialization.
+- Both captured replies are `01`.
+
+What cannot yet be stated:
+- Whether the byte represents readiness, lock, signal, mode, GPIO state or another device-specific property.
+- Which bits have stable meaning.
+- Whether a return of `01` indicates “true” or is simply the device's raw current value.
+
+Therefore, do not use `0x0A` as a tuner-lock test or startup-success condition in Linux.
+
+## Request 0x12: conditional type-0x11 one-byte control
+
+The only identified x64 call site is VA `0x16A9D`. It prepares a descriptor for `bRequest=0x12` and submits it through the common vendor-IN helper at VA `0x10FC0`.
+
+The call is conditional:
+- the device-type byte at the device object is `0x11`;
+- object byte at offset `+0x4736A` differs from zero.
+
+The capture contains two request-`0x12` submissions. Both have `wValue=0`, `wIndex=0`, `wLength=1`, and response byte `01`.
+
+The immediate caller does not test or otherwise interpret the returned data byte after the helper returns. That is consistent with an action/control request that has a one-byte IN data stage, but does not prove such a role or explain what the firmware does.
+
+Therefore, do not rename `0x12` as “enable”, “reset”, “power”, or any other operation until more evidence is found.
+
+## Relation to the channel-filter sequence
+
+The type-`0x11` path contains known channel-filter operations:
+- `0x09` with `wValue=0x0100` (cross-model ASV5211 corroboration: channel 0, mode 1 filter reset);
+- request `0x04`/`0x05` reads/writes filter control register `0x40` and filter words;
+- writes of `0x1FFF` to filter words `0x41` and `0x43`;
+- request `0x0A` query at VA `0x16939`;
+- request `0x12` conditional call at VA `0x16A9D`.
+
+The ordering is relevant, but it does not establish that `0x0A` or `0x12` is part of the filter protocol itself. Keep these requests separately named and opaque until another source or a stronger KWorld call-site/data-flow analysis identifies them.
+
+## Linux-driver boundary
+
+The current kernel driver does not issue `0x0A` or `0x12`. Do not add either to the probe path, do not use the captured value `01` as a generic success status, and do not use either response to infer tuner lock or frontend readiness.
+
+No USB command was sent to prepare this note.
+
+## References
+
+- [Windows driver static analysis](WINDOWS-DRIVER-STATIC-ANALYSIS-2026-11-29.md), request helper at VA `0x114E0`, property caller at VA `0x156A4`, initialization caller at VA `0x16939`, and type-`0x11` call site at VA `0x16A9D`.
+- [Protocol status](PROTOCOL-STATUS.md).
+- [Bridge and stream control reconstruction](BRIDGE-STREAM-CONTROL-RECONSTRUCTION-2026-11-30.md).
