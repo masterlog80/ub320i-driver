@@ -7,19 +7,19 @@
 #include "../kernel/ub320i_stream.h"
 
 #define TEST_RECORD_COUNT 2u
-#define TEST_BLOCKS_PER_RECORD UB320I_TS_AES_BLOCK_COUNT
+#define TEST_BLOCKS_PER_RECORD UB320I_STREAM_AES_BLOCK_COUNT
 #define TEST_MAX_BLOCKS (TEST_RECORD_COUNT * TEST_BLOCKS_PER_RECORD)
 
 struct mock_encrypt {
-	ub320i_stream_u8 inputs[TEST_MAX_BLOCKS][UB320I_TS_AES_BLOCK_SIZE];
+	ub320i_stream_u8 inputs[TEST_MAX_BLOCKS][UB320I_STREAM_AES_BLOCK_SIZE];
 	unsigned int calls;
 	unsigned int fail_on_call;
 };
 
 static int mock_encrypt_block(
 		void *context,
-		const ub320i_stream_u8 input[UB320I_TS_AES_BLOCK_SIZE],
-		ub320i_stream_u8 output[UB320I_TS_AES_BLOCK_SIZE])
+		const ub320i_stream_u8 input[UB320I_STREAM_AES_BLOCK_SIZE],
+		ub320i_stream_u8 output[UB320I_STREAM_AES_BLOCK_SIZE])
 {
 	struct mock_encrypt *mock = context;
 	unsigned int i;
@@ -31,33 +31,33 @@ static int mock_encrypt_block(
 
 	call = mock->calls++;
 	assert(call < TEST_MAX_BLOCKS);
-	memcpy(mock->inputs[call], input, UB320I_TS_AES_BLOCK_SIZE);
+	memcpy(mock->inputs[call], input, UB320I_STREAM_AES_BLOCK_SIZE);
 
 	if (mock->fail_on_call && mock->calls == mock->fail_on_call)
 		return -EIO;
 
-	for (i = 0; i < UB320I_TS_AES_BLOCK_SIZE; i++)
+	for (i = 0; i < UB320I_STREAM_AES_BLOCK_SIZE; i++)
 		output[i] = (ub320i_stream_u8)(input[i] ^ (0xa5u + i));
 
 	return 0;
 }
 
-static void fill_records(ub320i_stream_u8 *packets, size_t length)
+static void fill_records(ub320i_stream_u8 *records, size_t length)
 {
 	size_t i;
 
 	for (i = 0; i < length; i++)
-		packets[i] = (ub320i_stream_u8)(i * 37u + 11u);
+		records[i] = (ub320i_stream_u8)(i * 37u + 11u);
 }
 
 static void assert_mock_block_output(
-		const ub320i_stream_u8 input[UB320I_TS_AES_BLOCK_SIZE],
-		const ub320i_stream_u8 output[UB320I_TS_AES_BLOCK_SIZE],
+		const ub320i_stream_u8 input[UB320I_STREAM_AES_BLOCK_SIZE],
+		const ub320i_stream_u8 output[UB320I_STREAM_AES_BLOCK_SIZE],
 		unsigned int compare_length)
 {
 	unsigned int i;
 
-	assert(compare_length <= UB320I_TS_AES_BLOCK_SIZE);
+	assert(compare_length <= UB320I_STREAM_AES_BLOCK_SIZE);
 	for (i = 0; i < compare_length; i++) {
 		const ub320i_stream_u8 expected =
 			(ub320i_stream_u8)(input[i] ^ (0xa5u + i));
@@ -94,30 +94,30 @@ static void test_layout_and_overlap_for_two_records(void)
 			      UB320I_STREAM_RECORD_HEADER_SIZE) == 0);
 
 		for (block_index = 0;
-		     block_index < UB320I_TS_AES_BLOCK_COUNT;
+		     block_index < UB320I_STREAM_AES_BLOCK_COUNT;
 		     block_index++, call++) {
 			const size_t offset = UB320I_STREAM_RECORD_HEADER_SIZE +
-				block_index * UB320I_TS_AES_BLOCK_STRIDE;
+				block_index * UB320I_STREAM_AES_BLOCK_STRIDE;
 			const ub320i_stream_u8 *recorded = mock.inputs[call];
 
 			if (block_index == 0) {
 				assert(memcmp(recorded, source_record + offset,
-					      UB320I_TS_AES_BLOCK_SIZE) == 0);
+					      UB320I_STREAM_AES_BLOCK_SIZE) == 0);
 			} else {
 				/* The overlap byte is the prior block's final output. */
 				assert(recorded[0] ==
 				       (ub320i_stream_u8)(
 					       mock.inputs[call - 1][15] ^ (0xa5u + 15u)));
 				assert(memcmp(recorded + 1, source_record + offset + 1,
-					      UB320I_TS_AES_BLOCK_SIZE - 1u) == 0);
+					      UB320I_STREAM_AES_BLOCK_SIZE - 1u) == 0);
 			}
 
 			/* The next block overwrites this block's final byte. */
 			assert_mock_block_output(
 				recorded, destination_record + offset,
-				block_index + 1u == UB320I_TS_AES_BLOCK_COUNT ?
-				UB320I_TS_AES_BLOCK_SIZE :
-				UB320I_TS_AES_BLOCK_SIZE - 1u);
+				block_index + 1u == UB320I_STREAM_AES_BLOCK_COUNT ?
+				UB320I_STREAM_AES_BLOCK_SIZE :
+				UB320I_STREAM_AES_BLOCK_SIZE - 1u);
 		}
 	}
 
