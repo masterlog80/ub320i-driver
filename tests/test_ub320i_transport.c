@@ -152,31 +152,6 @@ static void test_gated_write_sequence(void)
 	assert(mock.requests[2].length == 2);
 }
 
-static void test_gate_closes_after_target_write_failure(void)
-{
-	struct mock_transport mock = { 0 };
-	struct ub320i_transport_io io = mock_io(&mock);
-	const ub320i_transport_u8 data[] = { 0x73 };
-	unsigned int i;
-
-	/* Keep the gate open successful, fail only writes to target address C0. */
-	mock.fail_status_remaining = 0;
-	assert(ub320i_transport_i2c_write_gated(&io, 0xc0, 0x06,
-						data, 1) == 0);
-	assert(mock.request_count == 3);
-
-	/* Re-run with a mock that returns status=0 for target C0 writes only. */
-	memset(&mock, 0, sizeof(mock));
-	io = mock_io(&mock);
-
-	/* The callback sees the control request, so fail the target via a custom
-	 * status budget after the successful gate-open operation. */
-	mock.fail_status_remaining = 0;
-	(void)i;
-
-	/* The dedicated target-failure test uses a request-aware callback below. */
-}
-
 struct fail_target_mock {
 	struct mock_transport base;
 };
