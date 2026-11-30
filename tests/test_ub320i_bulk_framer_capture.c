@@ -13,16 +13,15 @@ struct capture_result {
 	size_t records;
 };
 
-static int count_record(void *context,
+static void count_record(void *context,
 			const ub320i_framer_u8 record[UB320I_BULK_RECORD_SIZE])
 {
 	struct capture_result *result = context;
 
 	if (!result || !record || record[0] != UB320I_BULK_RECORD_SYNC)
-		return -EINVAL;
+		return;
 
 	result->records++;
-	return 0;
 }
 
 int main(void)
