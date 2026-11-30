@@ -21,7 +21,6 @@
 #include <linux/slab.h>
 #include <linux/spinlock.h>
 #include <linux/usb.h>
-#include <linux/usb/anchor.h>
 #include <linux/types.h>
 
 #include "ub320i_stream_queue.h"
