@@ -132,6 +132,7 @@ static void test_null_pid_and_invalid_input(void)
 	packet_payload(p, UB320I_TS_NULL_PID, 0);
 	assert(ub320i_ts_monitor_push(&m, p, 188, &event) == 0);
 	assert(m.pid[UB320I_TS_NULL_PID].have_payload_cc == 0);
+	assert(m.stats.payload_packets == 1);
 
 	before = m;
 	p[0] = 0;
