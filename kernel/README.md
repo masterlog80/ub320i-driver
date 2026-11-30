@@ -387,6 +387,23 @@ that a random Linux session is accepted by the physical tuner. Keep
 `enable_startup=false` and the URB reader dormant until the operational path
 has been reviewed and hardware validation is explicitly scheduled.
 
+## Generic chunked bridge-table restore writer (mock-tested; dormant)
+
+`ub320i_transport_bridge_write_block()` reproduces the Windows helper at VA
+`0x15BD8`. It sends sequential request-`0x05` writes in chunks of at most
+three bytes, advances the register selector by each actual chunk length, and
+optionally skips an individual chunk only when every byte in that chunk is
+zero. It stops on the first failed control transaction without adding retries.
+
+The helper is suitable for the 65-byte channel snapshot (`0x00..0x40`)
+captured by the separate single-PID reconfiguration path. Tests check chunk
+packing, register advancement across skipped zero chunks, the non-skipping
+mode, range validation, and fail-fast behavior.
+
+**It remains an offline transport primitive.** No saved per-device table is
+available in the Linux driver, and this helper is not called from probe,
+startup, PID-list programming, or stream setup.
+
 ## 32-entry PID filter-table writer (mock-tested; dormant)
 
 `ub320i_transport_program_pid_filter_table()` implements the separate

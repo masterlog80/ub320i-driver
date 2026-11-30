@@ -219,6 +219,62 @@ ub320i_transport_channel_command(const struct ub320i_transport_io *io,
 }
 
 /*
+ * Reproduce the vendor's generic multi-register writer (VA 0x15BD8).
+ *
+ * Writes a byte range in sequential request-0x05 chunks of at most three
+ * bytes. The register selector advances by the actual chunk size. When
+ * skip_zero_chunks is nonzero, an individual all-zero chunk is omitted while
+ * the source offset and register address still advance. A failure aborts the
+ * remaining range; no retry is added.
+ */
+static inline int
+ub320i_transport_bridge_write_block(
+                const struct ub320i_transport_io *io,
+                ub320i_transport_u8 channel,
+                ub320i_transport_u8 start_reg,
+                const ub320i_transport_u8 *data,
+                ub320i_transport_u16 length,
+                int skip_zero_chunks)
+{
+        ub320i_transport_u16 offset = 0;
+
+        if (!io || !io->control_in || channel > 1u || start_reg > 0x7fu ||
+            (length && !data) ||
+            (unsigned int)start_reg + (unsigned int)length > 0x80u)
+                return -EINVAL;
+
+        while (offset < length) {
+                ub320i_transport_u16 remaining = length - offset;
+                ub320i_transport_u8 chunk_length =
+                        remaining > UB320I_BRIDGE_MAX_DATA_BYTES ?
+                        UB320I_BRIDGE_MAX_DATA_BYTES :
+                        (ub320i_transport_u8)remaining;
+                ub320i_transport_u8 reg =
+                        (ub320i_transport_u8)(start_reg + offset);
+                int all_zero = skip_zero_chunks;
+                unsigned int i;
+                int ret;
+
+                for (i = 0; i < chunk_length && all_zero; i++) {
+                        if (data[offset + i] != 0)
+                                all_zero = 0;
+                }
+
+                if (!all_zero) {
+                        ret = ub320i_transport_bridge_write_channel(
+                                io, channel, reg, data + offset,
+                                chunk_length);
+                        if (ret)
+                                return ret;
+                }
+
+                offset += chunk_length;
+        }
+
+        return 0;
+}
+
+/*
  * Program the captured 32-entry PID table (register pairs 0x00..0x3F).
  *
  * The Windows BDA path accepts up to 32 16-bit PIDs, zero-fills unused slots,
