@@ -201,6 +201,9 @@ The first 20 vendor-IN `0x13` setup packets in the capture have the following
 Each synchronous completion returns one byte `01`. The first 16 high bytes
 are bit-reversed mixed-seed bytes; the low bytes are the bit-reversed
 `index * 8` sequence. The final word `391E` is sent four more times after
-its initial sixteenth-parameter write. Subsequent `FFFF` and `00FF` values
-occur later in the capture and are not treated as part of this key-parameter
+its initial sixteenth-parameter write. The Windows call site waits 30 ms
+before the sequence and its shared request wrapper retries an individual
+parameter up to 10 times with 10 ms between failures. No retries were needed
+for these 20 captured writes. Subsequent `FFFF` and `00FF` values occur
+later in the capture and are not treated as part of this key-parameter
 sequence until their purpose is established.
