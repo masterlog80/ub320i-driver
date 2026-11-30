@@ -43,29 +43,14 @@ struct ub320i_stream_runtime {
  * and the raw 58-byte response from the captured read-only request 0x0C.
  * No URB is allocated or submitted and no device control request is sent here.
  */
+/* Bind the already-derived session to the software stream components. */
 static inline int
-ub320i_stream_runtime_init(struct ub320i_stream_runtime *runtime,
+ub320i_stream_runtime_bind(struct ub320i_stream_runtime *runtime,
                            struct usb_interface *intf,
-                           const ub320i_crypto_u8 ap_key[
-                                   UB320I_CRYPTO_AES128_KEY_SIZE],
-                           const ub320i_crypto_u8 pc_session_key[
-                                   UB320I_CRYPTO_AES128_KEY_SIZE],
-                           const ub320i_crypto_u8 device_config[
-                                   UB320I_CRYPTO_DEVICE_CONFIG_SIZE],
                            ub320i_ts_sink_record_fn consume,
                            void *consume_context)
 {
         int ret;
-
-        if (!runtime || !intf || !consume)
-                return -EINVAL;
-
-        memset(runtime, 0, sizeof(*runtime));
-        ret = ub320i_crypto_session_derive_from_config(
-                        &runtime->session, ap_key, pc_session_key,
-                        device_config);
-        if (ret)
-                return ret;
 
         ret = ub320i_ts_sink_init(&runtime->sink, consume, consume_context);
         if (ret)
@@ -95,6 +80,77 @@ err_session:
         ub320i_crypto_session_destroy(&runtime->session);
         memzero_explicit(runtime, sizeof(*runtime));
         return ret;
+}
+
+/*
+ * Prepare the software chain with explicit AP and PC/session keys plus the
+ * raw 58-byte device configuration response. No URB is allocated/submitted
+ * and no device control request is sent here.
+ */
+static inline int
+ub320i_stream_runtime_init(struct ub320i_stream_runtime *runtime,
+                           struct usb_interface *intf,
+                           const ub320i_crypto_u8 ap_key[
+                                   UB320I_CRYPTO_AES128_KEY_SIZE],
+                           const ub320i_crypto_u8 pc_session_key[
+                                   UB320I_CRYPTO_AES128_KEY_SIZE],
+                           const ub320i_crypto_u8 device_config[
+                                   UB320I_CRYPTO_DEVICE_CONFIG_SIZE],
+                           ub320i_ts_sink_record_fn consume,
+                           void *consume_context)
+{
+        int ret;
+
+        if (!runtime || !intf || !ap_key || !pc_session_key ||
+            !device_config || !consume)
+                return -EINVAL;
+
+        memset(runtime, 0, sizeof(*runtime));
+        ret = ub320i_crypto_session_derive_from_config(
+                        &runtime->session, ap_key, pc_session_key,
+                        device_config);
+        if (ret) {
+                memzero_explicit(runtime, sizeof(*runtime));
+                return ret;
+        }
+
+        return ub320i_stream_runtime_bind(runtime, intf, consume,
+                                          consume_context);
+}
+
+/*
+ * Linux-native session initializer. A fresh random 16-byte PC/session input
+ * is generated and wiped inside the crypto helper; only the derived AES
+ * context and 0x13 parameter bytes remain in the runtime. This is plausible
+ * from static code flow but has not been accepted/validated by the hardware.
+ * It sends no USB requests and submits no URBs.
+ */
+static inline int
+ub320i_stream_runtime_init_random(
+                           struct ub320i_stream_runtime *runtime,
+                           struct usb_interface *intf,
+                           const ub320i_crypto_u8 ap_key[
+                                   UB320I_CRYPTO_AES128_KEY_SIZE],
+                           const ub320i_crypto_u8 device_config[
+                                   UB320I_CRYPTO_DEVICE_CONFIG_SIZE],
+                           ub320i_ts_sink_record_fn consume,
+                           void *consume_context)
+{
+        int ret;
+
+        if (!runtime || !intf || !ap_key || !device_config || !consume)
+                return -EINVAL;
+
+        memset(runtime, 0, sizeof(*runtime));
+        ret = ub320i_crypto_session_derive_random_from_config(
+                        &runtime->session, ap_key, device_config);
+        if (ret) {
+                memzero_explicit(runtime, sizeof(*runtime));
+                return ret;
+        }
+
+        return ub320i_stream_runtime_bind(runtime, intf, consume,
+                                          consume_context);
 }
 
 /*
