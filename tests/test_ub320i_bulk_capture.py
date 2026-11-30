@@ -10,6 +10,8 @@ from __future__ import annotations
 import pathlib
 import struct
 import subprocess
+
+from ub320i_capture_crypto import validate_decrypted_capture
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -193,8 +195,15 @@ def main() -> int:
         sys.stderr.write(result.stdout.decode("utf-8", errors="replace"))
         return result.returncode
 
+    try:
+        crypto_stats = validate_decrypted_capture(raw)
+    except (AssertionError, ValueError) as exc:
+        print(f"Captured type-0x11 decrypt/TS validation failed: {exc}", file=sys.stderr)
+        return 1
+
     print(f"USBPcap payload extraction: PASS ({completions} completions, {byte_count} bytes; statuses={statuses})")
     sys.stdout.write(result.stdout.decode("utf-8", errors="replace"))
+    print(f"Captured type-0x11 decrypt/TS validation: PASS ({crypto_stats})")
     return 0
 
 
