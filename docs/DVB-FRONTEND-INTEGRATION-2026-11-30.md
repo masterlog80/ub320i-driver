@@ -12,7 +12,8 @@ provides:
   status predicate. It does not infer signal/carrier/Viterbi/sync flags.
 - `read_signal_strength` mapping the Windows driver's 0–100-scale value to
   the DVB 16-bit relative strength range.
-- A hardware-tune callback that uses a 100 ms software status-poll interval.
+- A hardware-tune callback that uses a 100 ms software status-poll interval
+  converted with `msecs_to_jiffies()` (the DVB callback delay is in jiffies).
 
 ## Why public DVB core rather than DVB-USB v2
 
