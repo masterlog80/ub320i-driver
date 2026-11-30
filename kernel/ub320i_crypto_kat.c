@@ -391,14 +391,14 @@ out_error:
 		kfree_sensitive(aes);
 	if (packet_aes)
 		kfree_sensitive(packet_aes);
-	ub320i_crypto_session_destroy(session);
-	if (session)
-		kfree_sensitive(session);
 	if (crypto_pipeline) {
 		ub320i_crypto_pipeline_destroy(crypto_pipeline);
 		kfree_sensitive(crypto_pipeline);
 	}
 	kfree_sensitive(pipeline_input);
+	ub320i_crypto_session_destroy(session);
+	if (session)
+		kfree_sensitive(session);
 	memzero_explicit(device_info, sizeof(device_info));
 	memzero_explicit(session_ciphertext, sizeof(session_ciphertext));
 	memzero_explicit(round10, sizeof(round10));
