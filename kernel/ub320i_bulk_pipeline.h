@@ -94,18 +94,20 @@ ub320i_bulk_pipeline_push(struct ub320i_bulk_pipeline *pipeline,
 }
 
 /* Signature-compatible with ub320i_bulk_urb_data_fn. */
-static inline void
+static inline int
 ub320i_bulk_pipeline_urb_data(void *context,
 			      const ub320i_pipeline_u8 *data,
 			      size_t length)
 {
 	struct ub320i_bulk_pipeline *pipeline = context;
 
-	if (pipeline)
-		(void)ub320i_bulk_pipeline_push(pipeline, data, length);
+	if (!pipeline)
+		return -EINVAL;
+	return ub320i_bulk_pipeline_push(pipeline, data, length);
 }
 
 /* Discard only an incomplete terminal fragment; never emit a short record. */
+
 static inline size_t
 ub320i_bulk_pipeline_finish(struct ub320i_bulk_pipeline *pipeline)
 {
