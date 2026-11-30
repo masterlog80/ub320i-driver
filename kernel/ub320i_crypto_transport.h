@@ -10,8 +10,6 @@
  * synchronous vendor-IN transfer and must return one status byte equal to 1.
  * This helper deliberately has no retry or delay policy.
  */
-#include <linux/errno.h>
-
 #include "ub320i_crypto.h"
 #include "ub320i_transport.h"
 
