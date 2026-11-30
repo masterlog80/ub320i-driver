@@ -74,9 +74,9 @@ The ASV5211 implementation defines a channel filter with `0x45` registers: a PID
 |---|---|---|
 | `0x03` (bits 0–1) | Enable/take the channel's TS input | `0x04 → 0x07` sets both bits |
 | `0x04` (bit 2) | Reset mode value associated with request `0x09` | Request `0x09` uses `wValue=0x0100`; register is observed as `0x04` before the input bits are enabled |
-| `0x08` (bit 3) | Channel filter run | `0x07 → 0x0F` sets the run bit after request `0x06` in the capture |
+| `0x08` (bit 3) | Channel filter run | The KWorld capture changes `0x07 → 0x0F` about 155 μs after request `0x06`; the independent PLEX implementation sets this bit before issuing its `0x06` command |
 
-This is a close match: the captured channel-zero filter-control values and ordering correspond to the independently documented TS-input, reset-mode and run bits.
+This is a close semantic match: the captured channel-zero filter-control values correspond to the independently documented TS-input, reset-mode and run bits. The activation order is not identical: KWorld sends `0x06` and then updates bit 3, whereas the inspected PLEX implementation sets bit 3 before its `0x06` command. Keep the KWorld order when eventually reconstructing the UB320-i path; do not copy the PLEX call order.
 
 ### Request `0x09`: channel-filter reset
 
@@ -99,7 +99,7 @@ The helpers at VAs `0x112A4` and `0x11304` construct vendor-IN commands `0x06` a
 
 The helper at VA `0x16268` first invokes the stream-resource allocator at VA `0x123C4` with parameters for eight entries and a `0xFA0`-byte transfer size. Only after successful allocation does it call request `0x06`. If the command fails, it invokes the matching cleanup helper at VA `0x125F0`.
 
-The supplied capture contains one request `0x06` at 17:54:11.139 JST, after the bridge-register setup sequence. This strongly supports interpreting request `0x06` as the device-side start/enable action for the prepared acquisition path.
+The supplied capture contains one request `0x06` at 17:54:11.139088 JST, after the bridge-register setup sequence. 155 microseconds later, the KWorld path reads register `0x40` as `0x07` and writes it to `0x0F`. The independent PLEX implementation performs the analogous filter-run update before its `0x06` command, so the activation order differs between products/drivers. This still strongly supports interpreting request `0x06` as the device-side start/enable action for the prepared acquisition path, but the exact KWorld order must be preserved.
 
 ### Request 0x07 precedes stream-resource cleanup
 
