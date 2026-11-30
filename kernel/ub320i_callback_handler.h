@@ -124,7 +124,6 @@ ub320i_callback_handle(
                 }
 
                 channel_state->state = 4u;
-                state = 4u;
                 result->next_state = 4u;
                 common_active_path = 1;
         } else {
