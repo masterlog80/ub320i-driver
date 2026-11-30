@@ -181,7 +181,7 @@ out_error:
 	memzero_explicit(ciphertext, sizeof(ciphertext));
 	memzero_explicit(mixed_seed, sizeof(mixed_seed));
 	memzero_explicit(high, sizeof(high));
-	pr_err("UB320-i crypto KAT: FAIL (%d)\\n", ret);
+	pr_err("UB320-i crypto KAT: FAIL (%d)\n", ret);
 	return ret;
 }
 
