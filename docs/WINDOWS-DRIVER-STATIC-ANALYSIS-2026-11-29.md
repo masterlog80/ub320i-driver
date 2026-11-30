@@ -403,3 +403,24 @@ The former `scripts/transform_ub320i_stream.py` prototype has been removed becau
 ## Safety boundary
 
 No binaries were executed and no experimental USB requests were sent. Firmware recovery and the transfer helper were analyzed entirely offline. The image hash and vendor transfer sequence are now verified; Linux-side upload and subsequent device operation remain untested. The old `0x90/0x91` prototype remains retired and must not be used.
+
+
+## Recovered BDA PID-filter property paths
+
+Static analysis of the BDA property dispatcher identifies two distinct PID-filter operations. These operations are independent of the USBPcap capture's main streaming initialization path; the supplied capture does not show the PID-list table being programmed.
+
+### PID-list operation: up to 32 PIDs
+
+The dispatcher branch at VA `0x15791` accepts an even-length PID array and calls the handler at VA `0x16C78` with a count equal to payload length divided by two. The handler requires a non-null array, a nonzero per-device context state at object offset `+0x680`, and no more than 32 entries. It copies the supplied 16-bit values into a 32-entry local array and zero-fills the unused entries. It then calls VA `0x15B50` with a count of 32.
+
+The helper at VA `0x15B50` writes each entry using request `0x05`, two data bytes, and register selectors `0x00, 0x02, 0x04, …, 0x3E`. It copies each PID's high byte first into the bridge register payload, then the low byte. It aborts on the first failed register write; no retry is performed. For nonzero channel index, the common helper sets bit 7 of the register selector. This defines a 32-slot PID table spanning register pairs `0x00..0x3F`, directly below filter control register `0x40`.
+
+The Linux helper `ub320i_transport_program_pid_filter_table()` now reproduces this 32-entry write shape with zero fill and no invented retries. Host tests verify the exact 32 request values, high-byte-first payload, zero-fill behavior, channel-one selector bit, validation and first-error abort. It remains disconnected from the probe and all production stream paths.
+
+### Single-PID reconfiguration operation
+
+A separate 8-byte property payload dispatches to VA `0x17758`. The handler masks the supplied PID to 13 bits, calculates a count-like setting from the supplied dword (capped at 40), stops the active channel and cleans up the old reader, reads a 65-byte snapshot of bridge registers `0x00..0x40`, issues a channel-filter reset, writes one PID into slot zero, updates register `0x40` to enable the TS-input and run bits, and prepares a new reader/channel acquisition path. The byte-2 and dword fields are not semantically named here.
+
+The 65-byte snapshot is channel state, not a universal table constant. A later reconfiguration helper at VA `0x15BD8` restores it in chunks of at most three bytes, with optional all-zero-chunk elision. This is a distinct BDA property/reconfiguration route; it should not be merged into the captured `0x164DC` startup order without evidence that the same property operation occurred.
+
+The original Windows helpers have object-state preconditions that are not reproduced by the Linux transport primitive. No Linux caller is added, and no USB PID writes have been tested on the physical UB320-i.

@@ -387,6 +387,28 @@ that a random Linux session is accepted by the physical tuner. Keep
 `enable_startup=false` and the URB reader dormant until the operational path
 has been reviewed and hardware validation is explicitly scheduled.
 
+## 32-entry PID filter-table writer (mock-tested; dormant)
+
+`ub320i_transport_program_pid_filter_table()` implements the separate
+Windows BDA PID-list path recovered from the archived driver. It accepts up
+to 32 16-bit entries and writes all 32 slots, zero-filling unused entries.
+Each PID is encoded high byte first in request `0x05` at register
+`2 * index`, covering register pairs `0x00..0x3F`. Channel index one uses
+the vendor's alternate register-selector bit-7 encoding; channel zero is the
+UB320-i path observed in the capture.
+
+The host tests verify all 32 addresses and payloads, high-byte-first packing,
+zero-fill writes (including a completely empty list), channel-one selector
+encoding, input validation and immediate abort on the first failed write.
+The helper adds no retry policy because the recovered `0x15B50` routine also
+stops at the first failed register write.
+
+**This is a transport primitive only.** It is not connected to a BDA property
+handler, probe, startup, or stream lifecycle. The original Windows caller has
+additional object-state preconditions; the Linux driver does not yet recreate
+that property/control flow. No PID table is sent to the tuner by this helper
+unless a future caller explicitly invokes it.
+
 ## Channel-zero filter preparation coordinator (mock-tested; dormant)
 
 `ub320i_transport_prepare_channel0_filter()` composes the captured
@@ -403,8 +425,8 @@ abort on failures at filter reset, register read/write and the final opaque
 query. The `0x1FFF` values are retained as capture-backed writes; their
 board-specific functional purpose is still unknown.
 
-**This helper has no production caller.** It does not program a PID table,
-issue request `0x12`, tune the tuner, start the channel or enable filter-run.
+**This helper has no production caller.** It does not issue request `0x12`,
+tune the tuner, start the channel or enable filter-run.
 Do not interpret the `0x0A` reply as readiness or tuner lock.
 
 ## Stream activation lifecycle coordinator (mock-tested; dormant)

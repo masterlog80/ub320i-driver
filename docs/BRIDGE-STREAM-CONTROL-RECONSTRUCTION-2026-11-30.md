@@ -47,6 +47,43 @@ For the captured device index zero, the register selector is used directly. A no
 
 The multi-register helper at VA `0x15BD8` divides larger writes into chunks of at most three bytes and advances the register selector by the actual size of the preceding chunk. It can optionally skip chunks whose bytes are all zero.
 
+### Recovered PID-list write path (separate BDA property operation)
+
+The Windows driver's property dispatcher has a separate PID-list operation
+that is not represented in the supplied successful USBPcap session. Its
+handler at VA `0x16C78` accepts a non-null array of up to 32 16-bit PID values.
+It copies the supplied entries to a 32-entry local table, zero-fills the
+remaining entries, and calls VA `0x15B50` to write **all 32** table slots.
+The helper writes each PID as two bytes, high byte first, at bridge register
+pairs `0x00/0x01`, `0x02/0x03`, …, `0x3E/0x3F`, through request `0x05`.
+It stops at the first failed write; no retry is performed by this helper.
+
+The channel index is passed to the common write helper. For channel zero the
+register selector is used directly. For channel one the original helper sets
+bit 7 of the register selector. The new Linux helper
+`ub320i_transport_program_pid_filter_table()` reproduces this bounded
+32-slot write operation through injected I/O and is covered by host tests.
+It does not mask or reinterpret the caller's 16-bit values.
+
+A distinct single-PID property operation reaches VA `0x17758` with an
+8-byte payload. That path masks its PID to 13 bits, snapshots 65 bytes
+(registers `0x00..0x40`), stops the current channel/reader, issues a
+filter-reset request, writes one PID to slot zero, updates register `0x40`,
+and prepares the reader/channel again. Its byte-2 and dword payload fields
+are not assigned meanings here. This single-PID reconfiguration path is
+separate from the 32-entry PID-list operation and from the observed
+`0x164DC` initialization/capture path.
+
+The 65-byte snapshot also explains the full-table helper call at VA
+`0x15BD8`: it can restore the saved PID/control-register image in chunks of
+up to three bytes while skipping all-zero chunks. This does not establish a
+universal Linux startup table; the image is state captured from a particular
+device/channel before reconfiguration.
+
+These BDA property handlers have additional Windows object-state
+preconditions. The standalone Linux helper is therefore deliberately not
+called from probe, startup, or the stream lifecycle coordinator.
+
 ### Observed bridge-register writes
 
 The capture contains:
