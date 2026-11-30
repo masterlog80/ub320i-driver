@@ -39,6 +39,9 @@ test_ub320i_stream_queue: test_ub320i_stream_queue.c ../kernel/ub320i_stream_que
 test_ub320i_bulk_pipeline: test_ub320i_bulk_pipeline.c ../kernel/ub320i_bulk_pipeline.h ../kernel/ub320i_bulk_framer.h
 	$(CC) $(CFLAGS) -o $@ test_ub320i_bulk_pipeline.c
 
+test_ub320i_stream_lifecycle: test_ub320i_stream_lifecycle.c ../kernel/ub320i_stream_lifecycle.h
+	$(CC) $(CFLAGS) -o $@ test_ub320i_stream_lifecycle.c
+
 test: all
 	./test_ub320i_protocol
 	./test_ub320i_transport
@@ -50,6 +53,7 @@ test: all
 	./test_ub320i_tuner
 	./test_ub320i_stream_queue
 	./test_ub320i_bulk_pipeline
+	./test_ub320i_stream_lifecycle
 	$(PYTHON) test_ub320i_bulk_capture.py
 	$(PYTHON) test_ub320i_ts.py
 
