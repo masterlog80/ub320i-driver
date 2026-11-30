@@ -11,12 +11,13 @@
 #include <linux/slab.h>
 #include <linux/usb.h>
 
+#include "ub320i_protocol.h"
+
 #define UB320I_VENDOR_ID          0x1738
 #define UB320I_BOOTLOADER_PRODUCT 0x5211
 #define UB320I_WARM_VENDOR_ID     0x1b80
 #define UB320I_WARM_PRODUCT       0xb320
 
-#define UB320I_REGISTER_READ      0x17
 #define UB320I_REGISTER_CHIP_ID   0x02
 #define UB320I_REGISTER_TIMEOUT   1000
 
@@ -112,33 +113,38 @@ static int ub320i_upload_firmware(struct usb_device *udev,
  * 0x52. Keep this as a single read-only transaction; no GPIO or write
  * operation is attempted in this stage.
  *
- * Use kmalloc memory here too: usb_control_msg() requires a DMA-capable
- * buffer, and a stack array is not a suitable general USB transfer buffer.
+ * The request builder is shared with host-side serialization tests. Using
+ * kmalloc memory is required because usb_control_msg() needs a DMA-capable
+ * data buffer; a stack array is not a suitable general USB transfer buffer.
  */
 static int ub320i_read_chip_id(struct usb_interface *intf,
 			       struct usb_device *udev)
 {
+	struct ub320i_control_request request;
 	u8 *response;
 	int ret;
 
-	response = kmalloc(3, GFP_KERNEL);
+	/* Preserves the captured 0x17 / value=2 / index=0 / length=3 request. */
+	ub320i_build_register_read_request(&request, UB320I_REGISTER_CHIP_ID, 2);
+	response = kmalloc(request.length, GFP_KERNEL);
 	if (!response) {
 		dev_err(&intf->dev, "allocating chip-ID response buffer failed\n");
 		return -ENOMEM;
 	}
 
 	ret = usb_control_msg(udev, usb_rcvctrlpipe(udev, 0),
-			      UB320I_REGISTER_READ,
+			      request.request,
 			      USB_DIR_IN | USB_TYPE_VENDOR | USB_RECIP_DEVICE,
-			      UB320I_REGISTER_CHIP_ID, 0,
-			      response, 3, UB320I_REGISTER_TIMEOUT);
+			      request.value, request.index,
+			      response, request.length, UB320I_REGISTER_TIMEOUT);
 	if (ret < 0) {
 		dev_err(&intf->dev, "chip-ID register read failed: %d\n", ret);
 		goto out;
 	}
-	if (ret != 3) {
+	if (ret != request.length) {
 		dev_err(&intf->dev,
-			"short chip-ID response: expected 3 bytes, got %d\n", ret);
+			"short chip-ID response: expected %u bytes, got %d\n",
+			request.length, ret);
 		ret = -EREMOTEIO;
 		goto out;
 	}
