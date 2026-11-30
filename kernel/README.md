@@ -156,8 +156,9 @@ input bytes.
 
 This validates the software block layout and AES invocation against the
 static reconstruction; it does **not** yet validate a real tuner stream or
-MPEG-TS contents. The transform is not integrated into the USB bulk path or
-a DVB demux.
+MPEG-TS contents. The exact Windows call-site and per-block mapping are
+recorded in [the type-0x11 packet transform reconstruction](../docs/TYPE11-PACKET-TRANSFORM-RECONSTRUCTION-2026-11-30.md).
+The transform is not integrated into the USB bulk path or a DVB demux.
 
 A separate `ub320i_crypto_kat.ko` module runs only CPU-side known-answer
 tests for AES-128, final-round-key extraction, synthetic three-key seed
