@@ -150,19 +150,27 @@ This property path:
 6. Clears a 188-byte buffer and restarts the eight-slot reader/channel path
    through VA `0x16268` (reader allocation followed by request `0x06`).
 
-The 65-byte pre-change image is retained per channel and is later passed to
-the generic VA `0x15BD8` writer in the callback/state branch at VA `0x17960`.
-That branch uses per-channel state `+0x3AC` and compares counters
-`+0x3BC`/`+0x3C0`. In state 2, if the counters differ it calls helper
-`0x1AEDC`. For channel zero this helper reads one byte through request
-`0x02` at encoded selector `0xEE`, register `0x32`, and tests whether
-`(value & 0x0A) == 0x0A`. The meaning of that bit predicate is unknown.
+The callback/state routine at VA `0x17960` uses per-channel state
+`+0x3AC`, active marker `+0x3A8`, and counters `+0x3BC`/`+0x3C0`.
+State 1 returns a bounded slice of the buffered data and then enters common
+active-channel handling. State 2 compares the counters; when they differ it
+updates the stored counter and invokes helper `0x1AEDC`. A true result returns
+state 2 with no data; a false result changes state to 4 and enters common
+active-channel handling. Other states also enter the common handling.
 
-When the predicate is false and the channel is marked active, the callback
-path stops the channel, releases the reader, issues `0x09`, restores the
-saved 65-byte image with the chunked writer, then calls `0x16268` to prepare
-a new reader and issue `0x06`. The full state/counter meaning remains
-unresolved.
+The common handling runs only when the per-channel active marker is 1. It
+sends `0x07`, releases the old reader, issues `0x09`, restores the saved
+65-byte image using `0x15BD8` (three-byte maximum chunks with zero-chunk
+elision), then calls `0x16268` to allocate a new reader and issue `0x06`.
+Successful restart clears the active markers; failures return an error.
+
+Helper `0x1AEDC` returns false for a nonzero channel. For channel zero it
+reads one byte using request `0x02`, encoded address `0xEE`, register
+`0x32`; its wrapper retries up to 10 times with 10 ms delays between failed
+attempts. It returns true only if the read succeeds and
+`(value & 0x0A) == 0x0A`. The predicate's meaning is unknown and is not
+evidence of tuner lock or reception. This callback/recovery path is separate
+from the normal main initialization order and the single-PID property handler.
 
 This path's ordering differs from the successful main initialization path:
 the single-PID property handler sets TS-input and run bits together before
