@@ -84,7 +84,7 @@ The two calls to 0x1A6C4 are separate invocations in the enclosing startup seque
 
 ### Dispatch-table registration
 
-The driver passes a KS device descriptor to KsInitializeDriver. Its KSDEVICE_DISPATCH table begins at VA 0x25930; the SetPower member is at byte offset 0x60 (the thirteenth function-pointer slot) and contains VA 0x13240.
+The driver passes a KS device descriptor to KsInitializeDriver. Its KSDEVICE_DISPATCH table begins at VA 0x24A90; the SetPower member is at byte offset 0x60 (the thirteenth function-pointer slot) and contains VA 0x13240.
 
 Microsoft's [KSDEVICE_DISPATCH documentation](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ks/ns-ks-_ksdevice_dispatch) defines the SetPower callback member, and Microsoft's [PFNKSDEVICESETPOWER callback documentation](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ks/nc-ks-pfnksdevicesetpower) documents its Device, Irp, To and From parameters. The x64 function at VA 0x13240 uses the matching argument positions: RCX=Device, RDX=Irp, R8D=To, and R9D=From. This identifies it as the AVStream SetPower callback, not a normal-startup routine.
 
@@ -135,7 +135,7 @@ The following x64 addresses are the principal disassembly anchors:
 | 0x1AD80 | Second initialization group to encoded address byte 0xC0 |
 | 0x1A5B8 | Per-operation retry wrapper (10 attempts, 10 ms interval) |
 | 0x1A8E8 | Gate-wrapped write to encoded address byte 0xC0 |
-| 0x25930 | KSDEVICE_DISPATCH table |
+| 0x24A90 | KSDEVICE_DISPATCH table |
 | 0x13240 | SetPower callback with conditional 0xFBxx masked updates |
 | 0x10D20 | Internal follow-up D2 power-IRP helper |
 
