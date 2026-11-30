@@ -133,3 +133,23 @@ The change does not alter `ub320i_fw.c`, the USB probe, startup requests,
 endpoint handling. Keep `enable_startup=false`. GPIO pin roles, electrical
 polarity and reset function remain unresolved. Do not treat a passing synthetic
 record KAT as authorization to run the reconstructed GPIO sequence.
+
+
+## Captured host-transform bypass state
+
+The Windows capture does not exercise the AES branch described above. A separate
+read-only vendor request `C0 09 00 01 00 00 01 00` (request `0x09`,
+`wValue=0x0100`, one-byte response) is issued nine times and returns `0x01`
+each time. The caller's disassembly maps a nonzero final result to extension
+marker `+0x4736A=1`. The record routine at VA `0x19AE4` checks that marker:
+exactly `1` copies the 188-byte record unchanged; any other value enters the
+twelve-block AES path. The capture therefore confirms the **copy branch**, not
+host-side AES. This request is distinct from the zero-length `0x09/wValue=1`
+command.
+
+The raw copied records retain their `0xC7` first byte. Their subsequent
+normalization/decapsulation before the Windows BDA output pin is not yet
+identified. Do not feed these copied records to the provisional MPEG-TS sink
+or register the DVB frontend based only on the host-AES transform model.
+The Linux read-only query helper is intentionally dormant and is not called
+from USB probe.
