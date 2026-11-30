@@ -3,8 +3,9 @@
 #define UB320I_TUNER_H
 
 /*
- * Host-testable reconstruction of the KWorld UB320-i ISDB-T channel
- * selector. This is an offline helper only: no probe/startup path calls it.
+ * Host-testable reconstruction of the KWorld UB320-i tuner initialization and
+ * ISDB-T channel selector. These are offline helpers only: no probe/startup
+ * path calls them.
  *
  * Frequencies are in kHz. The table and +/-1000 kHz matching tolerance come
  * from the original x86/x64 KWorld driver; tuner writes retain the vendor's
@@ -27,7 +28,6 @@ typedef uint32_t ub320i_tuner_u32;
 #define UB320I_TUNER_CHANNEL_COUNT              56u
 #define UB320I_TUNER_FREQUENCY_TOLERANCE_KHZ  1000u
 #define UB320I_TUNER_REGISTER_5_VALUE          0x70u
-#define UB320I_TUNER_ENCODED_ADDRESS            0xc0u
 
 struct ub320i_tuner_channel {
         ub320i_tuner_u8 channel;
