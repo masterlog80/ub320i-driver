@@ -123,7 +123,7 @@ ub320i_stream_aes_encrypt_block(
 }
 
 /* Kernel AES-128 wrapper for the captured type-0x11 packet transform. */
-static inline int
+static noinline int
 ub320i_stream_transform_type11_aes(
 		const struct crypto_aes_ctx *aes,
 		const ub320i_stream_u8 *source,
