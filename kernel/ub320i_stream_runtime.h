@@ -47,7 +47,7 @@ ub320i_stream_runtime_init(struct ub320i_stream_runtime *runtime,
                            const ub320i_crypto_u8 pc_session_key[
                                    UB320I_CRYPTO_AES128_KEY_SIZE],
                            const ub320i_crypto_u8 device_config[
-                                   UB320I_DEVICE_CONFIG_SIZE],
+                                   UB320I_CRYPTO_DEVICE_CONFIG_SIZE],
                            ub320i_ts_sink_record_fn consume,
                            void *consume_context)
 {
