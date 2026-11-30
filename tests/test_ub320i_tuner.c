@@ -41,7 +41,9 @@ static int mock_control_in(void *context,
                 mock->fail_open_remaining--;
                 fail = 1;
         } else if (request->request == UB320I_REQ_I2C_WRITE &&
-                   request->value == 0x05c0 &&
+                   request->value ==
+                           (((ub320i_transport_u16)mock->fail_target_register << 8) |
+                            0x00c0) &&
                    mock->fail_target_remaining) {
                 mock->fail_target_remaining--;
                 fail = 1;
