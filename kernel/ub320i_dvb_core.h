@@ -429,6 +429,65 @@ err:
 }
 
 /*
+ * Mode-aware all-PID software-demux registration. The caller must confirm
+ * full-TS output and provide the actual device type and separate stream-mode
+ * byte; the latter is not yet derived by the Linux driver. The runtime performs
+ * only the read-only capability/EEPROM probes and host-side allocation here.
+ * No stream is started until the first DVB feed.
+ */
+static inline int
+ub320i_dvb_core_register_default_software_mode(
+                                 struct ub320i_dvb_core *core,
+                                 struct usb_interface *intf,
+                                 struct device *parent,
+                                 const struct ub320i_transport_io *transport,
+                                 ub320i_transport_u8 device_type,
+                                 ub320i_transport_u8 alternate_stream_mode,
+                                 bool all_pid_output_confirmed)
+{
+        int ret;
+
+        if (!all_pid_output_confirmed)
+                return -EOPNOTSUPP;
+        if (!core || !intf || !parent || !transport ||
+            !transport->control_in || !transport->delay_ms)
+                return -EINVAL;
+
+        memset(core, 0, sizeof(*core));
+        mutex_init(&core->control_lock);
+        core->feed_start = ub320i_dvb_software_feed_start;
+        core->feed_stop = ub320i_dvb_software_feed_stop;
+        core->feed_context = &core->software_feeds;
+
+        ret = ub320i_stream_runtime_init_default_from_device_mode(
+                        &core->stream, intf, transport, device_type,
+                        alternate_stream_mode,
+                        ub320i_dvb_core_consume_ts, core);
+        if (ret)
+                goto err;
+        core->stream_initialized = true;
+
+        ret = ub320i_stream_device_init(&core->stream_device,
+                                        &core->stream, transport);
+        if (ret)
+                goto err;
+        core->stream_device_initialized = true;
+
+        ret = ub320i_dvb_software_feed_manager_init(
+                        &core->software_feeds, &core->stream_device);
+        if (ret)
+                goto err;
+
+        return ub320i_dvb_core_register_nodes(core, parent, transport);
+
+err:
+        ub320i_dvb_core_cleanup(core);
+        mutex_destroy(&core->control_lock);
+        memzero_explicit(core, sizeof(*core));
+        return ret;
+}
+
+/*
  * Release DVB nodes before the stream runtime and demux storage. dmxdev
  * teardown closes active feeds, allowing the injected stop_feed operation to
  * stop the device before the host-side URBs/workqueue are destroyed.
