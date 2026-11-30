@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "../kernel/ub320i_transport.h"
+#include "../kernel/ub320i_startup.h"
 #include "../kernel/ub320i_tuner.h"
 #include "../kernel/ub320i_callback_predicate.h"
 
@@ -23,6 +24,8 @@ struct mock_transport {
 	ub320i_transport_u8 config_response[UB320I_DEVICE_CONFIG_SIZE];
 	unsigned int config_response_override;
 	unsigned int config_short_response;
+	unsigned int parameter_fail_at;
+	unsigned int parameter_short_at;
 };
 
 static int mock_control_in(void *context,
@@ -63,6 +66,15 @@ static int mock_control_in(void *context,
 		status = 0x00;
 		if (mock->fail_status_remaining)
 			mock->fail_status_remaining--;
+	}
+
+	if (request->request == UB320I_REQ_PARAMETER_WRITE) {
+		if (mock->parameter_fail_at == mock->request_count)
+			status = 0x00;
+		response[0] = status;
+		if (mock->parameter_short_at == mock->request_count)
+			return 0;
+		return 1;
 	}
 
 	response[0] = status;
@@ -163,6 +175,87 @@ static void test_device_config_read(void)
                 assert(config[i] == 0x5a);
         assert(mock.request_count == 1);
         assert(mock.delay_count == 0);
+}
+
+static void test_parameter_initialize_matches_capture(void)
+{
+	static const ub320i_crypto_u8 captured_mixed_seed[16] = {
+		0x61, 0x8d, 0x09, 0x01, 0x34, 0xba, 0xbe, 0x02,
+		0x5e, 0x2a, 0x47, 0x49, 0x5e, 0x8c, 0xdc, 0x9c,
+	};
+	static const ub320i_u16 captured_values[20] = {
+		0x8600, 0xb110, 0x9008, 0x8018,
+		0x2c04, 0x5d14, 0x7d0c, 0x401c,
+		0x7a02, 0x5412, 0xe20a, 0x921a,
+		0x7a06, 0x3116, 0x3b0e, 0x391e,
+		0x391e, 0x391e, 0x391e, 0x391e,
+	};
+	ub320i_crypto_u8 high_bytes[UB320I_CRYPTO_PARAMETER_COUNT];
+	struct mock_transport mock = { 0 };
+	struct ub320i_transport_io io = mock_io(&mock);
+	unsigned int i;
+
+	assert(ub320i_crypto_seed_to_parameter_high_bytes(
+		       captured_mixed_seed, high_bytes) == 0);
+
+	assert(ub320i_transport_parameter_initialize(
+		       &io, high_bytes,
+		       high_bytes[UB320I_CRYPTO_PARAMETER_COUNT - 1u]) == 0);
+	assert(mock.request_count == 20);
+	assert(mock.delay_count == 1);
+	assert(mock.delay_total_ms == 30);
+	for (i = 0; i < 20; i++) {
+		assert(mock.requests[i].request == UB320I_REQ_PARAMETER_WRITE);
+		assert(mock.requests[i].value == captured_values[i]);
+		assert(mock.requests[i].index == 0);
+		assert(mock.requests[i].length == 1);
+	}
+
+	/* A transient status failure retries only that parameter. */
+	memset(&mock, 0, sizeof(mock));
+	io = mock_io(&mock);
+	mock.parameter_fail_at = 6;
+	assert(ub320i_transport_parameter_initialize(
+		       &io, high_bytes,
+		       high_bytes[UB320I_CRYPTO_PARAMETER_COUNT - 1u]) == 0);
+	assert(mock.request_count == 21);
+	assert(mock.requests[5].value == captured_values[5]);
+	assert(mock.requests[6].value == captured_values[5]);
+	assert(mock.requests[7].value == captured_values[6]);
+	assert(mock.delay_count == 2);
+	assert(mock.delay_total_ms == 40);
+
+	/* A short transfer also retries the same parameter. */
+	memset(&mock, 0, sizeof(mock));
+	io = mock_io(&mock);
+	mock.parameter_short_at = 6;
+	assert(ub320i_transport_parameter_initialize(
+		       &io, high_bytes,
+		       high_bytes[UB320I_CRYPTO_PARAMETER_COUNT - 1u]) == 0);
+	assert(mock.request_count == 21);
+	assert(mock.requests[5].value == captured_values[5]);
+	assert(mock.requests[6].value == captured_values[5]);
+	assert(mock.delay_count == 2);
+	assert(mock.delay_total_ms == 40);
+
+	/* A permanently bad status stops after the configured retry budget. */
+	memset(&mock, 0, sizeof(mock));
+	io = mock_io(&mock);
+	mock.fail_all_status = 1;
+	assert(ub320i_transport_parameter_initialize(
+		       &io, high_bytes,
+		       high_bytes[UB320I_CRYPTO_PARAMETER_COUNT - 1u]) ==
+	       -EREMOTEIO);
+	assert(mock.request_count == UB320I_RETRY_MAX_ATTEMPTS);
+	assert(mock.delay_count == UB320I_RETRY_MAX_ATTEMPTS);
+	assert(mock.delay_total_ms ==
+	       30u + (UB320I_RETRY_MAX_ATTEMPTS - 1u) *
+	       UB320I_RETRY_DELAY_MS);
+
+	memset(&mock, 0, sizeof(mock));
+	io = mock_io(&mock);
+	assert(ub320i_transport_parameter_initialize(&io, NULL, 0) == -EINVAL);
+	assert(mock.request_count == 0);
 }
 
 static void test_gpio_raw_readback(void)
@@ -439,6 +532,7 @@ int main(void)
 	test_i2c_read_retries_short_response();
 	test_secondary_startup_reuses_tuner_init_sequence();
 	test_gpio_raw_readback();
+	test_parameter_initialize_matches_capture();
 	test_device_config_read();
 	test_i2c_retry_success_on_fifth_attempt();
 	test_i2c_retry_exhaustion();
