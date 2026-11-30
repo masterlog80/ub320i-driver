@@ -122,7 +122,7 @@ static void test_i2c_read_retry_success_on_fifth_attempt(void)
         struct ub320i_transport_io io = mock_io(&mock);
         ub320i_transport_u8 value = 0xee;
 
-        assert(ub320i_transport_i2c_read(&io, 0xee, 0x32, 0,
+        assert(ub320i_transport_i2c_read_retry(&io, 0xee, 0x32, 0,
                                          &value, 1) == 0);
         assert(value == 0x32);
         assert(mock.request_count == 5);
@@ -143,7 +143,7 @@ static void test_i2c_read_retry_exhaustion_preserves_output(void)
         struct ub320i_transport_io io = mock_io(&mock);
         ub320i_transport_u8 value = 0xa5;
 
-        assert(ub320i_transport_i2c_read(&io, 0xee, 0x32, 0,
+        assert(ub320i_transport_i2c_read_retry(&io, 0xee, 0x32, 0,
                                          &value, 1) == -EREMOTEIO);
         assert(value == 0xa5);
         assert(mock.request_count == UB320I_RETRY_MAX_ATTEMPTS);
@@ -158,7 +158,7 @@ static void test_i2c_read_retries_short_response(void)
         struct ub320i_transport_io io = mock_io(&mock);
         ub320i_transport_u8 value = 0xee;
 
-        assert(ub320i_transport_i2c_read(&io, 0xee, 0x32, 0,
+        assert(ub320i_transport_i2c_read_retry(&io, 0xee, 0x32, 0,
                                          &value, 1) == 0);
         assert(value == 0x32);
         assert(mock.request_count == 2);
@@ -172,18 +172,18 @@ static void test_i2c_read_two_byte_result_and_validation(void)
         struct ub320i_transport_io io = mock_io(&mock);
         ub320i_transport_u8 data[2] = { 0xaa, 0xbb };
 
-        assert(ub320i_transport_i2c_read(&io, 0x5a, 0x09, 0,
+        assert(ub320i_transport_i2c_read_retry(&io, 0x5a, 0x09, 0,
                                          data, 2) == 0);
         assert(data[0] == 0x09);
         assert(data[1] == 0x0a);
         assert(mock.requests[0].value == 0x095a);
         assert(mock.requests[0].length == 3);
 
-        assert(ub320i_transport_i2c_read(&io, 0xee, 0x32, 0,
+        assert(ub320i_transport_i2c_read_retry(&io, 0xee, 0x32, 0,
                                          data, 0) == -EINVAL);
-        assert(ub320i_transport_i2c_read(&io, 0xee, 0x32, 0,
+        assert(ub320i_transport_i2c_read_retry(&io, 0xee, 0x32, 0,
                                          data, 3) == -EINVAL);
-        assert(ub320i_transport_i2c_read(&io, 0xee, 0x32, 0,
+        assert(ub320i_transport_i2c_read_retry(&io, 0xee, 0x32, 0,
                                          NULL, 1) == -EINVAL);
         assert(mock.request_count == 1);
 }
