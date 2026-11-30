@@ -195,9 +195,8 @@ static void test_parameter_initialize_matches_capture(void)
 	struct ub320i_transport_io io = mock_io(&mock);
 	unsigned int i;
 
-	for (i = 0; i < UB320I_CRYPTO_PARAMETER_COUNT; i++)
-		high_bytes[i] =
-			ub320i_crypto_parameter_high_byte(captured_mixed_seed[i]);
+	assert(ub320i_crypto_seed_to_parameter_high_bytes(
+		       captured_mixed_seed, high_bytes) == 0);
 
 	assert(ub320i_transport_parameter_initialize(
 		       &io, high_bytes,
