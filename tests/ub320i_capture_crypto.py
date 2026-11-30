@@ -527,7 +527,8 @@ def validate_decrypted_capture(raw):
                 "no CRC-valid PAT/PMT or valid PES headers found in decrypted stream: "
                 f"valid={len(packets)}, invalid={invalid_records}, "
                 f"pid0={len(pid0_packets)}, pid0_samples={pid0_samples}, "
-                f"top_pids={pid_counts.most_common(8)}"
+                f"pusi={len(pusi_packets)}, pusi_samples={pusi_samples}, "
+                f"pes={dict(pes_stream_ids)}, top_pids={pid_counts.most_common(8)}"
             )
     if pat_sections and pat_pids and (not pmt_sections or not pmts):
         raise AssertionError("PAT found but no CRC-valid PMT found in decrypted stream")
