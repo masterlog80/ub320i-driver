@@ -86,7 +86,9 @@ DMA-coherent transfer buffers for endpoint `0x81`. Each non-empty completion
 copies its data into a per-slot staging buffer and queues it on a dedicated
 ordered workqueue. The consumer callback therefore runs serially in
 process/workqueue context and may sleep; the corresponding URB is re-submitted
-only after that callback has finished using the staging buffer. Stop/rollback
+only after that callback has finished using the staging buffer. A negative
+callback return marks the reader failed and stops further re-submission;
+queued work skips consumption after stop or terminal failure. Stop/rollback
 first prevent re-arming, synchronously kill submitted URBs, cancel outstanding
 work, and only then release buffers.
 
@@ -102,8 +104,10 @@ pattern, and sends complete raw device records to a downstream callback in
 order. The downstream callback must consume or copy each record before
 returning because the pointer refers to the framer's internal buffer. These
 records remain encrypted/device-format records; no AES context or decrypted
-MPEG-TS output is inferred. This pipeline revision still requires target
-build and regression validation, and is not wired into probe or live streaming.
+MPEG-TS output is inferred. The adapter callback returns framing errors to the
+URB worker, which treats a negative result as terminal. This pipeline revision
+still requires target build and regression validation, and is not wired into
+probe or live streaming.
 No hardware streaming test is claimed.
 
 The 3,545,088-byte endpoint `0x81` payload contains `0xC7` at successive 188-byte boundaries except for one 16-byte discontinuity. The 16-byte block begins at raw offset 2,369,928 inside a 4096-byte completion at local offset 392. Diagnostic removal of those 16 bytes yields 18,856 candidate packets plus 144 trailing bytes. The capture's 20 capability probes (`0x02`, `wValue=0x095A`, `wIndex=0`) all return `00 11`; the driver expects status byte `01`, so the type-0x11 AES path is active. Header checks show no TEI but also 85 adaptation-field violations, no PID0/PAT, and no PES start codes. The dynamic AES context comes from a 32-byte Kernel Streaming property-ID-9 payload (two 16-byte inputs) plus device-state fields; this upper-layer property is not present in USBPcap. This is not yet a validated TS stream. See [the capture analysis](docs/USBPCAP-ANALYSIS-2026-11-29.md) and [the static driver analysis](docs/WINDOWS-DRIVER-STATIC-ANALYSIS-2026-11-29.md).
