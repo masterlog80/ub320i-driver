@@ -117,6 +117,10 @@ static void test_tuner_initialization_stops_after_failed_register(void)
 
         assert(ub320i_transport_tuner_initialize(&io) == -EREMOTEIO);
         /* Open, ten failed writes to C0:02, then close; no later registers. */
+        if (mock.request_count != 12u)
+                fprintf(stderr, "tuner init failure request_count=%u remaining=%u last_value=0x%04x\\n",
+                        mock.request_count, mock.fail_target_remaining,
+                        mock.request_count ? mock.requests[mock.request_count - 1u].value : 0);
         assert(mock.request_count == 12u);
         assert(mock.requests[0].value == 0x02ee);
         assert(mock.requests[1].value == 0x02c0);
