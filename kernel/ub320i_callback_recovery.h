@@ -121,7 +121,8 @@ ub320i_callback_recovery_decide(
 
         if (common_active_path && input->active_marker == 1u) {
                 result->restart_required = 1;
-                result->action = UB320I_CALLBACK_RESTART_CHANNEL;
+                if (!result->deliver_buffer)
+                        result->action = UB320I_CALLBACK_RESTART_CHANNEL;
         }
 
         return 0;
