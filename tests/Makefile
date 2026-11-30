@@ -51,7 +51,7 @@ test_ub320i_pid_list_property: test_ub320i_pid_list_property.c ../kernel/ub320i_
 test_ub320i_callback_recovery: test_ub320i_callback_recovery.c ../kernel/ub320i_callback_recovery.h
 	$(CC) $(CFLAGS) -o $@ test_ub320i_callback_recovery.c
 
-test_ub320i_callback_buffer: test_ub320i_callback_buffer.c ../kernel/ub320i_callback_buffer.h ../kernel/ub320i_callback_recovery.h
+test_ub320i_callback_buffer: test_ub320i_callback_buffer.c ../kernel/ub320i_callback_buffer.h ../kernel/ub320i_callback_recovery.h ../kernel/ub320i_callback_channel.h
 	$(CC) $(CFLAGS) -o $@ test_ub320i_callback_buffer.c
 
 test_ub320i_callback_channel: test_ub320i_callback_channel.c ../kernel/ub320i_callback_channel.h
