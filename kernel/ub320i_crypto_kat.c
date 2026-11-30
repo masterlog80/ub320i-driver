@@ -17,7 +17,119 @@
 #include "ub320i_crypto.h"
 #include "ub320i_crypto_session.h"
 #include "ub320i_crypto_pipeline.h"
+#include "ub320i_crypto_session_transport.h"
 #include "ub320i_stream.h"
+
+
+#define UB320I_KAT_PARAMETER_REQUEST_COUNT 20u
+
+struct ub320i_crypto_parameter_kat_mock {
+	struct ub320i_control_request requests[
+			UB320I_KAT_PARAMETER_REQUEST_COUNT];
+	unsigned int request_count;
+	unsigned int delay_count;
+	unsigned int delay_total_ms;
+	bool fail_all;
+};
+
+static int ub320i_crypto_parameter_kat_control_in(
+		void *context,
+		const struct ub320i_control_request *request,
+		u8 *response, u16 response_capacity)
+{
+	struct ub320i_crypto_parameter_kat_mock *mock = context;
+
+	if (!mock || !request || !response || response_capacity < 1u ||
+	    request->request != UB320I_REQ_PARAMETER_WRITE ||
+	    request->index != 0 || request->length != 1)
+		return -EINVAL;
+	if (mock->request_count >= ARRAY_SIZE(mock->requests))
+		return -ENOSPC;
+
+	mock->requests[mock->request_count++] = *request;
+	response[0] = mock->fail_all ? 0x00 : UB320I_I2C_STATUS_OK;
+	return 1;
+}
+
+static void ub320i_crypto_parameter_kat_delay(
+		void *context, unsigned int milliseconds)
+{
+	struct ub320i_crypto_parameter_kat_mock *mock = context;
+
+	if (!mock)
+		return;
+	mock->delay_count++;
+	mock->delay_total_ms += milliseconds;
+}
+
+/*
+ * Exercise the session -> 0x13 transport bridge using only a mock callback.
+ * No USB device is opened and the helper is not called from driver probe.
+ */
+static int ub320i_crypto_session_parameter_transport_kat(
+		const struct ub320i_crypto_session *session,
+		const u8 expected_high[UB320I_CRYPTO_PARAMETER_COUNT],
+		const u8 expected_low[UB320I_CRYPTO_PARAMETER_COUNT])
+{
+	struct ub320i_crypto_parameter_kat_mock mock = { };
+	struct ub320i_transport_io io = {
+		.context = &mock,
+		.control_in = ub320i_crypto_parameter_kat_control_in,
+		.delay_ms = ub320i_crypto_parameter_kat_delay,
+	};
+	unsigned int i;
+	int ret;
+
+	ret = ub320i_crypto_session_initialize_parameters(&io, session);
+	if (ret || mock.request_count != UB320I_KAT_PARAMETER_REQUEST_COUNT ||
+	    mock.delay_count != 1 || mock.delay_total_ms != 30)
+		return -EINVAL;
+
+	for (i = 0; i < UB320I_CRYPTO_PARAMETER_COUNT; i++) {
+		u16 expected = ((u16)expected_high[i] << 8) | expected_low[i];
+		const struct ub320i_control_request *request =
+			&mock.requests[i];
+
+		if (request->request != UB320I_REQ_PARAMETER_WRITE ||
+		    request->value != expected || request->index != 0 ||
+		    request->length != 1)
+			return -EINVAL;
+	}
+
+	for (; i < UB320I_KAT_PARAMETER_REQUEST_COUNT; i++) {
+		u16 expected = ((u16)expected_high[
+				UB320I_CRYPTO_PARAMETER_COUNT - 1u] << 8) | 0x1e;
+		const struct ub320i_control_request *request =
+			&mock.requests[i];
+
+		if (request->request != UB320I_REQ_PARAMETER_WRITE ||
+		    request->value != expected || request->index != 0 ||
+		    request->length != 1)
+			return -EINVAL;
+	}
+
+	/* A failed first word must exhaust its retries and stop the sequence. */
+	memset(&mock, 0, sizeof(mock));
+	mock.fail_all = true;
+	ret = ub320i_crypto_session_initialize_parameters(&io, session);
+	if (ret != -EREMOTEIO ||
+	    mock.request_count != UB320I_RETRY_MAX_ATTEMPTS ||
+	    mock.delay_count != UB320I_RETRY_MAX_ATTEMPTS ||
+	    mock.delay_total_ms != 30u +
+		(UB320I_RETRY_MAX_ATTEMPTS - 1u) * UB320I_RETRY_DELAY_MS)
+		return -EINVAL;
+
+	for (i = 0; i < mock.request_count; i++) {
+		if (mock.requests[i].request != UB320I_REQ_PARAMETER_WRITE ||
+		    mock.requests[i].value !=
+			    (((u16)expected_high[0] << 8) | expected_low[0]) ||
+		    mock.requests[i].index != 0 ||
+		    mock.requests[i].length != 1)
+			return -EINVAL;
+	}
+
+	return 0;
+}
 
 struct ub320i_crypto_pipeline_kat_context {
 	const u8 *expected_record;
@@ -255,6 +367,10 @@ static int __init ub320i_crypto_kat_init(void)
 		ret = -EINVAL;
 		goto out_error;
 	}
+	ret = ub320i_crypto_session_parameter_transport_kat(
+		session, expected_ub320i_high, expected_low);
+	if (ret)
+		goto out_error;
 	aes_encrypt(&session->packet_aes, session_ciphertext, session_plaintext);
 	if (memcmp(session_ciphertext, expected_session_ciphertext,
 		   sizeof(expected_session_ciphertext))) {
