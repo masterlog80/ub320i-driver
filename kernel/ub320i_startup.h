@@ -40,40 +40,6 @@ struct ub320i_startup_report {
 };
 
 /*
- * One vendor-IN I2C read. The leading response status must equal 0x01;
- * output contains only the bytes following that status.
- */
-static inline int
-ub320i_transport_i2c_read(const struct ub320i_transport_io *io,
-			  ub320i_transport_u8 address_byte,
-			  ub320i_transport_u8 reg,
-			  ub320i_transport_u16 index,
-			  ub320i_transport_u8 *data,
-			  ub320i_transport_u8 data_length)
-{
-	struct ub320i_control_request request;
-	ub320i_transport_u8 response[UB320I_I2C_MAX_WRITE_BYTES + 1u];
-	int ret;
-
-	if (!io || !io->control_in || !data || data_length == 0 ||
-	    data_length > UB320I_I2C_MAX_WRITE_BYTES)
-		return -EINVAL;
-
-	ub320i_build_i2c_read_request(&request, address_byte, reg, index,
-				      data_length);
-	ret = io->control_in(io->context, &request, response,
-			     sizeof(response));
-	if (ret < 0)
-		return ret;
-	if (ret != request.length ||
-	    !ub320i_i2c_read_response_ok(response, ret, data_length))
-		return -EREMOTEIO;
-
-	memcpy(data, response + 1, data_length);
-	return 0;
-}
-
-/*
  * Reproduce the ten-attempt capability check at VA 0x1A648 for device index
  * zero. A status mismatch is an expected, non-fatal capability result: the
  * Windows startup routine continues with the capability flag clear. Transport
