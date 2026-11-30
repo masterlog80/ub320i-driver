@@ -315,6 +315,35 @@ The expected log line is
 The module exits initialization with an error if any AES, seed or record
 vector fails.
 
+## Ephemeral type-0x11 crypto session (not connected to USB)
+
+`ub320i_crypto_session.h` contains a private kernel helper for deriving the
+captured type-0x11 mode-0 packet context and the matching dynamic
+`0x13` parameter values. It uses the documented default AP-key branch,
+the captured warm-device information block, and a fresh 16-byte value from
+the kernel CSPRNG as a per-session PC-key substitute. The temporary random
+input is wiped immediately after derivation. The retained session state
+contains only the AES schedule and the 16 dynamic parameter high bytes;
+there are no logs, sysfs/debugfs attributes, persistent files, or userspace
+interfaces for the key material.
+
+The helper rejects device IDs other than the captured warm UB320-i ID
+`1b80:b320`. Its deterministic derivation entry point supports the CPU-only
+known-answer test. The expanded `ub320i_crypto_kat.ko` now checks the
+captured device-information layout, an independently calculated synthetic
+seed/parameter vector, derived AES block output, and a smoke test of the
+CSPRNG initializer. The KAT never prints or retains the generated random
+value and requires no tuner to be attached.
+
+**This is not yet called from probe, startup, stream setup, or disconnect.**
+It does not send the `0x13` writes, start endpoint `0x81`, or decrypt live
+bulk records. The default AP key is based on the supplied
+`NsDEV.INI` value `DisableEncryption=0`; because the Windows application
+uses a relative INI path, the effective working-directory resolution remains
+a caveat. A random Linux session value is a static-code-flow-based design
+proposal, not a hardware-validated equivalent of the Windows viewer key.
+Keep `enable_startup=false` and the URB reader dormant.
+
 ## Captured bulk device-record framing
 
 The USBPcap capture contains 188-byte vendor records marked with `0xC7`.

@@ -3,7 +3,8 @@
  * CPU-only UB320-i AES/seed known-answer test module.
  *
  * This module has no USB ID table, USB calls, hardware access, or dependency
- * on the tuner being connected. It uses synthetic published test inputs only.
+ * on the tuner being connected. It uses deterministic synthetic test inputs
+ * plus a local CSPRNG smoke test; no generated session key is logged.
  */
 #include <crypto/aes.h>
 #include <linux/errno.h>
@@ -14,6 +15,7 @@
 #include <linux/string.h>
 
 #include "ub320i_crypto.h"
+#include "ub320i_crypto_session.h"
 #include "ub320i_stream.h"
 
 static int __init ub320i_crypto_kat_init(void)
@@ -58,6 +60,31 @@ static int __init ub320i_crypto_kat_init(void)
 		0x00, 0x10, 0x08, 0x18, 0x04, 0x14, 0x0c, 0x1c,
 		0x02, 0x12, 0x0a, 0x1a, 0x06, 0x16, 0x0e, 0x1e,
 	};
+	static const u8 ub320i_pc_session_key[UB320I_CRYPTO_AES128_KEY_SIZE] = {
+		0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+		0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+	};
+	static const u8 expected_ub320i_device_info[UB320I_CRYPTO_AES128_KEY_SIZE] = {
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x1b, 0x80, 0xb3, 0x20, 0xef, 0x00, 0xee, 0xfb,
+	};
+	static const u8 expected_ub320i_seed[UB320I_CRYPTO_AES128_KEY_SIZE] = {
+		0x26, 0xbb, 0xd3, 0x2f, 0xda, 0xf9, 0x5f, 0x9d,
+		0xd0, 0x5f, 0x38, 0xd7, 0x0f, 0x23, 0x4a, 0x01,
+	};
+	static const u8 expected_ub320i_high[UB320I_CRYPTO_PARAMETER_COUNT] = {
+		0x64, 0xdd, 0xcb, 0xf4, 0x5b, 0x9f, 0xfa, 0xb9,
+		0x0b, 0xfa, 0x1c, 0xeb, 0xf0, 0xc4, 0x52, 0x80,
+	};
+	static const u8 session_plaintext[UB320I_CRYPTO_AES128_KEY_SIZE] = {
+		0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+		0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+	};
+	static const u8 expected_session_ciphertext[
+			UB320I_CRYPTO_AES128_KEY_SIZE] = {
+		0x88, 0xe1, 0x6f, 0x62, 0x7f, 0x14, 0xb5, 0x09,
+		0xd5, 0x6c, 0x42, 0x68, 0xa5, 0xce, 0x9b, 0xfe,
+	};
 	static const u8 expected_record[UB320I_STREAM_RECORD_SIZE] = {
 		0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x46, 0x34, 0x9d, 0x1f, 0xe2, 0x70, 0x52, 0xc8, 0xfb,
 		0xa7, 0x6f, 0x44, 0x94, 0x7f, 0x5a, 0x90, 0xdb, 0xc3, 0x87, 0x88, 0x9c, 0x38, 0x35, 0x95, 0xc1,
@@ -76,6 +103,10 @@ static int __init ub320i_crypto_kat_init(void)
 	static u8 transformed_record[UB320I_STREAM_RECORD_SIZE];
 	struct crypto_aes_ctx *aes = NULL;
 	struct crypto_aes_ctx *packet_aes = NULL;
+	struct ub320i_crypto_session *session = NULL;
+	ub320i_crypto_u8 device_info[UB320I_CRYPTO_AES128_KEY_SIZE];
+	u8 session_ciphertext[UB320I_CRYPTO_AES128_KEY_SIZE];
+	u16 first_parameter, final_parameter, repeat_parameter;
 	u8 round10[UB320I_CRYPTO_AES128_KEY_SIZE];
 	u8 ciphertext[UB320I_CRYPTO_AES128_KEY_SIZE];
 	u8 mixed_seed[UB320I_CRYPTO_AES128_KEY_SIZE];
@@ -89,6 +120,11 @@ static int __init ub320i_crypto_kat_init(void)
 		return -ENOMEM;
 	packet_aes = kzalloc(sizeof(*packet_aes), GFP_KERNEL);
 	if (!packet_aes) {
+		ret = -ENOMEM;
+		goto out_error;
+	}
+	session = kzalloc(sizeof(*session), GFP_KERNEL);
+	if (!session) {
 		ret = -ENOMEM;
 		goto out_error;
 	}
@@ -136,6 +172,106 @@ static int __init ub320i_crypto_kat_init(void)
 	}
 
 	/*
+	 * Deterministic vector for the captured UB320-i identity block and the
+	 * documented default AP key. The PC/session key is synthetic (00..0F);
+	 * no host-specific identifier or generated runtime key is involved.
+	 */
+	ret = ub320i_crypto_build_ub320i_device_info(
+		UB320I_CRYPTO_WARM_VENDOR_ID, UB320I_CRYPTO_WARM_PRODUCT_ID,
+		device_info);
+	if (ret)
+		goto out_error;
+	if (memcmp(device_info, expected_ub320i_device_info,
+		   sizeof(expected_ub320i_device_info))) {
+		ret = -EINVAL;
+		goto out_error;
+	}
+	ret = ub320i_crypto_build_ub320i_device_info(
+		0x1738, 0x5211, device_info);
+	if (ret != -ENODEV) {
+		ret = -EINVAL;
+		goto out_error;
+	}
+	ret = ub320i_crypto_session_derive(
+		session, ub320i_crypto_default_ap_key, ub320i_pc_session_key,
+		device_info);
+	if (ret)
+		goto out_error;
+	if (memcmp(session->parameter_high, expected_ub320i_high,
+		   sizeof(expected_ub320i_high))) {
+		ret = -EINVAL;
+		goto out_error;
+	}
+	ret = ub320i_crypto_derive_mixed_seed(
+		ub320i_crypto_default_ap_key, ub320i_pc_session_key,
+		expected_ub320i_device_info, mixed_seed);
+	if (ret)
+		goto out_error;
+	if (memcmp(mixed_seed, expected_ub320i_seed,
+		   sizeof(expected_ub320i_seed))) {
+		ret = -EINVAL;
+		goto out_error;
+	}
+	ret = ub320i_crypto_session_parameter(session, 0, &first_parameter);
+	if (ret || first_parameter !=
+	    (((u16)expected_ub320i_high[0] << 8) | 0x00)) {
+		ret = -EINVAL;
+		goto out_error;
+	}
+	ret = ub320i_crypto_session_parameter(
+		session, UB320I_CRYPTO_PARAMETER_COUNT - 1u, &final_parameter);
+	if (ret)
+		goto out_error;
+	ret = ub320i_crypto_session_repeat_parameter(session, &repeat_parameter);
+	if (ret || final_parameter != repeat_parameter ||
+	    final_parameter != (((u16)expected_ub320i_high[
+			UB320I_CRYPTO_PARAMETER_COUNT - 1u] << 8) | 0x1e)) {
+		ret = -EINVAL;
+		goto out_error;
+	}
+	aes_encrypt(&session->packet_aes, session_ciphertext, session_plaintext);
+	if (memcmp(session_ciphertext, expected_session_ciphertext,
+		   sizeof(expected_session_ciphertext))) {
+		ret = -EINVAL;
+		goto out_error;
+	}
+	ub320i_crypto_session_destroy(session);
+
+	/*
+	 * Exercise the production CSPRNG initializer without a USB device.
+	 * Only derived state is checked; the generated 16-byte input is never
+	 * copied to test output, logged, or retained by the helper.
+	 */
+	ret = ub320i_crypto_session_init(
+		session, UB320I_CRYPTO_WARM_VENDOR_ID,
+		UB320I_CRYPTO_WARM_PRODUCT_ID);
+	if (ret || !session->initialized) {
+		ret = -EINVAL;
+		goto out_error;
+	}
+	for (i = 0; i < UB320I_CRYPTO_PARAMETER_COUNT; i++) {
+		ret = ub320i_crypto_session_parameter(session, i, &first_parameter);
+		if (ret || (first_parameter & 0xffu) !=
+		    ub320i_crypto_parameter_low_byte(i)) {
+			ret = -EINVAL;
+			goto out_error;
+		}
+	}
+	ret = ub320i_crypto_session_repeat_parameter(session, &repeat_parameter);
+	if (ret || (repeat_parameter & 0xffu) != 0x1e) {
+		ret = -EINVAL;
+		goto out_error;
+	}
+	aes_encrypt(&session->packet_aes, session_ciphertext, session_plaintext);
+	ub320i_crypto_session_destroy(session);
+	ret = ub320i_crypto_session_init(session, 0x1738, 0x5211);
+	if (ret != -ENODEV || session->initialized) {
+		ret = -EINVAL;
+		goto out_error;
+	}
+	ret = 0;
+
+	/*
 	 * End-to-end synthetic session-input vector: AP key + session key +
 	 * device-information block -> mixed seed -> mode-0 packet AES context.
 	 */
@@ -167,9 +303,13 @@ static int __init ub320i_crypto_kat_init(void)
 	memzero_explicit(ciphertext, sizeof(ciphertext));
 	memzero_explicit(mixed_seed, sizeof(mixed_seed));
 	memzero_explicit(high, sizeof(high));
+	memzero_explicit(device_info, sizeof(device_info));
+	memzero_explicit(session_ciphertext, sizeof(session_ciphertext));
+	ub320i_crypto_session_destroy(session);
+	kfree_sensitive(session);
 	kfree_sensitive(aes);
 	kfree_sensitive(packet_aes);
-	pr_info("UB320-i crypto KAT: PASS (AES-128, round-10, seed, 0x13 and 188-byte record transform)\n");
+	pr_info("UB320-i crypto KAT: PASS (AES-128, round-10, seed, UB320-i session, 0x13 and 188-byte record transform)\n");
 	return 0;
 
 out_error:
@@ -177,6 +317,11 @@ out_error:
 		kfree_sensitive(aes);
 	if (packet_aes)
 		kfree_sensitive(packet_aes);
+	ub320i_crypto_session_destroy(session);
+	if (session)
+		kfree_sensitive(session);
+	memzero_explicit(device_info, sizeof(device_info));
+	memzero_explicit(session_ciphertext, sizeof(session_ciphertext));
 	memzero_explicit(round10, sizeof(round10));
 	memzero_explicit(ciphertext, sizeof(ciphertext));
 	memzero_explicit(mixed_seed, sizeof(mixed_seed));
