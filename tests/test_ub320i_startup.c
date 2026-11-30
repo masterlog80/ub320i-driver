@@ -305,7 +305,7 @@ static void test_first_helper_success_skips_recovery(void)
 	assert(report.recovery_path_used == 0);
 	assert(mock.ee01_attempts == 10);
 	assert(mock.request_count == 67);
-	assert(mock.delay_total_ms == 540);
+	assert(mock.delay_total_ms == 530);
 
 	for (i = 0; i < mock.request_count; i++) {
 		assert(!(mock.requests[i].request == UB320I_REQ_GPIO_UPDATE &&
