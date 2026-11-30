@@ -95,21 +95,28 @@ The adapter and worker are compile-checked but remain disconnected from
 probe/startup/disconnect. No request `0x06`/`0x07`, filter-run change, live
 USB streaming or DVB registration is enabled by this code.
 
-The dormant `ub320i_stream_runtime.h` now composes the ordered bulk-URB
+The dormant `ub320i_stream_runtime.h` composes the ordered bulk-URB
 adapter with the type-0x11 framer/AES pipeline and validated TS sink:
 USB chunks -> ordered drain -> vendor-record framing -> AES transform ->
-188-byte TS validation/accounting -> caller-owned consumer. Runtime
-initialization requires the AP key, PC/session input, and the raw 58-byte
-status-prefixed EEPROM response read by the captured vendor-IN request 0x0C.
-The config parser extracts the three exact device-extension fields used by
-Windows; it does not infer them from USB descriptors or invent a random
-replacement.
-It allocates the host-side workqueue but sends no control requests and submits
-no URBs. Its reader-start method submits host URBs only; it does not issue the
-device-side start request. Neither method is called from probe or disconnect.
-The dormant DVB-core composition connects the TS consumer to
-`dvb_dmx_swfilter_packets()`; its adapter, frontend and demux registration
-helper is not called from probe.
+188-byte TS validation/accounting -> caller-owned consumer.
+
+Runtime initialization has three forms: a deterministic helper accepting
+explicit AP/PC keys and the 58-byte status-prefixed EEPROM response; a
+CSPRNG-backed helper accepting an AP key and EEPROM response; and a default
+device helper that reads the EEPROM and uses the recovered normal/default AP
+key with a fresh random PC/session input. The parser validates status, EEPROM
+magic and warm VID/PID before extracting the three extension fields used by
+Windows. The random input is wiped immediately after session derivation.
+
+The explicit `ub320i_stream_device_start()` operation performs the captured
+sequence: dynamic `0x13` parameters, channel-zero filter preparation, host
+reader start, request `0x06`, then filter-run enable. Stop sends `0x07`
+before stopping the host reader. Neither is called from probe or disconnect.
+The optional DVB-core software-feed registration path starts the stream on
+the first feed and stops it after the last, but is gated on an explicit
+confirmation that the device emits all PIDs; that behavior is not yet
+hardware-validated. No DVB adapter/frontend/demux registration is called
+from probe.
 
 The older `ub320i_bulk_pipeline.h` remains a separately tested raw
 record/framer adapter and is not the runtime's AES path. No live hardware
@@ -171,7 +178,7 @@ The rules grant USB-device access only. They do not create DVB nodes or enable D
 
 ## Native Linux kernel driver
 
-The out-of-tree kernel component is in [`kernel/`](kernel/README.md). It matches cold bootloader ID `1738:5211`, requests the verified `ub320i.fw`, and performs the four captured control-OUT transfers. On warm ID `1b80:b320`, it performs the captured read-only register-2 request (`0x17`). By default, the GPIO/I²C startup state machine is disabled; the module parameter `enable_startup` defaults to `false` and is read-only at module load. When explicitly enabled, the warm-device probe runs the reconstructed GPIO/capability/conditional-helper recovery segment. This path is mock-tested but not validated on physical hardware. The `0x13` dynamic parameter block is exposed separately and is not called because the per-device runtime bytes have not been reconstructed for Linux. Pure host-testable bridge/filter/stream request helpers now exist in `kernel/ub320i_bridge.h`, but they are not called from probe or startup and send no device commands. Actual bridge initialization, tuning, live bulk streaming, decryption and DVB registration remain incomplete.
+The out-of-tree kernel component is in [`kernel/`](kernel/README.md). It matches cold bootloader ID `1738:5211`, requests the verified `ub320i.fw`, and performs the four captured control-OUT transfers. On warm ID `1b80:b320`, it performs the captured read-only register-2 request (`0x17`). By default, the GPIO/I²C startup state machine is disabled; the module parameter `enable_startup` defaults to `false` and is read-only at module load. When explicitly enabled, the warm-device probe runs the reconstructed GPIO/capability/conditional-helper recovery segment. This path is mock-tested but not validated on physical hardware. The `0x13` parameters are now derived from the EEPROM fields and an ephemeral session key, and the explicit stream-lifecycle adapter can send them before filter/reader/channel activation; this adapter is not called by probe. The optional software-feed DVB registration path is gated on confirmed all-PID output and is also not called by probe. GPIO startup, tuner initialization, live bulk-stream validation, decrypted TS validation and probe-time DVB registration remain incomplete.
 
 Build and installation instructions are in [kernel/README.md](kernel/README.md). **Binding the module to a cold device starts the firmware upload immediately**; binding to a warm device performs only the read-only chip-ID request. Do not treat this bring-up module as a working DVB receiver.
 
