@@ -33,6 +33,7 @@
 #include "ub320i_callback_channel.h"
 #include "ub320i_callback_predicate.h"
 #include "ub320i_callback_executor.h"
+#include "ub320i_callback_handler.h"
 
 #define UB320I_VENDOR_ID          0x1738
 #define UB320I_BOOTLOADER_PRODUCT 0x5211
