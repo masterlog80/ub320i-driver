@@ -47,6 +47,32 @@ The helper at x64 driver VA `0x18AD0` expands three 16-byte inputs as AES-128 ke
 
 Consequently, the second half is **not an independently validated credential**, but it is cryptographically significant: changing it changes the mixed seed, packet contexts, and derived `0x13` values.
 
+## Exact mixed-seed and dynamic-parameter derivation
+
+The three AES inputs used by the vendor driver are:
+
+1. The 16-byte AP-key candidate selected by the property-ID-9 validation.
+2. The 16-byte PC key supplied by HPVR.
+3. A 16-byte device-information block, in this order: eight bytes from device context offset `+0x611`, two bytes from `+0x5E3`, two bytes from `+0x5E5`, followed by the fixed four-byte suffix `EF 00 EE FB`.
+
+For each input, the driver expands an AES-128 key and extracts its final (round 10) 16-byte round key. The mixed seed is the bytewise sum of those three round keys modulo 256:
+
+`seed[i] = AP_round10[i] + PC_round10[i] + device_round10[i] (mod 256)`.
+
+The driver then derives the type-0x11 `0x13` parameter vector directly from this seed:
+
+- The high byte for entry `i` is `bit_reverse8(seed[i])`, for 16 entries.
+- The low byte for entry `i` is `bit_reverse8(i * 8)`, for `i = 0..15`. This is the fixed sequence already represented in the existing transport helper.
+- Four final entries repeat the last high byte with low byte `0x1E`.
+
+Thus the captured high-byte vector is a consequence of the session inputs, not a device constant. It must be recomputed whenever the driver session inputs change.
+
+The type-0x11 stream transform is also now mapped at the block-layout level. The captured capability response selects mode 0. The vendor mode-0 context dispatches to its forward AES block operation. For each 188-byte transport packet, bytes 0–6 are copied unchanged; the remaining 181 bytes are processed as 12 AES blocks with a 15-byte stride. The first block consumes packet bytes 7–22. Each following block begins with the previous transformed block's final byte, followed by the next 15 raw packet bytes. This one-byte overlap chains adjacent blocks while producing a continuous 188-byte packet.
+
+Linux 6.8 provides `aes_expandkey()` and `aes_encrypt()` through `<crypto/aes.h>`. The expanded AES-128 schedule's final round key is the 16-byte region at `key_enc[40..43]`; its in-memory byte order matches the standard AES round-10 key. This permits use of the kernel AES implementation rather than a vendor-specific or home-grown AES primitive. The key mixing and byte-reversal transformations remain small, independently testable helpers.
+
+These findings define the algorithmic inputs and data layout, but do not demonstrate that the resulting output from this tuner is a valid transport stream. The device-information bytes still need to be sourced from the exact Linux-side identity/startup path, and the final stream must be checked for sync bytes, PAT/PMT, valid continuity counters and expected service PIDs.
+
 ## What this means for a native Linux driver
 
 The static control flow does not require Linux to reproduce HPVR's Windows machine fingerprint. The Windows PC key is an input to a derivation routine, not a key that the driver checks against a vendor allow-list.
