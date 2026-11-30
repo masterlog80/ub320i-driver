@@ -99,7 +99,7 @@ static void test_explicit_discontinuity_resets_expectation(void)
 	assert(ub320i_ts_monitor_push(&m, p, 188, &event) == 0);
 	assert(event == UB320I_TS_EVENT_DISCONTINUITY);
 
-	packet_payload(p, 0x130, 3);
+	packet_payload(p, 0x130, 10);
 	assert(ub320i_ts_monitor_push(&m, p, 188, &event) == 0);
 	assert(event == 0);
 	assert(m.stats.explicit_discontinuities == 1);
