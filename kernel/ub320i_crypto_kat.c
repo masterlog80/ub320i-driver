@@ -433,8 +433,6 @@ static int __init ub320i_crypto_kat_init(void)
 	kfree_sensitive(pipeline_input);
 	pipeline_input = NULL;
 	ub320i_crypto_session_destroy(session);
-
-	ub320i_crypto_session_destroy(session);
 	kfree_sensitive(session);
 	session = NULL;
 
@@ -491,8 +489,6 @@ static int __init ub320i_crypto_kat_init(void)
 	memzero_explicit(high, sizeof(high));
 	memzero_explicit(device_info, sizeof(device_info));
 	memzero_explicit(session_ciphertext, sizeof(session_ciphertext));
-	ub320i_crypto_session_destroy(session);
-	kfree_sensitive(session);
 	if (crypto_pipeline) {
 		ub320i_crypto_pipeline_destroy(crypto_pipeline);
 		kfree_sensitive(crypto_pipeline);
