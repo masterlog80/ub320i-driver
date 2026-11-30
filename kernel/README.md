@@ -62,11 +62,14 @@ sudo apt install build-essential linux-headers-$(uname -r)
 make
 ```
 
-The firmware-loader baseline passed a clean `W=1` out-of-tree build
-against the Ubuntu 24.04.5 kernel `6.8.0-151-generic`; its `vermagic`
-matched that running kernel. The current request-builder refactor must be
-rebuilt against that exact target kernel before reinstalling it. The installed
-firmware SHA-256 was
+The request-builder revision passed a clean `W=1` out-of-tree build
+against the Ubuntu 24.04.5 target kernel `6.8.0-151-generic`. Its
+`vermagic` matches the running kernel exactly. The host-side protocol tests
+also pass with `-std=c11 -Wall -Wextra -Werror -pedantic`. GCC emitted only
+a compiler executable-name warning (`gcc-13` versus
+`x86_64-linux-gnu-gcc-13`; both report GCC 13.3.0). BTF generation was
+skipped because `vmlinux` is unavailable; this did not fail the module
+build. The installed firmware SHA-256 was
 `46d0b61554f436516445a8afbc7114de434cc7d13a8bc964cb870d68c090967`.
 
 Hardware validation was completed in two stages. The DMA-safe upload path
