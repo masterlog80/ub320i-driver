@@ -54,6 +54,8 @@ The ordering is relevant, but it does not establish that `0x0A` or `0x12` is par
 
 ## Linux-driver boundary
 
+`kernel/ub320i_bridge.h` now contains an exact request builder and an injected-I/O helper for both captured shapes. The host test checks the zeroed setup fields and confirms that arbitrary response bytes are returned unchanged. This is only transport serialization and raw-byte delivery; it does not assign semantics or create a caller in the driver.
+
 The current kernel driver does not issue `0x0A` or `0x12`. Do not add either to the probe path, do not use the captured value `01` as a generic success status, and do not use either response to infer tuner lock or frontend readiness.
 
 No USB command was sent to prepare this note.
