@@ -575,6 +575,25 @@ URB, buffer-copy, lock, probe, startup, or production caller. It requires the
 owner to serialize calls and provide synchronous resource callbacks. The
 saved image remains per-channel runtime state, not a fixed startup table.
 
+## Callback handler orchestration (mock-tested; dormant)
+
+`ub320i_callback_handler.h` connects the recovered per-channel state record,
+state decision, channel-zero predicate transport, state-1 bounded buffer copy,
+and recovery executor into one injected orchestration path. It preserves the
+Windows branch order: state 1 copies/delivers before common recovery; state 2
+with equal counters returns immediately; changed counters update the consumer
+counter before predicate evaluation; a true channel-zero predicate returns
+state 2; false (including read exhaustion) transitions to state 4; nonzero
+channels take the false path without an I2C read. Other states use the common
+active-marker check.
+
+The state field is retained as a 32-bit DWORD. The owner must hold the
+per-channel lock across the call. The executor's `clear_active_markers`
+callback must clear the device-level extension flag at `+0x688` and the
+per-channel active marker. The handler also clears its channel record after
+a successful executor return. This code has no production caller and performs
+no direct USB or URB operations.
+
 ## Stream activation lifecycle coordinator (mock-tested; dormant)
 
 `ub320i_stream_lifecycle.h` coordinates the captured parameter/filter/reader
