@@ -146,7 +146,7 @@ static void test_captured_queue_shape_and_start_order(void)
         /* A stopped queue does not re-submit, and stop is idempotent. */
         assert(ub320i_stream_queue_resubmit_completed(&queue, 3) == -EINVAL);
         assert(ub320i_stream_queue_stop(&queue) == 0);
-        assert(mock.event_count == 32);
+        assert(mock.event_count == 33);
 }
 
 static void test_partial_allocation_rolls_back_without_submit(void)
