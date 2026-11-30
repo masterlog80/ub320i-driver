@@ -99,11 +99,15 @@ The dormant `ub320i_stream_runtime.h` now composes the ordered bulk-URB
 adapter with the type-0x11 framer/AES pipeline and validated TS sink:
 USB chunks -> ordered drain -> vendor-record framing -> AES transform ->
 188-byte TS validation/accounting -> caller-owned consumer. Runtime
-initialization derives an ephemeral session and allocates the host-side
-workqueue, but sends no control requests and submits no URBs. Its reader-start
-method submits host URBs only; it does not issue the device-side start request.
-Neither method is called from probe or disconnect. The consumer callback is
-ready to be adapted to DVB demux later, but no DVB frontend/demux is registered.
+initialization requires the caller to provide the AP key, PC/session input,
+and the three device-extension fields identified by the Windows disassembly;
+it does not infer them from USB descriptors or invent a random replacement.
+It allocates the host-side workqueue but sends no control requests and submits
+no URBs. Its reader-start method submits host URBs only; it does not issue the
+device-side start request. Neither method is called from probe or disconnect.
+The dormant DVB-core composition connects the TS consumer to
+`dvb_dmx_swfilter_packets()`; its adapter, frontend and demux registration
+helper is not called from probe.
 
 The older `ub320i_bulk_pipeline.h` remains a separately tested raw
 record/framer adapter and is not the runtime's AES path. No live hardware
@@ -276,7 +280,7 @@ The remaining work should be completed in evidence-backed kernel-driver stages:
 3. Resolve the demodulator-gate and tuner I²C transaction serialization for selectors 5/6/7, then implement channel tuning using the recovered 56-entry table.
 4. Determine bridge and pipe/PID configuration and preserve the observed endpoint framing and packet boundaries.
 5. Reproduce the type-0x11 AES context without exposing machine identifiers. The PC-key algorithm is known, but the Windows-derived input values, Linux key-provisioning strategy and `NsDEV.ini` AP-key selection remain open; do not use guessed replacements.
-6. Implement the hardware feed start/stop callbacks, then validate the packet transform against a live capture: TS adaptation fields, continuity counters, PAT/PMT and PES. Only then connect and register the public DVB-core adapter/demux from probe.
+6. Implement the hardware feed start/stop callbacks, then validate the packet transform against a live capture: TS adaptation fields, continuity counters, PAT/PMT and PES. Only then wire the existing public DVB-core adapter/demux composition into probe.
 
 A successful firmware upload, descriptor enumeration, frontend registration or mocked test is not proof of reception. The project is not a working DVB tuner until a valid transport stream has been captured and checked.
 
