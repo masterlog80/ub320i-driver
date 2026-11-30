@@ -25,39 +25,15 @@ typedef uint32_t ub320i_tuner_u32;
 
 #include "ub320i_transport.h"
 
-#define UB320I_TUNER_INIT_REGISTER_COUNT          8u
 #define UB320I_TUNER_CHANNEL_COUNT              56u
 #define UB320I_TUNER_FREQUENCY_TOLERANCE_KHZ  1000u
 #define UB320I_TUNER_REGISTER_5_VALUE          0x70u
-#define UB320I_TUNER_ENCODED_ADDRESS            0xc0u
 
 struct ub320i_tuner_channel {
         ub320i_tuner_u8 channel;
         ub320i_tuner_u32 center_frequency_khz;
         ub320i_tuner_u8 register_6;
         ub320i_tuner_u8 register_7;
-};
-
-struct ub320i_tuner_init_register {
-        ub320i_tuner_u8 reg;
-        ub320i_tuner_u8 value;
-};
-
-/*
- * The eight-byte initialization block written by the original driver at
- * VA 0x1AD80. The full block appears twice in the USB capture; this helper
- * models one invocation of that routine.
- */
-static const struct ub320i_tuner_init_register ub320i_tuner_init_registers[
-        UB320I_TUNER_INIT_REGISTER_COUNT] = {
-        { 0x00, 0x10 },
-        { 0x01, 0xf1 },
-        { 0x02, 0xd8 },
-        { 0x03, 0x9d },
-        { 0x04, 0x09 },
-        { 0x05, 0x70 },
-        { 0x06, 0x67 },
-        { 0x07, 0xa0 },
 };
 
 /*
@@ -124,36 +100,6 @@ static const struct ub320i_tuner_channel ub320i_tuner_channels[
         { 67, 797000, 0xae, 0x80 },
         { 68, 803000, 0xaf, 0xd0 },
 };
-
-/*
- * Perform one exact vendor tuner initialization pass (VA 0x1AD80). Each
- * register write is individually bracketed by the observed 0xEE:0x02 gate
- * transaction. This does not issue the separate bridge/demod startup
- * sequence and is not called by probe or startup.
- */
-static inline int
-ub320i_transport_tuner_initialize(const struct ub320i_transport_io *io)
-{
-        unsigned int i;
-
-        if (!io || !io->control_in)
-                return -EINVAL;
-
-        for (i = 0; i < UB320I_TUNER_INIT_REGISTER_COUNT; i++) {
-                const struct ub320i_tuner_init_register *entry =
-                        &ub320i_tuner_init_registers[i];
-                ub320i_tuner_u8 value = entry->value;
-                int ret;
-
-                ret = ub320i_transport_i2c_write_gated(
-                        io, UB320I_TUNER_ENCODED_ADDRESS,
-                        entry->reg, &value, 1);
-                if (ret)
-                        return ret;
-        }
-
-        return 0;
-}
 
 /*
  * Match the vendor frequency selector: a requested frequency must be within
