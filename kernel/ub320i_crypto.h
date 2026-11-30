@@ -100,7 +100,7 @@ ub320i_crypto_parameter_low_byte(unsigned int index)
  * implementation, key_enc is stored as little-endian words, so the byte
  * region beginning at word 40 is the 16-byte standard AES round-10 key.
  */
-static inline int
+static noinline int
 ub320i_crypto_aes128_round10_key(
 		const ub320i_crypto_u8 key[UB320I_CRYPTO_AES128_KEY_SIZE],
 		ub320i_crypto_u8 round10_key[UB320I_CRYPTO_AES128_KEY_SIZE])
