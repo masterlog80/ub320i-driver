@@ -1005,3 +1005,22 @@ the capture and exercise retry exhaustion.
 The runtime exposes an explicit wrapper for this operation, but neither the
 wrapper nor the transport helper is called by probe/startup. These requests
 change device state and remain dormant pending a controlled hardware test.
+
+
+## Experimental random Linux PC/session key
+
+The normal/default AP key is copied from the vendor DLL through
+`ub320i_crypto_copy_default_ap_key()`. The supplied `NsDEV.INI` reports
+`[Test] DisableEncryption=0`, selecting this normal AP-key branch. The
+Windows PC key is generated from local Windows identifiers, but the driver
+uses its 16-byte block as an AES derivation input and does not independently
+validate it against an allow-list.
+
+`ub320i_crypto_session_derive_random_from_config()` and
+`ub320i_stream_runtime_init_random_pc_key()` provide an explicit Linux
+alternative: one fresh CSPRNG PC key per runtime initialization. The key is
+kept on the stack, used to derive the AES context and dynamic parameters, and
+wiped; it is not logged or retained in session state. This is a plausible
+replacement, not a hardware-validated fact. These helpers are not called by
+probe, and no `0x13` parameters or endpoint URBs are activated by runtime
+initialization.
