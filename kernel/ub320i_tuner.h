@@ -177,6 +177,19 @@ ub320i_transport_tuner_set_frequency(
         if (io->delay_ms)
                 io->delay_ms(io->context, 30);
 
+        /*
+         * The Windows routine applies the new tuner divider by writing
+         * 0x02 to EE:01 after the 30-ms settling delay.
+         */
+        {
+                ub320i_tuner_u8 apply = 0x02;
+
+                ret = ub320i_transport_i2c_write(
+                        io, UB320I_REQ_I2C_WRITE, 0xee, 0x01, &apply, 1);
+                if (ret)
+                        return ret;
+        }
+
         if (selected_channel)
                 *selected_channel = channel->channel;
         return 0;

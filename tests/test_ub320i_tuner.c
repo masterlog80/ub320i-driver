@@ -13,6 +13,7 @@ struct mock_tuner {
         unsigned int request_count;
         unsigned int fail_target_remaining;
         ub320i_transport_u8 fail_target_register;
+        unsigned int fail_apply_remaining;
         unsigned int fail_open_remaining;
         unsigned int delay_calls;
         unsigned int delay_total_ms;
@@ -46,6 +47,11 @@ static int mock_control_in(void *context,
                             0x00c0) &&
                    mock->fail_target_remaining) {
                 mock->fail_target_remaining--;
+                fail = 1;
+        } else if (request->request == UB320I_REQ_I2C_WRITE &&
+                   request->value == 0x01ee &&
+                   mock->fail_apply_remaining) {
+                mock->fail_apply_remaining--;
                 fail = 1;
         }
 
@@ -191,7 +197,7 @@ static void test_channel_22_programming_sequence(void)
         assert(ub320i_transport_tuner_set_frequency(
                        &io, 527000u, &selected_channel) == 0);
         assert(selected_channel == 22);
-        assert(mock.request_count == 9);
+        assert(mock.request_count == 10);
 
         /* Each selector write is gate-open, target write, gate-close. */
         assert(mock.requests[0].request == UB320I_REQ_I2C_WRITE_NO_STOP);
@@ -224,9 +230,36 @@ static void test_channel_22_programming_sequence(void)
         assert(mock.requests[8].value == 0x02ee);
         assert(mock.requests[8].index == 0x0000);
 
+        /* Apply the new divider with the ungated EE:01=02 write. */
+        assert(mock.requests[9].request == UB320I_REQ_I2C_WRITE);
+        assert(mock.requests[9].value == 0x01ee);
+        assert(mock.requests[9].index == 0x0002);
+        assert(mock.requests[9].length == 2);
+
         assert(mock.delay_calls == 1);
         assert(mock.delay_total_ms == 30);
         assert(mock.last_delay_ms == 30);
+}
+
+static void test_apply_write_failure_preserves_selected_channel(void)
+{
+        struct mock_tuner mock = {
+                .fail_apply_remaining = UB320I_RETRY_MAX_ATTEMPTS,
+        };
+        struct ub320i_transport_io io = mock_io(&mock);
+        ub320i_tuner_u8 selected_channel = 0xa5;
+
+        assert(ub320i_transport_tuner_set_frequency(
+                       &io, 527000u, &selected_channel) == -EREMOTEIO);
+        assert(selected_channel == 0xa5);
+        assert(mock.request_count == 9u + UB320I_RETRY_MAX_ATTEMPTS);
+        assert(mock.requests[9].value == 0x01ee);
+        assert(mock.requests[9].index == 0x0002);
+        assert(mock.requests[mock.request_count - 1u].value == 0x01ee);
+        assert(mock.delay_calls == UB320I_RETRY_MAX_ATTEMPTS);
+        assert(mock.delay_total_ms ==
+               30u + (UB320I_RETRY_MAX_ATTEMPTS - 1u) *
+                     UB320I_RETRY_DELAY_MS);
 }
 
 static void test_invalid_frequency_sends_no_requests(void)
@@ -294,6 +327,7 @@ int main(void)
         test_table_and_frequency_matching();
         test_out_of_range_and_invalid_arguments();
         test_channel_22_programming_sequence();
+        test_apply_write_failure_preserves_selected_channel();
         test_invalid_frequency_sends_no_requests();
         test_gate_closes_after_target_write_failure();
         test_gate_open_failure_does_not_write_or_close();
