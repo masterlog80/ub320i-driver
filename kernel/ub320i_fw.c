@@ -22,6 +22,7 @@
 #include "ub320i_frontend_status.h"
 #include "ub320i_stream_runtime.h"
 #include "ub320i_dvb_frontend.h"
+#include "ub320i_dvb_core.h"
 #include "ub320i_stream_queue.h"
 #include "ub320i_bulk_urb.h"
 #include "ub320i_bulk_pipeline.h"
