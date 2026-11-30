@@ -106,6 +106,13 @@ ub320i_dvb_core_cleanup(struct ub320i_dvb_core *core)
         if (core->dmxdev_initialized) {
                 dvb_dmxdev_release(&core->dmxdev);
                 core->dmxdev_initialized = false;
+        } else if (core->demux_initialized && core->demux.users > 0) {
+                /*
+                 * Linux 6.8 dvb_dmxdev_init() opens the demux before
+                 * allocating/registering its devices. Its later failure
+                 * paths do not close that initial open.
+                 */
+                core->demux.dmx.close(&core->demux.dmx);
         }
 
         if (core->stream_initialized) {
