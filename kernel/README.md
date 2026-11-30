@@ -107,6 +107,15 @@ request is kept separate; no cross-model register snapshot/restore behavior
 is assumed. The UB320-i's captured `0x1FFF` values for registers `0x41`
 and `0x43` are not assigned a PLEX-specific purpose.
 
+The host regression suite also checks the captured filter-preparation
+success-path ordering: request `0x09` for channel 0/mode 1; read/modify/write
+register `0x40` to enable TS input; write `1F FF` to each of `0x41` and
+`0x43`; then issue the opaque `0x0A` query and retain its raw response. This
+is an in-test call sequence, not a new production initializer. The exact
+retry count/loop around the two `0x1FFF` filter-word writes remains unresolved,
+so no retry behavior is invented here and the captured word purpose remains
+unassigned.
+
 These helpers are not called from probe, startup, or disconnect paths. They
 do not send USB commands by themselves, do not configure PID tables, and do
 not start a stream. In particular, the KWorld startup ordering must be
