@@ -13,7 +13,8 @@
  * The completion callback copies each non-empty transfer into a per-slot
  * staging buffer and queues work. The data callback therefore runs in
  * workqueue/process context and may sleep, but must not retain its staging
- * buffer after returning or synchronously call stop/destroy.
+ * buffer after returning or synchronously call stop/destroy. A negative
+ * callback result marks the reader failed and prevents further resubmission.
  */
 #ifdef __KERNEL__
 #include <linux/errno.h>
@@ -26,9 +27,10 @@
 
 #include "ub320i_stream_queue.h"
 
-typedef void (*ub320i_bulk_urb_data_fn)(void *context,
-                                        const u8 *data,
-                                        size_t length);
+/* Return 0 to continue streaming, or a negative errno to stop the reader. */
+typedef int (*ub320i_bulk_urb_data_fn)(void *context,
+                                      const u8 *data,
+                                      size_t length);
 
 struct ub320i_bulk_urb;
 
@@ -141,15 +143,25 @@ static inline void ub320i_bulk_urb_worker(struct work_struct *work)
                 container_of(work, struct ub320i_bulk_urb_slot, work);
         struct ub320i_bulk_urb *stream = slot->owner;
         unsigned long flags;
+        bool process;
+        int ret = 0;
 
-        if (slot->work_length && stream->data)
-                stream->data(stream->data_context, slot->work_buffer,
-                             slot->work_length);
+        spin_lock_irqsave(&stream->state_lock, flags);
+        process = !stream->stopping && !stream->failed;
+        spin_unlock_irqrestore(&stream->state_lock, flags);
+
+        if (process && slot->work_length && stream->data)
+                ret = stream->data(stream->data_context, slot->work_buffer,
+                                   slot->work_length);
         slot->work_length = 0;
 
         spin_lock_irqsave(&stream->state_lock, flags);
-        if (!stream->stopping && !stream->failed)
+        if (ret) {
+                stream->failed = true;
+                stream->last_status = ret;
+        } else if (!stream->stopping && !stream->failed) {
                 ub320i_bulk_urb_submit_locked(stream, slot, GFP_ATOMIC);
+        }
         spin_unlock_irqrestore(&stream->state_lock, flags);
 }
 

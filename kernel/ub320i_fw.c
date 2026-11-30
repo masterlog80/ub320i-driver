@@ -21,6 +21,7 @@
 #include "ub320i_tuner.h"
 #include "ub320i_stream_queue.h"
 #include "ub320i_bulk_urb.h"
+#include "ub320i_bulk_pipeline.h"
 
 #define UB320I_VENDOR_ID          0x1738
 #define UB320I_BOOTLOADER_PRODUCT 0x5211
