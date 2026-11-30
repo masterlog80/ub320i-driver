@@ -406,11 +406,15 @@ caller's output buffer.
 
 The dormant `ub320i_stream_runtime_init()` retains its deterministic
 AP/PC-key form for tests and controlled callers. The additional
-`ub320i_stream_runtime_init_random()` accepts the AP key and raw 58-byte
-configuration response, then derives the session with a fresh ephemeral
-random PC/session input. The CPU-only KAT exercises that random derivation
-without logging or retaining the random input. Neither path has been
-validated against a live device.
+`ub320i_stream_runtime_init_random()` accepts an AP key and raw 58-byte
+configuration response. `ub320i_stream_runtime_init_default_from_device()`
+is the convenience path: it issues the one-shot read-only `0x0C` request,
+uses the normal/default AP key recovered from `NsDev2.dll`, and derives the
+session with a fresh ephemeral random PC/session input. The supplied
+`NsDEV.INI` reports `DisableEncryption=0`; its effective lookup remains
+subject to the application's unconfirmed working directory. The CPU-only KAT
+checks the default key and random derivation without logging or retaining the
+random input. None of these paths has been validated against a live device.
 
 The config-read helper and runtime remain disconnected from probe. No
 `0x0C` request, `0x13` write, GPIO operation, endpoint `0x81` submission,
