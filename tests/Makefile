@@ -108,7 +108,8 @@ test: all
 	./test_ub320i_ts_packet
 	./test_ub320i_ts_monitor
 	./test_ub320i_ts_sink
-	./test_ub320i_feed_manager test_ub320i_stream_mode
+	./test_ub320i_feed_manager
+	./test_ub320i_stream_mode
 	$(PYTHON) test_ub320i_bulk_capture.py
 	$(PYTHON) test_ub320i_ts.py
 
