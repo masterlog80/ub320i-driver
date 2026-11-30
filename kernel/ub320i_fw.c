@@ -289,27 +289,25 @@ static int ub320i_read_chip_id(struct usb_interface *intf,
 		 "register 0x%02x response: status=%02x, id=%02x%02x\n",
 		 UB320I_REGISTER_CHIP_ID, response[0], response[1], response[2]);
 
-	if (response[1] == 0x11 && response[2] == 0x52) {
-		if (device_type)
-			*device_type = 0x11;
-		dev_info(&intf->dev,
-			 "ASV5211 device type 0x11 detected\n");
-		ret = 0;
+	ret = ub320i_parse_chip_id_response(response, request.length,
+					   device_type);
+	if (ret == -EREMOTEIO) {
+		dev_err(&intf->dev,
+			"chip-ID response has invalid status byte %02x\n",
+			response[0]);
 		goto out;
 	}
-	if (response[1] == 0x16 && response[2] == 0x52) {
-		if (device_type)
-			*device_type = 0x16;
-		dev_info(&intf->dev,
-			 "ASV5211 device type 0x16 detected\n");
-		ret = 0;
+	if (ret == -ENODEV) {
+		dev_err(&intf->dev,
+			"unrecognized chip-ID response %02x %02x\n",
+			response[1], response[2]);
 		goto out;
 	}
+	if (ret)
+		goto out;
 
-	dev_err(&intf->dev,
-		"unrecognized chip-ID response %02x %02x\n",
-		response[1], response[2]);
-	ret = -ENODEV;
+	dev_info(&intf->dev, "ASV5211 device type 0x%02x detected\n",
+		 *device_type);
 
 out:
 	kfree(response);

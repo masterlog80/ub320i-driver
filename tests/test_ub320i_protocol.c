@@ -145,6 +145,35 @@ static void test_i2c_write_status_prefix(void)
 	assert(!ub320i_i2c_write_response_ok(good, sizeof(good), 0));
 }
 
+static void test_chip_id_response_validation(void)
+{
+        const ub320i_u8 type11[] = { 0x01, 0x11, 0x52 };
+        const ub320i_u8 type16[] = { 0x01, 0x16, 0x52 };
+        const ub320i_u8 bad_status[] = { 0x00, 0x11, 0x52 };
+        const ub320i_u8 unknown_type[] = { 0x01, 0x12, 0x52 };
+        const ub320i_u8 wrong_vendor[] = { 0x01, 0x11, 0x53 };
+        ub320i_u8 device_type = 0xff;
+
+        assert(ub320i_parse_chip_id_response(type11, sizeof(type11),
+                                              &device_type) == 0);
+        assert(device_type == 0x11);
+        assert(ub320i_parse_chip_id_response(type16, sizeof(type16),
+                                              &device_type) == 0);
+        assert(device_type == 0x16);
+        assert(ub320i_parse_chip_id_response(bad_status, sizeof(bad_status),
+                                              &device_type) == -EREMOTEIO);
+        assert(device_type == 0);
+        assert(ub320i_parse_chip_id_response(unknown_type, sizeof(unknown_type),
+                                              &device_type) == -ENODEV);
+        assert(ub320i_parse_chip_id_response(wrong_vendor, sizeof(wrong_vendor),
+                                              &device_type) == -ENODEV);
+        assert(ub320i_parse_chip_id_response(type11, 2, &device_type) == -EINVAL);
+        assert(ub320i_parse_chip_id_response(NULL, sizeof(type11),
+                                              &device_type) == -EINVAL);
+        assert(ub320i_parse_chip_id_response(type11, sizeof(type11),
+                                              NULL) == -EINVAL);
+}
+
 int main(void)
 {
 	test_gpio_encoding();
@@ -158,6 +187,7 @@ int main(void)
 	test_gate_open_no_stop_request();
 	test_invalid_i2c_lengths_and_request();
 	test_i2c_write_status_prefix();
+	test_chip_id_response_validation();
 
 	printf("UB320-i protocol tests: PASS\n");
 	printf("retry policy constants: %u attempts, %u ms interval\n",
