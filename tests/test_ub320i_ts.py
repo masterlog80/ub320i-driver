@@ -57,7 +57,7 @@ class TransportStreamValidatorTests(unittest.TestCase):
         data = b"".join([
             packet(0x0000, 0, b"\x00" + pat, pusi=True),
             packet(0x0100, 0, b"\x00" + pmt, pusi=True),
-            packet(0x0101, 0, b"\x00\x00\x01\xE0\x00\x08\x80\x00\x00"),
+            packet(0x0101, 0, b"\x00\x00\x01\xE0\x00\x08\x80\x00\x00", pusi=True),
         ])
         result = inspect_transport_stream(data)
         self.assertEqual(result["packets"], 3)
