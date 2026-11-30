@@ -508,6 +508,13 @@ transport-backed `ub320i_transport_callback_predicate()` now performs the
 channel-zero request-`0x02` read at encoded address `0xEE`, register `0x32`,
 using the ten-attempt/10-ms retry helper, then applies the pure mask test.
 It returns false for nonzero channels and has no production caller.
+`ub320i_callback_buffer.h` now provides a bounds-checked copy helper for the
+state-1 source slice and exact four-byte overlay. It requires destination
+capacity of at least `max(copied_length, 5)`, sufficient source capacity, and
+non-overlapping source/destination buffers. Host tests verify that failed
+bounds checks leave both destination and returned length unchanged. This
+helper is also dormant and has no live callback caller.
+
 `ub320i_callback_executor.h` now models the subsequent active-channel
 recovery sequence through injected synchronous callbacks:
 
