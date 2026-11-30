@@ -37,10 +37,10 @@ responses `11 52` and `16 52`; any other two-byte response is rejected.
 
 The shared pure builder in `ub320i_protocol.h` describes vendor-IN setup
 fields without performing USB I/O. The active chip-ID probe uses its
-`0x17` register-read builder. The same header also contains builders for the
-captured `0x08` GPIO masked-update shape and the reconstructed `0x03` and
-`0x14` I2C-write-shaped requests. Those operational builders are **not**
-called by the kernel module yet.
+`0x17` register-read builder. The dormant transport helpers call the shared
+builders for the captured `0x08` GPIO masked-update shape and reconstructed
+`0x03` / `0x14` I2C-write-shaped requests. None of the operational helpers is
+called by USB `.probe`.
 
 Run the host-side serialization tests from the repository root:
 
@@ -115,10 +115,12 @@ sudo apt install build-essential linux-headers-$(uname -r)
 make
 ```
 
-The request-builder revision passed a clean `W=1` out-of-tree build
-against the Ubuntu 24.04.5 target kernel `6.8.0-151-generic`. Its
-`vermagic` matches the running kernel exactly. The host-side protocol tests
-also pass with `-std=c11 -Wall -Wextra -Werror -pedantic`. GCC emitted only
+The request-builder and operational-transport revisions passed clean `W=1`
+out-of-tree builds against the Ubuntu 24.04.5 target kernel
+`6.8.0-151-generic`. Their `vermagic` matches the running kernel exactly.
+The protocol and transport host tests pass with
+`-std=c11 -Wall -Wextra -Werror -pedantic`. The newly added secondary-startup
+helper test is pending validation on the target VM. GCC emitted only
 a compiler executable-name warning (`gcc-13` versus
 `x86_64-linux-gnu-gcc-13`; both report GCC 13.3.0). BTF generation was
 skipped because `vmlinux` is unavailable; this did not fail the module
