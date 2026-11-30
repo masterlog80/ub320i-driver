@@ -6,7 +6,8 @@
  * End-to-end dormant host-side stream chain:
  *
  * bulk-IN URBs -> submission-ordered process-context drain -> type-0x11
- * framer/mode-selected copy-or-AES transform -> 188-byte TS validator/monitor -> caller consumer.
+ * framer/mode-selected copy-or-AES transform -> 188-byte TS validator/monitor
+ * -> caller consumer.
  *
  * The optional lifecycle adapter at the end composes the captured type-0x11
  * activation order through injected transport callbacks. Neither runtime nor
@@ -41,7 +42,8 @@ struct ub320i_stream_runtime {
 };
 
 /*
- * Bind the selected packet mode and optional AES session to the software stream components.
+ * Bind the selected packet mode and optional AES session to the software
+ * stream components.
  * This allocates host resources only; it sends no device control request and
  * submits no URB.
  */
@@ -200,7 +202,7 @@ ub320i_stream_runtime_init_default_from_device_mode(
                            void *consume_context)
 {
         struct ub320i_startup_report report = { 0 };
-        ub320i_crypto_u8 device_config[UB320I_CRYPTO_DEVICE_CONFIG_SIZE];
+        ub320i_crypto_u8 device_config[UB320I_CRYPTO_DEVICE_CONFIG_SIZE] = { 0 };
         enum ub320i_stream_transform_mode mode;
         int ret;
 
@@ -240,9 +242,11 @@ ub320i_stream_runtime_init_default_from_device_mode(
 }
 
 /*
- * Convenience initializer for the normal/default application AP-key branch.
- * It performs only the captured read-only 0x0C configuration request, derives
- * a fresh random PC/session input, and prepares the host-side software chain.
+ * Explicit AES-path convenience initializer for the normal/default AP-key
+ * branch. Unlike the mode-aware initializer above, this does not probe the
+ * capability branch; use it only when AES mode is already established. It
+ * performs the read-only 0x0C configuration request and derives a fresh
+ * random PC/session input.
  * It does not send 0x13, initialize GPIO, submit URBs, or start the channel.
  */
 static inline int
