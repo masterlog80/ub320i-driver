@@ -40,8 +40,10 @@ struct ub320i_pid_list_property {
  *
  * The output is a fixed 32-entry table with unused slots zero-filled. A
  * non-NULL payload is required even for a zero-length list, matching the
- * recovered handler's non-NULL array precondition. The separate Windows
- * parent-context check at extension/object offset +0x680 is not represented.
+ * recovered handler's non-NULL array precondition. The Windows handler also
+ * has two independent device-context conditions that this parser does not
+ * model: the dword at +0x680 must be nonzero, and the dword at +0x684 controls
+ * whether the table writer is bypassed (value 1 bypasses it).
  *
  * Validation failures leave the caller's output structure unchanged.
  */
