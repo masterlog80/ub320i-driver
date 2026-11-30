@@ -200,7 +200,7 @@ static void test_state_one_delivers_before_recovery(void)
 
         assert(ub320i_callback_handle(
                 &state, 0, 64, destination, sizeof(destination),
-                &copied_length, &io, &executor, 0x2a, &result) == 0);
+                &copied_length, &io, &executor, 0x2a, 1u, &result) == 0);
         assert(result.next_state == 1);
         assert(result.copied_length == 35);
         assert(result.recovery_attempted == 1);
@@ -234,7 +234,7 @@ static void test_state_two_equal_counters_skips_all_work(void)
         init_executor(&executor, &mock, 0);
 
         assert(ub320i_callback_handle(&state, 0, 0, NULL, 0, NULL,
-                                      &io, &executor, 0x2a, &result) == 0);
+                                      &io, &executor, 0x2a, 1u, &result) == 0);
         assert(result.next_state == 2);
         assert(result.recovery_attempted == 0);
         assert(mock.read_count == 0);
@@ -258,7 +258,7 @@ static void test_state_two_true_predicate_returns_without_recovery(void)
         init_executor(&executor, &mock, 0);
 
         assert(ub320i_callback_handle(&state, 0, 0, NULL, 0, NULL,
-                                      &io, &executor, 0x2a, &result) == 0);
+                                      &io, &executor, 0x2a, 1u, &result) == 0);
         assert(state.consumer_counter == 9);
         assert(state.state == 2);
         assert(result.predicate_queried == 1);
@@ -285,7 +285,7 @@ static void test_state_two_false_predicate_sets_state_four_and_recovers(void)
         init_executor(&executor, &mock, 0);
 
         assert(ub320i_callback_handle(&state, 0, 0, NULL, 0, NULL,
-                                      &io, &executor, 0x2a, &result) == 0);
+                                      &io, &executor, 0x2a, 1u, &result) == 0);
         assert(state.consumer_counter == 12);
         assert(state.state == 4);
         assert(result.next_state == 4);
@@ -313,7 +313,7 @@ static void test_nonzero_channel_false_predicate_has_no_i2c_read(void)
         init_executor(&executor, &mock, 1);
 
         assert(ub320i_callback_handle(&state, 1, 0, NULL, 0, NULL,
-                                      &io, &executor, 0x2a, &result) == 0);
+                                      &io, &executor, 0x2a, 1u, &result) == 0);
         assert(state.consumer_counter == 3);
         assert(state.state == 4);
         assert(result.predicate_queried == 0);
@@ -335,7 +335,7 @@ static void test_other_state_uses_common_active_check(void)
         state.active_marker = 0;
 
         assert(ub320i_callback_handle(&state, 0, 0, NULL, 0, NULL,
-                                      &io, NULL, 0x2a, &result) == 0);
+                                      &io, NULL, 0x2a, 1u, &result) == 0);
         assert(result.next_state == 7);
         assert(result.recovery_attempted == 0);
         assert(mock.event_count == 0);
@@ -343,7 +343,7 @@ static void test_other_state_uses_common_active_check(void)
         state.active_marker = 1;
         init_executor(&executor, &mock, 0);
         assert(ub320i_callback_handle(&state, 0, 0, NULL, 0, NULL,
-                                      &io, &executor, 0x2a, &result) == 0);
+                                      &io, &executor, 0x2a, 1u, &result) == 0);
         assert(result.recovery_completed == 1);
         assert_recovery_events(&mock);
 }
@@ -360,7 +360,7 @@ static void test_non_one_active_marker_does_not_restart(void)
         state.active_marker = 2;
 
         assert(ub320i_callback_handle(&state, 0, 0, NULL, 0, NULL,
-                                      &io, NULL, 0x2a, &result) == 0);
+                                      &io, NULL, 0x2a, 1u, &result) == 0);
         assert(result.next_state == 7);
         assert(result.recovery_attempted == 0);
         assert(mock.event_count == 0);
@@ -383,7 +383,7 @@ static void test_predicate_read_exhaustion_takes_false_path(void)
         init_executor(&executor, &mock, 0);
 
         assert(ub320i_callback_handle(&state, 0, 0, NULL, 0, NULL,
-                                      &io, &executor, 0x2a, &result) == 0);
+                                      &io, &executor, 0x2a, 1u, &result) == 0);
         assert(result.predicate_queried == 1);
         assert(result.predicate_value == 0);
         assert(state.state == 4);
@@ -412,12 +412,34 @@ static void test_state_one_copy_capacity_failure_does_not_recover(void)
 
         assert(ub320i_callback_handle(
                 &state, 0, 64, destination, sizeof(destination),
-                &copied_length, &io, &executor, 0x2a, &result) == -EMSGSIZE);
+                &copied_length, &io, &executor, 0x2a, 1u, &result) == -EMSGSIZE);
         assert(copied_length == 0x1234);
         assert(mock.event_count == 0);
         assert(state.active_marker == 1);
 }
 
+static void test_invalid_snapshot_blocks_recovery(void)
+{
+        struct handler_mock mock = { 0 };
+        struct ub320i_callback_channel_state state;
+        struct ub320i_callback_executor executor;
+        struct ub320i_callback_handler_result result;
+        struct ub320i_transport_io io = mock_transport(&mock);
+
+        init_channel(&state, &mock, 0);
+        state.state = 7;
+        state.active_marker = 1;
+        init_executor(&executor, &mock, 0);
+
+        assert(ub320i_callback_handle(&state, 0, 0, NULL, 0, NULL,
+                                      &io, &executor, 0x2a, 0u,
+                                      &result) == -ENODATA);
+        assert(result.recovery_attempted == 0);
+        assert(state.active_marker == 1);
+        assert(executor.state == UB320I_CALLBACK_EXECUTOR_IDLE);
+        assert(mock.event_count == 0);
+}
+ 
 int main(void)
 {
         test_state_one_delivers_before_recovery();
@@ -429,6 +451,7 @@ int main(void)
         test_non_one_active_marker_does_not_restart();
         test_predicate_read_exhaustion_takes_false_path();
         test_state_one_copy_capacity_failure_does_not_recover();
+        test_invalid_snapshot_blocks_recovery();
 
         puts("UB320-i callback handler orchestration tests: PASS");
         return 0;
