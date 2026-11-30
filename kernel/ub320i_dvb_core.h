@@ -29,12 +29,104 @@
 typedef int (*ub320i_dvb_feed_operation_fn)(
         void *context, struct dvb_demux_feed *feed);
 
+#define UB320I_DVB_SOFTWARE_FEED_COUNT 32u
+
+/*
+ * Optional all-PID software-demux feed manager. It starts the device stream
+ * for the first DVB feed and stops it after the last feed closes. It does not
+ * program hardware PID slots; use only after all-PID transport output has
+ * been confirmed on this board.
+ *
+ * The DVB core's shared control_lock serializes access; this helper has no
+ * separate lock.
+ */
+struct ub320i_dvb_software_feed_manager {
+        struct ub320i_stream_device *stream_device;
+        struct dvb_demux_feed *active[UB320I_DVB_SOFTWARE_FEED_COUNT];
+        unsigned int active_count;
+};
+
+static inline int
+ub320i_dvb_software_feed_manager_init(
+                struct ub320i_dvb_software_feed_manager *manager,
+                struct ub320i_stream_device *stream_device)
+{
+        if (!manager || !stream_device || !stream_device->runtime ||
+            !stream_device->transport)
+                return -EINVAL;
+
+        memset(manager, 0, sizeof(*manager));
+        manager->stream_device = stream_device;
+        return 0;
+}
+
+static inline int
+ub320i_dvb_software_feed_start(void *context, struct dvb_demux_feed *feed)
+{
+        struct ub320i_dvb_software_feed_manager *manager = context;
+        unsigned int i, free_slot = UB320I_DVB_SOFTWARE_FEED_COUNT;
+        int ret;
+
+        if (!manager || !manager->stream_device || !feed)
+                return -EINVAL;
+
+        for (i = 0; i < UB320I_DVB_SOFTWARE_FEED_COUNT; i++) {
+                if (manager->active[i] == feed)
+                        return -EALREADY;
+                if (!manager->active[i] &&
+                    free_slot == UB320I_DVB_SOFTWARE_FEED_COUNT)
+                        free_slot = i;
+        }
+        if (free_slot == UB320I_DVB_SOFTWARE_FEED_COUNT)
+                return -ENOSPC;
+
+        if (!manager->active_count) {
+                ret = ub320i_stream_device_start(manager->stream_device);
+                if (ret)
+                        return ret;
+        }
+
+        manager->active[free_slot] = feed;
+        manager->active_count++;
+        return 0;
+}
+
+static inline int
+ub320i_dvb_software_feed_stop(void *context, struct dvb_demux_feed *feed)
+{
+        struct ub320i_dvb_software_feed_manager *manager = context;
+        unsigned int i;
+
+        if (!manager || !manager->stream_device || !feed)
+                return -EINVAL;
+
+        for (i = 0; i < UB320I_DVB_SOFTWARE_FEED_COUNT; i++) {
+                if (manager->active[i] == feed)
+                        break;
+        }
+        if (i == UB320I_DVB_SOFTWARE_FEED_COUNT)
+                return -ENOENT;
+
+        if (manager->active_count == 1) {
+                int ret = ub320i_stream_device_stop(manager->stream_device);
+
+                if (ret)
+                        return ret;
+        }
+
+        manager->active[i] = NULL;
+        manager->active_count--;
+        return 0;
+}
+
 struct ub320i_dvb_core {
         struct dvb_adapter adapter;
         struct dvb_demux demux;
         struct dmxdev dmxdev;
         struct ub320i_dvb_frontend frontend;
         struct ub320i_stream_runtime stream;
+        struct ub320i_stream_device stream_device;
+        struct ub320i_dvb_software_feed_manager software_feeds;
         struct mutex control_lock;
         ub320i_dvb_feed_operation_fn feed_start;
         ub320i_dvb_feed_operation_fn feed_stop;
@@ -43,6 +135,7 @@ struct ub320i_dvb_core {
         bool demux_initialized;
         bool dmxdev_initialized;
         bool stream_initialized;
+        bool stream_device_initialized;
         bool initialized;
 };
 
@@ -115,6 +208,11 @@ ub320i_dvb_core_cleanup(struct ub320i_dvb_core *core)
                  */
                 core->demux.dmx.close(&core->demux.dmx);
         }
+
+        if (core->stream_device_initialized &&
+            (core->stream_device.lifecycle.reader_started ||
+             core->stream_device.lifecycle.channel_started))
+                (void)ub320i_stream_device_stop(&core->stream_device);
 
         if (core->stream_initialized) {
                 ub320i_stream_runtime_destroy(&core->stream);
@@ -273,6 +371,66 @@ ub320i_dvb_core_register_default(struct ub320i_dvb_core *core,
         if (ret)
                 goto err;
         core->stream_initialized = true;
+
+        return ub320i_dvb_core_register_nodes(core, parent, transport);
+
+err:
+        ub320i_dvb_core_cleanup(core);
+        mutex_destroy(&core->control_lock);
+        memzero_explicit(core, sizeof(*core));
+        return ret;
+}
+
+/*
+ * Register the optional all-PID software-demux path. The caller must pass
+ * all_pid_output_confirmed=true only after validating that the UB320-i emits
+ * a complete TS without hardware PID-table writes. The supplied Windows
+ * capture bypasses its PID-table writer but does not, by itself, prove this.
+ *
+ * The caller must also complete GPIO/secondary startup and tuner
+ * initialization before exposing the frontend. This function performs only
+ * the read-only 0x0C config read and host-side setup; the first feed performs
+ * the captured state-changing stream sequence.
+ */
+static inline int
+ub320i_dvb_core_register_default_software(
+                                 struct ub320i_dvb_core *core,
+                                 struct usb_interface *intf,
+                                 struct device *parent,
+                                 const struct ub320i_transport_io *transport,
+                                 bool all_pid_output_confirmed)
+{
+        int ret;
+
+        if (!all_pid_output_confirmed)
+                return -EOPNOTSUPP;
+        if (!core || !intf || !parent || !transport ||
+            !transport->control_in || !transport->delay_ms)
+                return -EINVAL;
+
+        memset(core, 0, sizeof(*core));
+        mutex_init(&core->control_lock);
+        core->feed_start = ub320i_dvb_software_feed_start;
+        core->feed_stop = ub320i_dvb_software_feed_stop;
+        core->feed_context = &core->software_feeds;
+
+        ret = ub320i_stream_runtime_init_default_from_device(
+                        &core->stream, intf, transport,
+                        ub320i_dvb_core_consume_ts, core);
+        if (ret)
+                goto err;
+        core->stream_initialized = true;
+
+        ret = ub320i_stream_device_init(&core->stream_device,
+                                        &core->stream, transport);
+        if (ret)
+                goto err;
+        core->stream_device_initialized = true;
+
+        ret = ub320i_dvb_software_feed_manager_init(
+                        &core->software_feeds, &core->stream_device);
+        if (ret)
+                goto err;
 
         return ub320i_dvb_core_register_nodes(core, parent, transport);
 
