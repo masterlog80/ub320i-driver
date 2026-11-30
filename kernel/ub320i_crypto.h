@@ -158,6 +158,50 @@ out:
 	memzero_explicit(device_round10, sizeof(device_round10));
 	return ret;
 }
+
+/*
+ * Build the captured type-0x11 mode-0 packet AES context.
+ *
+ * Static analysis confirms that the mixed seed produced above is used
+ * directly as the AES-128 key for the mode-0 188-byte record transform.
+ * The caller supplies the selected AP key, a session-scoped PC/session key,
+ * and the 16-byte device-information block. This helper has no USB I/O and
+ * does not generate, persist, print, or expose the session key.
+ *
+ * parameter_high may be NULL. When supplied, it receives the 16 reversed
+ * mixed-seed bytes used as the high bytes in the type-0x11 0x13 parameters.
+ */
+static inline int
+ub320i_crypto_init_type11_packet_aes(
+		const ub320i_crypto_u8 ap_key[UB320I_CRYPTO_AES128_KEY_SIZE],
+		const ub320i_crypto_u8 pc_session_key[UB320I_CRYPTO_AES128_KEY_SIZE],
+		const ub320i_crypto_u8 device_info[UB320I_CRYPTO_AES128_KEY_SIZE],
+		struct crypto_aes_ctx *packet_aes,
+		ub320i_crypto_u8 parameter_high[UB320I_CRYPTO_PARAMETER_COUNT])
+{
+	ub320i_crypto_u8 mixed_seed[UB320I_CRYPTO_AES128_KEY_SIZE];
+	int ret;
+
+	if (!ap_key || !pc_session_key || !device_info || !packet_aes)
+		return -EINVAL;
+
+	memset(packet_aes, 0, sizeof(*packet_aes));
+	ret = ub320i_crypto_derive_mixed_seed(ap_key, pc_session_key,
+					     device_info, mixed_seed);
+	if (ret)
+		goto out;
+
+	ret = aes_expandkey(packet_aes, mixed_seed, AES_KEYSIZE_128);
+	if (!ret && parameter_high)
+		ret = ub320i_crypto_seed_to_parameter_high_bytes(
+			mixed_seed, parameter_high);
+
+out:
+	memzero_explicit(mixed_seed, sizeof(mixed_seed));
+	if (ret)
+		memzero_explicit(packet_aes, sizeof(*packet_aes));
+	return ret;
+}
 #endif /* __KERNEL__ */
 
 #endif /* UB320I_CRYPTO_H */
