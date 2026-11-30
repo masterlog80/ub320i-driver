@@ -31,6 +31,27 @@ writes, bridge/pipe commands, tune channels, read bulk endpoints, decrypt
 packets, or register DVB devices. It recognizes the observed device-type
 responses `11 52` and `16 52`; any other two-byte response is rejected.
 
+## Protocol request builders and host tests
+
+The shared pure builder in `ub320i_protocol.h` describes vendor-IN setup
+fields without performing USB I/O. The active chip-ID probe uses its
+`0x17` register-read builder. The same header also contains builders for the
+captured `0x08` GPIO masked-update shape and the reconstructed `0x03` and
+`0x14` I2C-write-shaped requests. Those operational builders are **not**
+called by the kernel module yet.
+
+Run the host-side serialization tests from the repository root:
+
+```bash
+make -C tests clean test
+```
+
+The tests compare all eight USB setup bytes, including little-endian
+`wValue`, `wIndex` and `wLength`, and check the status-prefixed I2C-write
+response contract. They use the same header as the kernel module and do not
+open USB devices or send commands. GPIO response bytes remain raw readback,
+not a generic status value.
+
 ## Build
 
 On Ubuntu 24.04, install the matching headers and build tools:
@@ -41,9 +62,14 @@ sudo apt install build-essential linux-headers-$(uname -r)
 make
 ```
 
-The final source revision passed a clean `W=1` out-of-tree build against the
-Ubuntu 24.04.5 kernel `6.8.0-151-generic`; its `vermagic` matched the running
-kernel. The installed firmware SHA-256 was
+The request-builder revision passed a clean `W=1` out-of-tree build
+against the Ubuntu 24.04.5 target kernel `6.8.0-151-generic`. Its
+`vermagic` matches the running kernel exactly. The host-side protocol tests
+also pass with `-std=c11 -Wall -Wextra -Werror -pedantic`. GCC emitted only
+a compiler executable-name warning (`gcc-13` versus
+`x86_64-linux-gnu-gcc-13`; both report GCC 13.3.0). BTF generation was
+skipped because `vmlinux` is unavailable; this did not fail the module
+build. The installed firmware SHA-256 was
 `46d0b61554f436516445a8afbc7114de434cc7d13a8bc964cb870d68c090967`.
 
 Hardware validation was completed in two stages. The DMA-safe upload path
@@ -112,12 +138,18 @@ matches your own host's USB topology.
 
 ## Next implementation stages
 
-1. Reconstruct and implement the verified warm-device GPIO/startup sequence,
-   including the remaining request direction, return-value and retry details.
-2. Resolve the exact demodulator/tuner I2C transaction serialization and
-   implement the ISDB-T channel table programming.
-3. Reconstruct and test the packet transform against the existing capture.
-4. Add the DVB-USB v2 adapter/frontend and bulk stream integration only after
+1. Resolve the UB320-i GPIO pin mapping, electrical polarity and the
+   physical effect of the captured masked-update transitions. Keep the
+   startup sequence disabled until those board-level details and failure
+   handling are reviewed.
+2. Integrate the reconstructed two-group startup helper behind an explicit,
+   disabled-by-default bring-up gate, using the tested request builders and
+   per-operation retry policy. Do not run it from probe automatically.
+3. Validate the startup path and then the channel programming / tuner lock
+   sequence on hardware; encoded bytes `0xEE` and `0xC0` remain unnamed until
+   their physical devices are identified.
+4. Reconstruct and test the packet transform against the existing capture.
+5. Add the DVB-USB v2 adapter/frontend and bulk stream integration only after
    the demodulator and packet path are validated.
 
 The current Linux host inventory established that Ubuntu 24.04.5 has DVB core,
