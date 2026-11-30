@@ -33,7 +33,9 @@ The only identified x64 call site is VA `0x16A9D`. It prepares a descriptor for 
 
 The call is conditional:
 - the device-type byte at the device object is `0x11`;
-- object byte at offset `+0x4736A` differs from zero. The `0x164DC` initialization path sets this byte when the `0x02` capability-probe helper fails (the captured `00 11` response fails its required leading status byte `01`). Thus the captured `0x12` calls correspond to the capability-failure branch, not an independently observed success state.
+- the capability flag at offset `+0x4736A` is **zero** (not equal to `1`).
+
+The assignment and branch are explicit in the x64 disassembly. The capability helper is called at VA `0x1678B`; the caller stores `1` at `+0x4736A` when that helper succeeds and stores `0` when it fails. At VA `0x16A80`, the type-`0x11` path compares the flag against `1` and skips request `0x12` only when it equals `1`; otherwise it issues `0x12`. Therefore the captured `00 11` response, which fails the helper's required leading status byte `01`, leaves the flag at zero and explains the observed `0x12` calls.
 
 The capture contains two request-`0x12` submissions. Both have `wValue=0`, `wIndex=0`, `wLength=1`, and response byte `01`.
 
