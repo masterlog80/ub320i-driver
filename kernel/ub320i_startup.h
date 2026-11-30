@@ -14,6 +14,7 @@
 #endif
 
 #include "ub320i_transport.h"
+#include "ub320i_crypto.h"
 
 #define UB320I_STARTUP_DEVICE_TYPE_11 0x11u
 #define UB320I_STARTUP_DEVICE_TYPE_16 0x16u
@@ -314,10 +315,6 @@ ub320i_transport_parameter_initialize(
 		const ub320i_transport_u8 high_bytes[16],
 		ub320i_transport_u8 repeat_high_byte)
 {
-	static const ub320i_transport_u8 low_bytes[16] = {
-		0x00, 0x10, 0x08, 0x18, 0x04, 0x14, 0x0c, 0x1c,
-		0x02, 0x12, 0x0a, 0x1a, 0x06, 0x16, 0x0e, 0x1e,
-	};
 	unsigned int i;
 	int ret;
 
@@ -328,7 +325,7 @@ ub320i_transport_parameter_initialize(
 	for (i = 0; i < 16; i++) {
 		ret = ub320i_transport_parameter_write(
 			io, ((ub320i_transport_u16)high_bytes[i] << 8) |
-			    low_bytes[i]);
+			    ub320i_crypto_parameter_low_byte(i));
 		if (ret)
 			return ret;
 	}
