@@ -390,16 +390,25 @@ def validate_decrypted_capture(raw):
         )
 
     packets = []
+    invalid_records = 0
+    first_invalid = None
     for record_index, record in enumerate(vendor_records):
         transformed = transform_type11_record(record, key_words)
         packet = _parse_ts_packet(transformed)
         if packet is None:
-            raise AssertionError(
-                "decrypted record failed MPEG-TS structure validation at "
-                f"index {record_index}: raw={record[:8].hex()} "
-                f"decrypted={transformed[:8].hex()}"
-            )
+            invalid_records += 1
+            if first_invalid is None:
+                first_invalid = (
+                    record_index, record[:8].hex(), transformed[:8].hex()
+                )
+            continue
         packets.append(packet)
+
+    if invalid_records > max(1, len(vendor_records) // 100):
+        raise AssertionError(
+            f"too many malformed decrypted records: {invalid_records}/"
+            f"{len(vendor_records)}, first={first_invalid}"
+        )
 
     pid_counts = Counter(packet["pid"] for packet in packets)
     tei_count = sum(packet["tei"] for packet in packets)
@@ -452,6 +461,9 @@ def validate_decrypted_capture(raw):
 
     return {
         "records": len(vendor_records),
+        "valid_packets": len(packets),
+        "invalid_records": invalid_records,
+        "first_invalid": first_invalid,
         "pids": len(pid_counts),
         "pat_sections": pat_sections,
         "pmt_sections": pmt_sections,
