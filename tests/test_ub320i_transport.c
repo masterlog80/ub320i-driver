@@ -190,16 +190,17 @@ static void test_crypto_parameter_programming(void)
 		0x7a06, 0x3116, 0x3b0e, 0x391e,
 		0x391e, 0x391e, 0x391e, 0x391e,
 	};
-	struct ub320i_crypto_session session = { .initialized = true };
+	ub320i_crypto_u8 parameter_high[UB320I_CRYPTO_PARAMETER_COUNT];
 	struct mock_transport mock = { 0 };
 	struct ub320i_transport_io io = mock_io(&mock);
 	unsigned int i;
 
 	for (i = 0; i < UB320I_CRYPTO_PARAMETER_COUNT; i++)
-		session.parameter_high[i] =
+		parameter_high[i] =
 			ub320i_crypto_parameter_high_byte(captured_mixed_seed[i]);
 
-	assert(ub320i_transport_program_crypto_parameters(&io, &session) == 0);
+	assert(ub320i_transport_program_crypto_parameters(&io,
+							   parameter_high) == 0);
 	assert(mock.request_count == 20);
 	assert(mock.delay_count == 0);
 	for (i = 0; i < 20; i++) {
@@ -212,21 +213,22 @@ static void test_crypto_parameter_programming(void)
 	memset(&mock, 0, sizeof(mock));
 	io = mock_io(&mock);
 	mock.parameter_fail_at = 6;
-	assert(ub320i_transport_program_crypto_parameters(&io, &session) ==
+	assert(ub320i_transport_program_crypto_parameters(&io,
+							   parameter_high) ==
 	       -EIO);
 	assert(mock.request_count == 6);
 
 	memset(&mock, 0, sizeof(mock));
 	io = mock_io(&mock);
 	mock.parameter_short_at = 6;
-	assert(ub320i_transport_program_crypto_parameters(&io, &session) ==
+	assert(ub320i_transport_program_crypto_parameters(&io,
+							   parameter_high) ==
 	       -EREMOTEIO);
 	assert(mock.request_count == 6);
 
 	memset(&mock, 0, sizeof(mock));
 	io = mock_io(&mock);
-	session.initialized = false;
-	assert(ub320i_transport_program_crypto_parameters(&io, &session) ==
+	assert(ub320i_transport_program_crypto_parameters(&io, NULL) ==
 	       -EINVAL);
 	assert(mock.request_count == 0);
 }
