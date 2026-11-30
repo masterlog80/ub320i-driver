@@ -94,10 +94,9 @@ err_session:
 }
 
 /*
- * Send the session-derived 0x13 parameter sequence. This is an explicit
- * state-changing operation and is intentionally not called by init, probe,
- * or disconnect; the future startup path must call it only after the device
- * configuration and session have been validated.
+ * Send the session-derived 0x13 parameter sequence using the captured
+ * initial delay and retry policy. This is an explicit state-changing
+ * operation and is intentionally not called by init, probe, or disconnect.
  */
 static inline int
 ub320i_stream_runtime_program_crypto_parameters(
