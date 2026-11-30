@@ -133,39 +133,15 @@ ub320i_dvb_core_cleanup(struct ub320i_dvb_core *core)
 }
 
 /*
- * Register adapter, demux, frontend and the dormant software stream chain.
- * Feed operations are mandatory and are called only when userspace opens or
- * closes a demux feed. They must implement the device-specific PID and
- * stream-control protocol; this helper does not supply those operations.
+ * Register DVB adapter/demux/frontend after the stream runtime has been
+ * prepared. This helper does not start the device-side stream.
  */
 static inline int
-ub320i_dvb_core_register(struct ub320i_dvb_core *core,
-                         struct usb_interface *intf,
-                         struct device *parent,
-                         const ub320i_crypto_u8 ap_key[
-                                 UB320I_CRYPTO_AES128_KEY_SIZE],
-                         const ub320i_crypto_u8 pc_session_key[
-                                 UB320I_CRYPTO_AES128_KEY_SIZE],
-                         const ub320i_crypto_u8 device_config[
-                                 UB320I_CRYPTO_DEVICE_CONFIG_SIZE],
-                         const struct ub320i_transport_io *transport,
-                         ub320i_dvb_feed_operation_fn feed_start,
-                         ub320i_dvb_feed_operation_fn feed_stop,
-                         void *feed_context)
+ub320i_dvb_core_register_nodes(struct ub320i_dvb_core *core,
+                               struct device *parent,
+                               const struct ub320i_transport_io *transport)
 {
         int ret;
-
-        if (!core || !intf || !parent || !ap_key || !pc_session_key ||
-            !device_config || !transport ||
-            !transport->control_in || !transport->delay_ms ||
-            !feed_start || !feed_stop)
-                return -EINVAL;
-
-        memset(core, 0, sizeof(*core));
-        mutex_init(&core->control_lock);
-        core->feed_start = feed_start;
-        core->feed_stop = feed_stop;
-        core->feed_context = feed_context;
 
         ret = dvb_register_adapter(&core->adapter, "KWorld UB320-i",
                                    THIS_MODULE, parent, NULL);
@@ -188,13 +164,6 @@ ub320i_dvb_core_register(struct ub320i_dvb_core *core,
                 goto err;
         core->demux_initialized = true;
 
-        ret = ub320i_stream_runtime_init(
-                        &core->stream, intf, ap_key, pc_session_key,
-                        device_config, ub320i_dvb_core_consume_ts, core);
-        if (ret)
-                goto err;
-        core->stream_initialized = true;
-
         ret = ub320i_dvb_frontend_register(&core->frontend,
                                            &core->adapter, transport,
                                            &core->control_lock);
@@ -211,6 +180,101 @@ ub320i_dvb_core_register(struct ub320i_dvb_core *core,
 
         core->initialized = true;
         return 0;
+
+err:
+        ub320i_dvb_core_cleanup(core);
+        mutex_destroy(&core->control_lock);
+        memzero_explicit(core, sizeof(*core));
+        return ret;
+}
+
+/*
+ * Deterministic/controlled registration form. The caller supplies the AP/PC
+ * key inputs and already-read 58-byte device configuration. Feed operations
+ * are mandatory and remain device-specific; this function does not start
+ * the device-side stream.
+ */
+static inline int
+ub320i_dvb_core_register(struct ub320i_dvb_core *core,
+                         struct usb_interface *intf,
+                         struct device *parent,
+                         const ub320i_crypto_u8 ap_key[
+                                 UB320I_CRYPTO_AES128_KEY_SIZE],
+                         const ub320i_crypto_u8 pc_session_key[
+                                 UB320I_CRYPTO_AES128_KEY_SIZE],
+                         const ub320i_crypto_u8 device_config[
+                                 UB320I_CRYPTO_DEVICE_CONFIG_SIZE],
+                         const struct ub320i_transport_io *transport,
+                         ub320i_dvb_feed_operation_fn feed_start,
+                         ub320i_dvb_feed_operation_fn feed_stop,
+                         void *feed_context)
+{
+        int ret;
+
+        if (!core || !intf || !parent || !ap_key || !pc_session_key ||
+            !device_config || !transport || !transport->control_in ||
+            !transport->delay_ms || !feed_start || !feed_stop)
+                return -EINVAL;
+
+        memset(core, 0, sizeof(*core));
+        mutex_init(&core->control_lock);
+        core->feed_start = feed_start;
+        core->feed_stop = feed_stop;
+        core->feed_context = feed_context;
+
+        ret = ub320i_stream_runtime_init(
+                        &core->stream, intf, ap_key, pc_session_key,
+                        device_config, ub320i_dvb_core_consume_ts, core);
+        if (ret)
+                goto err;
+        core->stream_initialized = true;
+
+        return ub320i_dvb_core_register_nodes(core, parent, transport);
+
+err:
+        ub320i_dvb_core_cleanup(core);
+        mutex_destroy(&core->control_lock);
+        memzero_explicit(core, sizeof(*core));
+        return ret;
+}
+
+/*
+ * Linux-native registration form. It performs the captured read-only 0x0C
+ * configuration read and prepares a CSPRNG-backed session using the recovered
+ * default AP key. It still does not send 0x13, initialize GPIO, start channel
+ * zero, submit URBs, or activate a DVB feed. Feed callbacks are mandatory and
+ * must be supplied by the eventual device-specific feed implementation.
+ */
+static inline int
+ub320i_dvb_core_register_default(struct ub320i_dvb_core *core,
+                                 struct usb_interface *intf,
+                                 struct device *parent,
+                                 const struct ub320i_transport_io *transport,
+                                 ub320i_dvb_feed_operation_fn feed_start,
+                                 ub320i_dvb_feed_operation_fn feed_stop,
+                                 void *feed_context)
+{
+        int ret;
+
+        if (!core || !intf || !parent || !transport ||
+            !transport->control_in || !transport->delay_ms ||
+            !feed_start || !feed_stop)
+                return -EINVAL;
+
+        memset(core, 0, sizeof(*core));
+        mutex_init(&core->control_lock);
+        core->feed_start = feed_start;
+        core->feed_stop = feed_stop;
+        core->feed_context = feed_context;
+
+        ret = ub320i_stream_runtime_init_default_from_device(
+                        &core->stream, intf, transport,
+                        ub320i_dvb_core_consume_ts, core);
+        if (ret)
+                goto err;
+        core->stream_initialized = true;
+
+        return ub320i_dvb_core_register_nodes(core, parent, transport);
 
 err:
         ub320i_dvb_core_cleanup(core);
