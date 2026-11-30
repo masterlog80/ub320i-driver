@@ -1,9 +1,10 @@
 CC ?= cc
+PYTHON ?= python3
 CFLAGS ?= -O2 -std=c11 -Wall -Wextra -Werror -pedantic
 
 .PHONY: all test clean
 
-all: test_ub320i_protocol test_ub320i_transport test_ub320i_startup test_ub320i_crypto test_ub320i_stream test_ub320i_bulk_framer
+all: test_ub320i_protocol test_ub320i_transport test_ub320i_startup test_ub320i_crypto test_ub320i_stream test_ub320i_bulk_framer test_ub320i_bulk_framer_capture
 
 test_ub320i_protocol: test_ub320i_protocol.c ../kernel/ub320i_protocol.h
 	$(CC) $(CFLAGS) -o $@ test_ub320i_protocol.c
@@ -23,6 +24,9 @@ test_ub320i_stream: test_ub320i_stream.c ../kernel/ub320i_stream.h
 test_ub320i_bulk_framer: test_ub320i_bulk_framer.c ../kernel/ub320i_bulk_framer.h
 	$(CC) $(CFLAGS) -o $@ test_ub320i_bulk_framer.c
 
+test_ub320i_bulk_framer_capture: test_ub320i_bulk_framer_capture.c ../kernel/ub320i_bulk_framer.h
+	$(CC) $(CFLAGS) -o $@ test_ub320i_bulk_framer_capture.c
+
 test: all
 	./test_ub320i_protocol
 	./test_ub320i_transport
@@ -30,6 +34,7 @@ test: all
 	./test_ub320i_crypto
 	./test_ub320i_stream
 	./test_ub320i_bulk_framer
+	$(PYTHON) test_ub320i_bulk_capture.py
 
 clean:
-	rm -f test_ub320i_protocol test_ub320i_transport test_ub320i_startup test_ub320i_crypto test_ub320i_stream test_ub320i_bulk_framer
+	rm -f test_ub320i_protocol test_ub320i_transport test_ub320i_startup test_ub320i_crypto test_ub320i_stream test_ub320i_bulk_framer test_ub320i_bulk_framer_capture
