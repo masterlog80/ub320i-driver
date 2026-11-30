@@ -32,6 +32,7 @@ typedef uint16_t ub320i_u16;
 #define UB320I_DEVICE_CONFIG_SIZE     58u
 
 #define UB320I_I2C_STATUS_OK          0x01u
+#define UB320I_PARAMETER_STATUS_OK     0x01u
 #define UB320I_I2C_MAX_WRITE_BYTES    2u
 #define UB320I_I2C_MAX_READ_BYTES     2u
 #define UB320I_RETRY_MAX_ATTEMPTS     10u
