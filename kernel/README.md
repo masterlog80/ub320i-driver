@@ -486,39 +486,41 @@ coverage.
 **Pure parsing only:** the parser is not called from probe or a BDA property
 handler. It does not issue any bridge request or change device state.
 
-## Callback-driven PID snapshot recovery (analyzed; not implemented)
+## Callback-driven PID snapshot recovery (mock-tested executor; dormant)
 
 The Windows callback/state branch at VA `0x17960` uses per-channel state
 `+0x3AC`, active marker `+0x3A8`, and counters `+0x3BC`/`+0x3C0`.
-State 1 returns a bounded buffered-data slice; state 2 compares the counters
-and, when they differ, calls helper `0x1AEDC`. If that helper returns true,
-the callback returns without reconfiguration. If false, state changes to 4.
-Other states also enter the common active-channel handling.
+State 1 returns a bounded buffered-data slice; state 2 compares counters and,
+when changed, calls helper `0x1AEDC`. A true predicate returns state 2; a
+false predicate changes state to 4. Other states enter common active-channel
+handling. The predicate's meaning is unknown.
 
-When the channel active marker is 1, common handling sends `0x07`, releases
-the reader, issues `0x09`, restores the saved 65-byte image through
-`0x15BD8` (three-byte chunks with zero-chunk elision), then calls
-`0x16268` to allocate a new reader and issue `0x06`. A successful restart
-clears active markers; cleanup/restart failure returns error code 5.
+`ub320i_callback_recovery.h` models those branch decisions only.
+`ub320i_callback_executor.h` now models the subsequent active-channel
+recovery sequence through injected synchronous callbacks:
 
-Helper `0x1AEDC` returns false for a nonzero channel. For channel zero it
-reads one byte through request `0x02` at encoded address `0xEE`, register
-`0x32`. The wrapper retries up to 10 times, with 10 ms between failed
-attempts. It returns true only when the read succeeds and
-`(value & 0x0A) == 0x0A`. The bit predicate has no established meaning and
-must not be called tuner lock, signal strength or readiness.
+1. Send channel stop request `0x07`.
+2. Release the old reader and wait for all host work/URBs to quiesce.
+3. Issue filter reset request `0x09` with the caller-supplied mode.
+4. Restore that channel's saved 65-byte bridge image through the generic
+   three-byte-chunk writer.
+5. Prepare the new reader.
+6. Issue channel start request `0x06`.
+7. Clear parent/channel active markers only after successful restart.
 
-`ub320i_callback_recovery.h` now implements the branch decision only, with no
-side effects. It preserves the state-1 buffered-delivery decision, the
-state-2 counter comparison, the channel-zero predicate handoff, the state-4
-transition on a false predicate, and the common active-marker restart
-decision. Host tests cover each branch and invalid input. The firmware-loader
-translation unit includes the header for target-kernel compile coverage.
+The executor is host-tested and compiled through the kernel build. Tests cover
+successful order, every failure stage, the requirement to release the host
+reader even if request `0x07` fails, terminal handling of a potentially
+partial snapshot restore, and cleanup of the newly prepared reader if request
+`0x06` fails. The helper records original and rollback errors separately.
 
-The recovery executor is still not implemented: no stop, snapshot restore,
-filter reset, reader allocation, or request `0x06` is issued by this helper.
-The saved snapshot remains per-channel runtime state rather than a fixed
-configuration.
+The failure policy is intentionally conservative, not a claim that every
+Windows error edge is identical: any old-stop/release failure prevents reset
+and restart; a failed restore is terminal because it may have partially
+modified hardware; no automatic retry is attempted. The helper has no USB,
+URB, buffer-copy, lock, probe, startup, or production caller. It requires the
+owner to serialize calls and provide synchronous resource callbacks. The
+saved image remains per-channel runtime state, not a fixed startup table.
 
 ## Stream activation lifecycle coordinator (mock-tested; dormant)
 
