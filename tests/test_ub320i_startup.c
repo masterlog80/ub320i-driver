@@ -15,6 +15,7 @@ struct mock_startup {
 	unsigned int delay_count;
 	unsigned int delay_total_ms;
 	unsigned int capability_attempts;
+	unsigned int capability_success_on_attempt;
 	unsigned int ee01_attempts;
 	unsigned int fail_ee01_before_success;
 	unsigned int fail_target;
@@ -70,8 +71,13 @@ static int mock_control_in(void *context,
 		assert(request->index == 0);
 		assert(request->length == 2);
 		mock->capability_attempts++;
-		/* Captured response: USB transfer succeeds, protocol status is 0. */
-		response[0] = 0x00;
+		/*
+		 * The captured device always returns status 0x00. A configurable
+		 * success attempt exercises the opposite capability branch.
+		 */
+		response[0] = (mock->capability_success_on_attempt &&
+			       mock->capability_attempts >=
+			       mock->capability_success_on_attempt) ? 0x01 : 0x00;
 		response[1] = 0x11;
 		return 2;
 
@@ -127,6 +133,25 @@ static struct ub320i_transport_io make_io(struct mock_startup *mock)
 	};
 
 	return io;
+}
+
+static void test_capability_probe_success_after_retries(void)
+{
+	struct mock_startup mock = {
+		.capability_success_on_attempt = 3,
+	};
+	struct ub320i_transport_io io = make_io(&mock);
+	struct ub320i_startup_report report;
+
+	assert(ub320i_transport_capability_probe(&io, &report) == 0);
+	assert(report.capability_supported == 1);
+	assert(report.capability_value == 0x11);
+	assert(report.capability_attempts == 3);
+	assert(report.capability_last_error == 0);
+	assert(mock.capability_attempts == 3);
+	assert(mock.request_count == 3);
+	assert(mock.delay_count == 2);
+	assert(mock.delay_total_ms == 2 * UB320I_RETRY_DELAY_MS);
 }
 
 static void test_secondary_helper_sequence(void)
@@ -391,6 +416,7 @@ static void test_dynamic_parameter_sequence(void)
 
 int main(void)
 {
+	test_capability_probe_success_after_retries();
 	test_secondary_helper_sequence();
 	test_secondary_helper_aborts_after_failed_operation();
 	test_startup_fallback_and_second_helper();
