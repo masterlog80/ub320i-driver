@@ -7,6 +7,12 @@
  * control flow. The caller owns the explicit opt-in gate; this header never
  * runs from USB probe by itself.
  */
+#ifdef __KERNEL__
+#include <linux/string.h>
+#else
+#include <string.h>
+#endif
+
 #include "ub320i_transport.h"
 
 #define UB320I_STARTUP_DEVICE_TYPE_11 0x11u
