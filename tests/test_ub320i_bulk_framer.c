@@ -57,7 +57,7 @@ static void fill_test_records(
 
 static size_t build_capture_like_stream(
 		ub320i_framer_u8 *stream,
-		const ub320i_framer_u8 records[TEST_RECORD_COUNT][UB320I_BULK_RECORD_SIZE],
+		ub320i_framer_u8 records[TEST_RECORD_COUNT][UB320I_BULK_RECORD_SIZE],
 		const ub320i_framer_u8 *partial_tail)
 {
 	size_t offset = 0;
