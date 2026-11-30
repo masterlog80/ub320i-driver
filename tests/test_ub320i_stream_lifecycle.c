@@ -128,7 +128,7 @@ static void test_parameter_failure_has_no_reader_side_effect(void)
 	assert(ub320i_stream_lifecycle_start(&lifecycle) == -EIO);
 	assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_STOPPED);
 	assert(!lifecycle.reader_started && !lifecycle.channel_started);
-	assert_events(&mock, expected, ARRAY_SIZE(expected));
+	assert_events(&mock, expected, (sizeof(expected) / sizeof(expected[0])));
 }
 
 static void test_reader_start_failure_is_all_or_nothing(void)
@@ -221,8 +221,12 @@ static void test_init_rejects_incomplete_operations(void)
 {
 	struct lifecycle_mock mock = { 0 };
 	struct ub320i_stream_lifecycle lifecycle;
+	struct ub320i_stream_lifecycle_ops incomplete = mock_ops;
 
+	incomplete.stop_reader = NULL;
 	assert(ub320i_stream_lifecycle_init(&lifecycle, NULL, &mock) == -EINVAL);
+	assert(ub320i_stream_lifecycle_init(&lifecycle, &incomplete,
+					    &mock) == -EINVAL);
 	assert(ub320i_stream_lifecycle_init(&lifecycle, &mock_ops, NULL) == 0);
 }
 
