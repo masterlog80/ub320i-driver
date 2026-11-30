@@ -263,6 +263,19 @@ static int __init ub320i_crypto_kat_init(void)
 	}
 
 	/*
+	 * Build the expected result independently of the framing path by
+	 * applying the already-tested record transform directly to one normalized
+	 * synthetic record using this session's own AES context.
+	 */
+	for (i = 0; i < UB320I_STREAM_RECORD_SIZE; i++)
+		test_record[i] = (u8)i;
+	test_record[0] = 0x47;
+	ret = ub320i_stream_transform_type11_aes(
+		&session->packet_aes, test_record, transformed_record, 1);
+	if (ret)
+		goto out_error;
+
+	/*
 	 * Verify three captured-format 0xC7 records can be framed across a
 	 * chunk boundary, normalized to 0x47 and passed through the same AES
 	 * transform before reaching a synchronous record consumer.
@@ -281,7 +294,7 @@ static int __init ub320i_crypto_kat_init(void)
 		pipeline_input[i * UB320I_STREAM_RECORD_SIZE] =
 			UB320I_BULK_RECORD_SYNC;
 	}
-	pipeline_kat.expected_record = expected_record;
+	pipeline_kat.expected_record = transformed_record;
 	ret = ub320i_crypto_pipeline_init(
 		crypto_pipeline, session, ub320i_crypto_pipeline_kat_record,
 		&pipeline_kat);
