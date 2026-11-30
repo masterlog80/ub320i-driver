@@ -3,7 +3,7 @@ CFLAGS ?= -O2 -std=c11 -Wall -Wextra -Werror -pedantic
 
 .PHONY: all test clean
 
-all: test_ub320i_protocol test_ub320i_transport test_ub320i_startup
+all: test_ub320i_protocol test_ub320i_transport test_ub320i_startup test_ub320i_crypto
 
 test_ub320i_protocol: test_ub320i_protocol.c ../kernel/ub320i_protocol.h
 	$(CC) $(CFLAGS) -o $@ test_ub320i_protocol.c
@@ -14,10 +14,14 @@ test_ub320i_transport: test_ub320i_transport.c ../kernel/ub320i_transport.h ../k
 test_ub320i_startup: test_ub320i_startup.c ../kernel/ub320i_startup.h ../kernel/ub320i_transport.h ../kernel/ub320i_protocol.h
 	$(CC) $(CFLAGS) -o $@ test_ub320i_startup.c
 
+test_ub320i_crypto: test_ub320i_crypto.c ../kernel/ub320i_crypto.h
+	$(CC) $(CFLAGS) -o $@ test_ub320i_crypto.c
+
 test: all
 	./test_ub320i_protocol
 	./test_ub320i_transport
 	./test_ub320i_startup
+	./test_ub320i_crypto
 
 clean:
-	rm -f test_ub320i_protocol test_ub320i_transport test_ub320i_startup
+	rm -f test_ub320i_protocol test_ub320i_transport test_ub320i_startup test_ub320i_crypto
