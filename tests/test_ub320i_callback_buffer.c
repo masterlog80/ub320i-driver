@@ -67,8 +67,8 @@ static void test_zero_length_still_writes_overlay(void)
 static void test_invalid_capacities_leave_outputs_unchanged(void)
 {
         ub320i_callback_u8 source[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
-        ub320i_callback_u8 destination[8];
-        ub320i_callback_u8 before[8];
+        ub320i_callback_u8 destination[UB320I_CALLBACK_BUFFERED_RESULT_MAX];
+        ub320i_callback_u8 before[UB320I_CALLBACK_BUFFERED_RESULT_MAX];
         ub320i_callback_u32 copied_length = 0x12345678u;
 
         memset(destination, 0xa5, sizeof(destination));
