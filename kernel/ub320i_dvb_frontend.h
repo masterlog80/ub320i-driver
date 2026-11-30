@@ -74,32 +74,36 @@ ub320i_dvb_read_status(struct dvb_frontend *fe, enum fe_status *status)
         if (ret)
                 return ret;
 
-        /* The source exposes only this combined predicate. */
+        /*
+         * Windows BDA exposes this same predicate for both SignalPresent
+         * (property ID 2) and SignalLocked (property ID 3).
+         */
         if (locked)
-                *status = FE_HAS_LOCK;
+                *status = FE_HAS_SIGNAL | FE_HAS_LOCK;
 
         return 0;
 }
 
 static inline int
-ub320i_dvb_read_signal_strength(struct dvb_frontend *fe, u16 *strength)
+ub320i_dvb_read_snr(struct dvb_frontend *fe, u16 *snr)
 {
         struct ub320i_dvb_frontend *state =
                 ub320i_dvb_frontend_from_fe(fe);
-        ub320i_frontend_u8 level;
+        ub320i_frontend_u8 quality;
         int ret;
 
-        if (!state || !state->control_lock || !strength)
+        if (!state || !state->control_lock || !snr)
                 return -EINVAL;
 
         mutex_lock(state->control_lock);
-        ret = ub320i_transport_frontend_read_strength(
-                &state->transport, 0, &level);
+        ret = ub320i_transport_frontend_read_quality(
+                &state->transport, 0, &quality);
         mutex_unlock(state->control_lock);
         if (ret)
                 return ret;
 
-        *strength = (u16)(((u32)level * 65535u) / 100u);
+        /* BDA reports a 0..100 quality percentage; DVB SNR is relative. */
+        *snr = (u16)(((u32)quality * 65535u) / 100u);
         return 0;
 }
 
@@ -144,7 +148,7 @@ static const struct dvb_frontend_ops ub320i_dvb_frontend_ops = {
         .delsys = { SYS_ISDBT },
         .set_frontend = ub320i_dvb_set_frontend,
         .read_status = ub320i_dvb_read_status,
-        .read_signal_strength = ub320i_dvb_read_signal_strength,
+        .read_snr = ub320i_dvb_read_snr,
         .tune = ub320i_dvb_tune,
         .get_frontend_algo = ub320i_dvb_get_frontend_algo,
 };
