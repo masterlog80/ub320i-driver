@@ -62,7 +62,9 @@ struct ub320i_callback_executor {
 /*
  * The caller serializes init/execute and invokes execute only after the
  * branch-decision helper requests a restart. The saved image is per-channel
- * runtime state and must be exactly 65 bytes.
+ * runtime state and must be exactly 65 bytes. The caller must pass
+ * snapshot_valid=1 only after a complete successful 65-byte snapshot read;
+ * a failed or absent snapshot must never be restored.
  *
  * Callbacks must be synchronous. release_reader must not return until all
  * old reader work/URBs are quiescent and released. start_reader must either
@@ -126,17 +128,26 @@ ub320i_callback_executor_run(
         struct ub320i_callback_executor *executor,
         ub320i_executor_u8 filter_mode,
         const ub320i_executor_u8 *snapshot,
-        ub320i_executor_u8 snapshot_length)
+        ub320i_executor_u8 snapshot_length,
+        ub320i_executor_u8 snapshot_valid)
 {
         int stop_error;
         int release_error;
         int ret;
 
         if (!executor || !executor->ops || !snapshot ||
-            snapshot_length != UB320I_CALLBACK_SNAPSHOT_SIZE)
+            snapshot_length != UB320I_CALLBACK_SNAPSHOT_SIZE ||
+            snapshot_valid > 1u)
                 return -EINVAL;
         if (executor->state != UB320I_CALLBACK_EXECUTOR_IDLE)
                 return -EBUSY;
+        /*
+         * The Windows snapshot-read status is ignored at its call site.
+         * Refuse recovery before stopping/releasing anything unless the owner
+         * can attest that all 65 bytes came from a successful read.
+         */
+        if (!snapshot_valid)
+                return -ENODATA;
         executor->last_error = 0;
         executor->cleanup_error = 0;
 
