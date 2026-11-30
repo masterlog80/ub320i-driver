@@ -64,6 +64,49 @@ ub320i_transport_read_device_config(
 }
 
 /*
+ * Read the captured request-0x09 transform-state byte. Windows retries up to
+ * ten times until the response is exactly 1, waiting 10 ms between attempts.
+ * Its caller then sets the host-transform bypass marker when the final byte
+ * is nonzero. Preserve that distinction: this is not the 0x09/value=1,
+ * zero-length filter-reset command.
+ *
+ * bypass is written only after a complete one-byte response sequence.
+ */
+static inline int
+ub320i_transport_read_host_transform_bypass(
+                const struct ub320i_transport_io *io,
+                ub320i_transport_u8 *bypass)
+{
+        struct ub320i_control_request request;
+        ub320i_transport_u8 response = 0;
+        unsigned int attempt;
+        int ret;
+
+        if (!io || !io->control_in || !bypass)
+                return -EINVAL;
+
+        ub320i_build_transform_state_read_request(&request);
+        for (attempt = 0; attempt < UB320I_RETRY_MAX_ATTEMPTS; attempt++) {
+                ret = io->control_in(io->context, &request, &response,
+                                     sizeof(response));
+                if (ret < 0)
+                        return ret;
+                if (ret != UB320I_TRANSFORM_STATE_LENGTH)
+                        return -EREMOTEIO;
+
+                if (response == 0x01u)
+                        break;
+
+                if (attempt + 1u < UB320I_RETRY_MAX_ATTEMPTS &&
+                    io->delay_ms)
+                        io->delay_ms(io->context, UB320I_RETRY_DELAY_MS);
+        }
+
+        *bypass = (ub320i_transport_u8)(response != 0);
+        return 0;
+}
+
+/*
  * Execute one bRequest=0x08 GPIO masked update.
  * Success returns 0 and stores the raw one-byte reply in readback.
  * The reply is deliberately not interpreted as a status byte.
