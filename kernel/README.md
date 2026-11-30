@@ -387,6 +387,26 @@ that a random Linux session is accepted by the physical tuner. Keep
 `enable_startup=false` and the URB reader dormant until the operational path
 has been reviewed and hardware validation is explicitly scheduled.
 
+## Channel-zero filter preparation coordinator (mock-tested; dormant)
+
+`ub320i_transport_prepare_channel0_filter()` composes the captured
+success-path sequence through injected transport I/O:
+
+1. Reset channel zero using request `0x09`, mode one.
+2. Read/modify/write bridge register `0x40` to enable TS-input bits 0–1,
+   preserving unrelated bits.
+3. Write the captured `0x1FFF` values to filter words `0x41` and `0x43`.
+4. Issue request `0x0A` and return its raw byte without interpreting it.
+
+The host test checks the exact request order and encodings, as well as early
+abort on failures at filter reset, register read/write and the final opaque
+query. The `0x1FFF` values are retained as capture-backed writes; their
+board-specific functional purpose is still unknown.
+
+**This helper has no production caller.** It does not program a PID table,
+issue request `0x12`, tune the tuner, start the channel or enable filter-run.
+Do not interpret the `0x0A` reply as readiness or tuner lock.
+
 ## Stream activation lifecycle coordinator (mock-tested; dormant)
 
 `ub320i_stream_lifecycle.h` coordinates the reconstructed activation order
