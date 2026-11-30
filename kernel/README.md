@@ -47,10 +47,10 @@ make -C tests clean test
 ```
 
 The tests compare all eight USB setup bytes, including little-endian
-`wValue`, `wIndex` and `wLength`, and check the status-prefixed I2C-write
-response contract. They use the same header as the kernel module and do not
-open USB devices or send commands. GPIO response bytes remain raw readback,
-not a generic status value.
+`wValue`, `wIndex` and `wLength`. They also exercise raw GPIO readback,
+status-prefixed I2C responses, the retry limit, and the open/write/close
+sequence (including gate closure after a target-write failure). They do not
+open USB devices or send commands.
 
 ## Dormant operational transport helpers
 
@@ -70,8 +70,9 @@ buffer for every control-IN response; the mock layer can run without USB.
 These functions are deliberately not called from USB `.probe`. The warm
 probe remains read-only, and there is no automatic GPIO startup, tuner
 initialization, tuning, bulk streaming or DVB registration. This change
-provides tested primitives only; the full startup ordering remains a separate
-implementation stage.
+provides mockable primitives only; the full startup ordering remains a separate
+implementation stage. Run the host test target before using these helpers in a
+hardware bring-up.
 
 ## Build
 
