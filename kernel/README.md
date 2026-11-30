@@ -408,6 +408,17 @@ mode, range validation, and fail-fast behavior.
 owned by the Linux device state, and neither helper is called from probe,
 startup, PID-list programming, or stream setup.
 
+## BDA PID property dispatch selectors (static analysis)
+
+The archived Windows property dispatcher at VA `0x15704` reads an internal
+selector from `[r13+0x10]`. Selector 1 accepts an even-length array of
+16-bit PIDs and invokes the 32-entry PID-list handler at VA `0x16C78`.
+Selector 2 requires an exact 8-byte payload and invokes the single-PID
+reconfiguration handler at VA `0x17758`. These are separate cases in one
+dispatcher; the selector values are not identified as public property IDs or
+GUID values. The Linux code currently implements only the standalone
+transport primitive and a pure parser, not this dispatcher.
+
 ## 32-entry PID filter-table writer (mock-tested; dormant)
 
 `ub320i_transport_program_pid_filter_table()` implements the separate
