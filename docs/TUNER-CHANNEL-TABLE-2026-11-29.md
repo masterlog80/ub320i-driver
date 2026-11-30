@@ -93,3 +93,13 @@ The eight-register initialization block also writes `C0:00..04 = 10 F1 D8 9D 09`
 The USB transfers are vendor-IN control transfers. The tuner write bytes are carried in the setup packet's `wIndex`, not a USB OUT data stage. The vendor-encoded address bytes are retained as `0xEE` and `0xC0`; this note does not assume a physical 7-bit address mapping or claim to have captured electrical I²C waveforms.
 
 No kernel driver behavior was added and no USB command was sent during this offline reconstruction.
+
+
+## Final frequency-apply write
+
+The routine at VA `0x1A78C` does not finish after the three gated tuner
+register writes. It waits 30 ms, then performs one additional ungated I2C
+write to encoded address `0xEE`, register `0x01`, value `0x02`. This is
+the final apply/commit step in the recovered sequence. The Linux
+`ub320i_transport_tuner_set_frequency()` helper now includes that write and
+does not publish the selected channel if the apply operation fails.

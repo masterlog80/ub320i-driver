@@ -161,6 +161,11 @@ the channel-22 register values and the three gate-wrapped write triplets.
 Failure tests confirm that a failed target write still attempts gate closure,
 and that a failed gate-open does not continue to the target write.
 
+The channel-tune helper now includes the final ungated
+`0xEE:0x01 = 0x02` write after the 30-ms settling delay, as seen at Windows
+driver VA `0x1A78C`. The three gated `0xC0:0x05..0x07` selector writes alone
+are not the complete tune sequence.
+
 ## Frontend lock and signal-level reconstruction (offline only)
 
 The original Windows x64 driver exposes two getters:
