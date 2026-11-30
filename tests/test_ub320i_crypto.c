@@ -79,6 +79,29 @@ static void test_device_info_from_captured_config(void)
                        NULL, device_info) == -EINVAL);
         assert(ub320i_crypto_build_device_info_from_config(
                        captured_config, NULL) == -EINVAL);
+
+        {
+                ub320i_crypto_u8 invalid[
+                        UB320I_CRYPTO_DEVICE_CONFIG_SIZE];
+
+                memcpy(invalid, captured_config, sizeof(invalid));
+                memset(device_info, 0x5a, sizeof(device_info));
+                invalid[0] = 0x00;
+                assert(ub320i_crypto_build_device_info_from_config(
+                               invalid, device_info) == -EREMOTEIO);
+                for (unsigned int i = 0; i < sizeof(device_info); i++)
+                        assert(device_info[i] == 0x5a);
+
+                memcpy(invalid, captured_config, sizeof(invalid));
+                invalid[1] ^= 0x01;
+                assert(ub320i_crypto_build_device_info_from_config(
+                               invalid, device_info) == -ENODEV);
+
+                memcpy(invalid, captured_config, sizeof(invalid));
+                invalid[5] ^= 0x01;
+                assert(ub320i_crypto_build_device_info_from_config(
+                               invalid, device_info) == -ENODEV);
+        }
 }
 
 static void test_round10_key_mixing(void)
