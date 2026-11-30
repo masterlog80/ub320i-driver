@@ -981,3 +981,24 @@ The injected feed callbacks are invoked with this mutex already held. They
 must not recursively acquire it. This serializes the DVB-originated control
 operations; it does not yet provide the missing hardware feed implementation
 or enable probe registration.
+
+
+## Type-0x11 dynamic parameter transport
+
+The captured Windows initialization sends 16 synchronous vendor-IN request
+`0x13` operations. Each request has `wIndex=0`, `wLength=1`, and
+`wValue=(parameter_high << 8) | parameter_low`. The low bytes are the
+bit-reversed sequence for indices 0–15. The high bytes are the bit-reversed
+mixed-seed bytes. Windows then sends four additional copies of the final
+parameter word (captured value `0x391E` for this session). All 20 captured
+responses are one byte, `0x01`.
+
+`ub320i_crypto_transport.h` implements this exact 16+4 sequence, checks the
+one-byte success response, and aborts on the first transport, short-response,
+or status error. It adds no retry or artificial delay; each synchronous
+control transfer completes before the next request. Host tests compare all
+20 setup values with the capture and exercise mid-sequence failures.
+
+The runtime exposes an explicit wrapper for this operation, but neither the
+wrapper nor the transport helper is called by probe/startup. These requests
+change device state and remain dormant pending a controlled hardware test.
