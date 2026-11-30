@@ -12,6 +12,7 @@
  */
 #ifdef __KERNEL__
 #include <linux/errno.h>
+#include <linux/jiffies.h>
 #include <linux/string.h>
 #include <linux/types.h>
 #include <media/dvb_frontend.h>
@@ -99,7 +100,7 @@ ub320i_dvb_tune(struct dvb_frontend *fe, bool re_tune,
         int ret;
 
         if (delay)
-                *delay = 100;
+                *delay = msecs_to_jiffies(100);
 
         if (re_tune) {
                 ret = ub320i_dvb_set_frontend(fe);
