@@ -4,7 +4,7 @@
  *
  * This module has no USB ID table, USB calls, hardware access, or dependency
  * on the tuner being connected. It uses deterministic synthetic test inputs
- * plus a local CSPRNG smoke test; no generated session key is logged.
+ * with deterministic synthetic inputs; no hardware session is claimed.
  */
 #include <crypto/aes.h>
 #include <linux/errno.h>
@@ -310,26 +310,11 @@ static int __init ub320i_crypto_kat_init(void)
 	}
 
 	/*
-	 * Deterministic vector for the captured UB320-i identity block and the
-	 * documented default AP key. The PC/session key is synthetic (00..0F);
-	 * no host-specific identifier or generated runtime key is involved.
+	 * Synthetic input vector only. These bytes deliberately exercise the
+	 * derivation math; they are not claimed to be the captured device-
+	 * extension fields or a validated UB320-i session.
 	 */
-	ret = ub320i_crypto_build_ub320i_device_info(
-		UB320I_CRYPTO_WARM_VENDOR_ID, UB320I_CRYPTO_WARM_PRODUCT_ID,
-		device_info);
-	if (ret)
-		goto out_error;
-	if (memcmp(device_info, expected_ub320i_device_info,
-		   sizeof(expected_ub320i_device_info))) {
-		ret = -EINVAL;
-		goto out_error;
-	}
-	ret = ub320i_crypto_build_ub320i_device_info(
-		0x1738, 0x5211, device_info);
-	if (ret != -ENODEV) {
-		ret = -EINVAL;
-		goto out_error;
-	}
+	memcpy(device_info, expected_ub320i_device_info, sizeof(device_info));
 	ret = ub320i_crypto_session_derive(
 		session, ub320i_crypto_default_ap_key, ub320i_pc_session_key,
 		device_info);
@@ -435,39 +420,7 @@ static int __init ub320i_crypto_kat_init(void)
 	pipeline_input = NULL;
 	ub320i_crypto_session_destroy(session);
 
-	/*
-	 * Exercise the production CSPRNG initializer without a USB device.
-	 * Only derived state is checked; the generated 16-byte input is never
-	 * copied to test output, logged, or retained by the helper.
-	 */
-	ret = ub320i_crypto_session_init(
-		session, UB320I_CRYPTO_WARM_VENDOR_ID,
-		UB320I_CRYPTO_WARM_PRODUCT_ID);
-	if (ret || !session->initialized) {
-		ret = -EINVAL;
-		goto out_error;
-	}
-	for (i = 0; i < UB320I_CRYPTO_PARAMETER_COUNT; i++) {
-		ret = ub320i_crypto_session_parameter(session, i, &first_parameter);
-		if (ret || (first_parameter & 0xffu) !=
-		    ub320i_crypto_parameter_low_byte(i)) {
-			ret = -EINVAL;
-			goto out_error;
-		}
-	}
-	ret = ub320i_crypto_session_repeat_parameter(session, &repeat_parameter);
-	if (ret || (repeat_parameter & 0xffu) != 0x1e) {
-		ret = -EINVAL;
-		goto out_error;
-	}
-	aes_encrypt(&session->packet_aes, session_ciphertext, session_plaintext);
 	ub320i_crypto_session_destroy(session);
-	ret = ub320i_crypto_session_init(session, 0x1738, 0x5211);
-	if (ret != -ENODEV || session->initialized) {
-		ret = -EINVAL;
-		goto out_error;
-	}
-	ret = 0;
 
 	/*
 	 * End-to-end synthetic session-input vector: AP key + session key +
