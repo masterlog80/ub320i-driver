@@ -65,14 +65,8 @@ ub320i_transport_gpio_update(const struct ub320i_transport_io *io,
 }
 
 /*
- * Execute one status-prefixed 0x02 I2C-shaped read. The recovered KWorld
- * wrapper retries an individual read up to 10 times with 10 ms gaps and
- * accepts only a complete response whose leading status byte is 0x01.
- *
- * The current reverse-engineered callers need one- and two-byte reads; keep
- * the stack response bounded to those observed lengths. Data is copied only
- * after a complete successful response, so caller output is unchanged on
- * exhaustion or malformed/short replies.
+ * Execute one status-prefixed 0x02 I2C-shaped read attempt. The caller owns
+ * retry policy; this is used by startup's outer capability-probe loop.
  */
 static inline int
 ub320i_transport_i2c_read(const struct ub320i_transport_io *io,
@@ -84,8 +78,7 @@ ub320i_transport_i2c_read(const struct ub320i_transport_io *io,
 {
         struct ub320i_control_request request;
         ub320i_transport_u8 response[UB320I_I2C_MAX_READ_BYTES + 1u];
-        unsigned int attempt;
-        int ret = -EREMOTEIO;
+        int ret;
 
         if (!io || !io->control_in || !data || data_length == 0 ||
             data_length > UB320I_I2C_MAX_READ_BYTES)
@@ -93,19 +86,45 @@ ub320i_transport_i2c_read(const struct ub320i_transport_io *io,
 
         ub320i_build_i2c_read_request(&request, address_byte, reg, index,
                                       data_length);
+        ret = io->control_in(io->context, &request, response,
+                             sizeof(response));
+        if (ret < 0)
+                return ret;
+        if (ret != request.length ||
+            !ub320i_i2c_read_response_ok(response, request.length,
+                                         data_length))
+                return -EREMOTEIO;
+
+        memcpy(data, response + 1, data_length);
+        return 0;
+}
+
+/*
+ * Retry one individual I2C read up to 10 attempts with 10 ms gaps. This
+ * matches the Windows helper used by callback predicate VA 0x1AEDC. Startup's
+ * capability probe deliberately uses the one-shot helper above inside its
+ * own retry loop, avoiding a nested 100-attempt retry.
+ */
+static inline int
+ub320i_transport_i2c_read_retry(const struct ub320i_transport_io *io,
+                                ub320i_transport_u8 address_byte,
+                                ub320i_transport_u8 reg,
+                                ub320i_transport_u16 index,
+                                ub320i_transport_u8 *data,
+                                ub320i_transport_u8 data_length)
+{
+        unsigned int attempt;
+        int ret = -EREMOTEIO;
+
+        if (!io || !io->control_in || !data || data_length == 0 ||
+            data_length > UB320I_I2C_MAX_READ_BYTES)
+                return -EINVAL;
 
         for (attempt = 0; attempt < UB320I_RETRY_MAX_ATTEMPTS; attempt++) {
-                ret = io->control_in(io->context, &request, response,
-                                     sizeof(response));
-                if (ret == request.length &&
-                    ub320i_i2c_read_response_ok(response, request.length,
-                                                data_length)) {
-                        memcpy(data, response + 1, data_length);
+                ret = ub320i_transport_i2c_read(io, address_byte, reg,
+                                                index, data, data_length);
+                if (!ret)
                         return 0;
-                }
-
-                if (ret >= 0)
-                        ret = -EREMOTEIO;
 
                 if (attempt + 1u < UB320I_RETRY_MAX_ATTEMPTS &&
                     io->delay_ms)
