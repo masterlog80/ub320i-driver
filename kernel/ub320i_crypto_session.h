@@ -16,6 +16,7 @@
 #ifdef __KERNEL__
 #include <crypto/aes.h>
 #include <linux/errno.h>
+#include <linux/random.h>
 #include <linux/string.h>
 #include <linux/types.h>
 
@@ -127,6 +128,35 @@ ub320i_crypto_session_derive_from_config(
         memzero_explicit(device_info, sizeof(device_info));
         if (ret)
                 memzero_explicit(session, sizeof(*session));
+        return ret;
+}
+
+/*
+ * Linux replacement for HPVR's machine-fingerprint PC key. The Windows
+ * driver does not validate this second property-ID-9 block against the AP
+ * candidate tables; it is an AES input used to derive both the host packet
+ * context and the matching 0x13 device parameters.
+ *
+ * This is a static-analysis-based Linux design, not hardware-validated.
+ * The random input is generated per session, never retained or logged, and
+ * wiped immediately after deriving the session state.
+ */
+static inline int
+ub320i_crypto_session_derive_random_from_config(
+                struct ub320i_crypto_session *session,
+                const ub320i_crypto_u8 ap_key[UB320I_CRYPTO_AES128_KEY_SIZE],
+                const ub320i_crypto_u8 config[UB320I_CRYPTO_DEVICE_CONFIG_SIZE])
+{
+        ub320i_crypto_u8 pc_session_key[UB320I_CRYPTO_AES128_KEY_SIZE];
+        int ret;
+
+        if (!session || !ap_key || !config)
+                return -EINVAL;
+
+        get_random_bytes(pc_session_key, sizeof(pc_session_key));
+        ret = ub320i_crypto_session_derive_from_config(
+                session, ap_key, pc_session_key, config);
+        memzero_explicit(pc_session_key, sizeof(pc_session_key));
         return ret;
 }
 
