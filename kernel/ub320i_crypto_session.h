@@ -99,6 +99,37 @@ ub320i_crypto_session_derive_from_extension(
         return ret;
 }
 
+/*
+ * Derive from the raw 58-byte device configuration response returned by
+ * request 0x0C. This keeps the extension offsets in one tested parser rather
+ * than requiring callers to manufacture three independent field pointers.
+ */
+static inline int
+ub320i_crypto_session_derive_from_config(
+                struct ub320i_crypto_session *session,
+                const ub320i_crypto_u8 ap_key[UB320I_CRYPTO_AES128_KEY_SIZE],
+                const ub320i_crypto_u8 pc_session_key[
+                        UB320I_CRYPTO_AES128_KEY_SIZE],
+                const ub320i_crypto_u8 config[UB320I_CRYPTO_DEVICE_CONFIG_SIZE])
+{
+        ub320i_crypto_u8 device_info[UB320I_CRYPTO_AES128_KEY_SIZE];
+        int ret;
+
+        if (!session || !ap_key || !pc_session_key || !config)
+                return -EINVAL;
+
+        ret = ub320i_crypto_build_device_info_from_config(config,
+                                                          device_info);
+        if (!ret)
+                ret = ub320i_crypto_session_derive(session, ap_key,
+                                                   pc_session_key,
+                                                   device_info);
+        memzero_explicit(device_info, sizeof(device_info));
+        if (ret)
+                memzero_explicit(session, sizeof(*session));
+        return ret;
+}
+
 /* Retrieve one of the 16 derived high/low parameter words for request 0x13. */
 static inline int
 ub320i_crypto_session_parameter(

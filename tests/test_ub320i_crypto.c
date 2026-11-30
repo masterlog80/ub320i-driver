@@ -53,6 +53,34 @@ static void test_device_info_key_layout(void)
 	       -EINVAL);
 }
 
+static void test_device_info_from_captured_config(void)
+{
+        static const ub320i_crypto_u8 captured_config[
+                UB320I_CRYPTO_DEVICE_CONFIG_SIZE] = {
+                0x01, 0xae, 0x36, 0x1b, 0x80, 0xb3, 0x20, 0x4b,
+                0x57, 0x6f, 0x72, 0x6c, 0x64, 0x20, 0x20, 0x20,
+                0x20, 0x49, 0x53, 0x44, 0x42, 0x2d, 0x54, 0x20,
+                0x55, 0x42, 0x33, 0x32, 0x30, 0x2d, 0x69, 0x20,
+                0x20, 0x55, 0x42, 0x33, 0x32, 0x30, 0x2d, 0x69,
+                0x20, 0x49, 0x52, 0x20, 0x20, 0x20, 0x20, 0x20,
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x06,
+        };
+        static const ub320i_crypto_u8 expected[16] = {
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x1b, 0x80, 0xb3, 0x20, 0xef, 0x00, 0xee, 0xfb,
+        };
+        ub320i_crypto_u8 device_info[16];
+
+        assert(ub320i_crypto_build_device_info_from_config(
+                       captured_config, device_info) == 0);
+        assert(memcmp(device_info, expected, sizeof(expected)) == 0);
+        assert(ub320i_crypto_build_device_info_from_config(
+                       NULL, device_info) == -EINVAL);
+        assert(ub320i_crypto_build_device_info_from_config(
+                       captured_config, NULL) == -EINVAL);
+}
+
 static void test_round10_key_mixing(void)
 {
 	static const ub320i_crypto_u8 ap_round10[16] = {
@@ -110,6 +138,7 @@ int main(void)
 {
 	test_bit_reverse();
 	test_device_info_key_layout();
+	test_device_info_from_captured_config();
 	test_round10_key_mixing();
 	test_parameter_mapping();
 

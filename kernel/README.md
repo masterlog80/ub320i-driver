@@ -377,35 +377,42 @@ vector fails.
 
 `ub320i_crypto_session.h` contains the private derivation helper for the
 type-0x11 mode-0 packet context and matching dynamic `0x13` parameter values.
-The derivation accepts the AP key, PC/session-key input, and device-information
-block explicitly. The convenience path that fabricated a device-information
-block from zero bytes plus USB VID/PID, and the path that silently substituted
-a random PC/session key, have been removed.
+The AP key and PC/session-key inputs remain explicit because the Windows
+Kernel Streaming property ID 9 supplies them as a 32-byte payload split into
+two 16-byte blocks. A random Linux substitute is not yet validated against
+the physical device.
 
-The Windows disassembly identifies the device-information block as three
-device-extension fields (8 bytes at `+0x611`, 2 bytes at `+0x5E3`, and 2
-bytes at `+0x5E5`) followed by `EF 00 EE FB`. The exact runtime values of
-those fields have not yet been recovered for Linux. The helper
-`ub320i_crypto_session_derive_from_extension()` therefore requires all three
-fields from its caller and builds the 16-byte block using the shared
-`ub320i_crypto_build_device_info_key()` routine. It does not infer them from
-USB descriptors or default them to zero.
+The device-information input is now grounded in the captured read-only
+configuration request. Windows issues vendor-IN request
+`C0 0C 00 00 00 00 3A 00` and receives 58 bytes into its device extension at
+`+0x5E0`. The crypto routine reads:
+- 8 bytes at extension `+0x611` (configuration response offsets 49–56)
+- 2 bytes at `+0x5E3` (response offsets 3–4)
+- 2 bytes at `+0x5E5` (response offsets 5–6)
+- fixed suffix `EF 00 EE FB`
 
-The PC/session input used by Windows is derived from host-specific Windows
-identifiers. A random Linux substitute remains a hypothesis, not a validated
-equivalent. The session API now requires the caller to provide that input
-explicitly; it does not generate or retain a replacement. The CPU-only KAT
-uses deterministic synthetic values solely to test AES/seed/parameter math.
-Those vectors are not captured device values and do not establish that the
-physical tuner will accept the resulting parameters or that decrypted output
-is MPEG-TS.
+The supplied capture contains `1B 80` at response offsets 3–4,
+`B3 20` at offsets 5–6, and eight zero bytes at offsets 49–56. Thus the
+captured device-information AES input is
+`00 00 00 00 00 00 00 00 1B 80 B3 20 EF 00 EE FB`.
+The helper `ub320i_crypto_build_device_info_from_config()` extracts these
+fields from the complete 58-byte response; it does not synthesize them from
+USB descriptors. `ub320i_transport_read_device_config()` issues the
+read-only request once and rejects short responses without modifying the
+caller's output buffer.
 
 The dormant `ub320i_stream_runtime_init()` now requires the AP key,
-PC/session input, and all three device-extension fields as explicit arguments.
-It still does not send the `0x13` writes, start endpoint `0x81`, or decrypt
-live bulk records. No probe/startup/stream path calls that runtime initializer.
-Keep `enable_startup=false` and the URB reader dormant until the missing
-session inputs and device-side behavior are validated.
+PC/session input, and raw 58-byte device-configuration response. This composes
+the captured device fields into the crypto derivation, but does not establish
+that the two property-ID-9 inputs or the Linux PC/session-key strategy are
+valid for live reception. The CPU-only KAT uses the captured device config
+with deterministic test AP/PC keys; it is not a live-session validation.
+
+The config-read helper and runtime remain disconnected from probe. No
+`0x0C` request, `0x13` write, GPIO operation, endpoint `0x81` submission,
+or DVB registration is activated by this change. Keep `enable_startup=false`
+and the URB reader dormant until the remaining session inputs and
+device-side behavior are validated.
 
 ## Session-derived `0x13` transport bridge (mock-tested; not connected to probe)
 

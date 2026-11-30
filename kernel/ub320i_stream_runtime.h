@@ -34,10 +34,9 @@ struct ub320i_stream_runtime {
 };
 
 /*
- * Prepare the software chain for an already warm UB320-i interface. This
- * derives an ephemeral session, binds the validated TS sink to the consumer,
- * and initializes the dormant bulk-URB adapter. No URB is allocated or
- * submitted and no device control request is sent here.
+ * Prepare the software chain using the two explicit property-ID-9 key blocks
+ * and the raw 58-byte response from the captured read-only request 0x0C.
+ * No URB is allocated or submitted and no device control request is sent here.
  */
 static inline int
 ub320i_stream_runtime_init(struct ub320i_stream_runtime *runtime,
@@ -46,9 +45,8 @@ ub320i_stream_runtime_init(struct ub320i_stream_runtime *runtime,
                                    UB320I_CRYPTO_AES128_KEY_SIZE],
                            const ub320i_crypto_u8 pc_session_key[
                                    UB320I_CRYPTO_AES128_KEY_SIZE],
-                           const ub320i_crypto_u8 extension_611[8],
-                           const ub320i_crypto_u8 extension_5e3[2],
-                           const ub320i_crypto_u8 extension_5e5[2],
+                           const ub320i_crypto_u8 device_config[
+                                   UB320I_CRYPTO_DEVICE_CONFIG_SIZE],
                            ub320i_ts_sink_record_fn consume,
                            void *consume_context)
 {
@@ -58,9 +56,9 @@ ub320i_stream_runtime_init(struct ub320i_stream_runtime *runtime,
                 return -EINVAL;
 
         memset(runtime, 0, sizeof(*runtime));
-        ret = ub320i_crypto_session_derive_from_extension(
+        ret = ub320i_crypto_session_derive_from_config(
                         &runtime->session, ap_key, pc_session_key,
-                        extension_611, extension_5e3, extension_5e5);
+                        device_config);
         if (ret)
                 return ret;
 

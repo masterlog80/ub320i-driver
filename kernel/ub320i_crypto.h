@@ -25,9 +25,13 @@ typedef uint8_t ub320i_crypto_u8;
 #define UB320I_CRYPTO_AES128_KEY_SIZE 16u
 #define UB320I_CRYPTO_PARAMETER_COUNT 16u
 #define UB320I_CRYPTO_AES128_ROUNDS   10u
+#define UB320I_CRYPTO_DEVICE_CONFIG_SIZE 58u
 
 #define UB320I_CRYPTO_DEVICE_INFO_PREFIX_SIZE 12u
 #define UB320I_CRYPTO_DEVICE_INFO_SUFFIX_SIZE 4u
+#define UB320I_CRYPTO_CONFIG_EXT_5E3_OFFSET 3u
+#define UB320I_CRYPTO_CONFIG_EXT_5E5_OFFSET 5u
+#define UB320I_CRYPTO_CONFIG_EXT_611_OFFSET 49u
 
 /*
  * Build the device-information AES input from the exact raw extension fields:
@@ -55,6 +59,33 @@ ub320i_crypto_build_device_info_key(
 	memcpy(device_info + UB320I_CRYPTO_DEVICE_INFO_PREFIX_SIZE,
 	       suffix, sizeof(suffix));
 	return 0;
+}
+
+/*
+ * Extract the three device-extension fields from the captured 58-byte
+ * configuration response. The Windows driver copies this response at
+ * extension offset +0x5E0, so:
+ *   +0x5E3 -> response[3..4]
+ *   +0x5E5 -> response[5..6]
+ *   +0x611 -> response[49..56]
+ *
+ * The 16-byte AES input remains extension[+0x611..+0x618],
+ * extension[+0x5E3..+0x5E4], extension[+0x5E5..+0x5E6],
+ * followed by EF 00 EE FB.
+ */
+static inline int
+ub320i_crypto_build_device_info_from_config(
+                const ub320i_crypto_u8 config[UB320I_CRYPTO_DEVICE_CONFIG_SIZE],
+                ub320i_crypto_u8 device_info[UB320I_CRYPTO_AES128_KEY_SIZE])
+{
+        if (!config || !device_info)
+                return -EINVAL;
+
+        return ub320i_crypto_build_device_info_key(
+                        config + UB320I_CRYPTO_CONFIG_EXT_611_OFFSET,
+                        config + UB320I_CRYPTO_CONFIG_EXT_5E3_OFFSET,
+                        config + UB320I_CRYPTO_CONFIG_EXT_5E5_OFFSET,
+                        device_info);
 }
 
 /*
