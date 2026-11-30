@@ -219,6 +219,69 @@ ub320i_transport_channel_command(const struct ub320i_transport_io *io,
 }
 
 /*
+ * The Windows single-PID reconfiguration path snapshots registers 0x00..0x40
+ * in one request-0x04 transfer. Keep this bound explicit: 65 data bytes plus
+ * the leading status byte fit in the fixed response buffer below.
+ */
+#define UB320I_BRIDGE_TABLE_SNAPSHOT_SIZE 0x41u
+
+/*
+ * Read a bounded contiguous bridge-register block through request 0x04.
+ * The response is status-prefixed; only the following data bytes are copied.
+ * Channel one uses the alternate bit-7 register-selector encoding.
+ */
+static inline int
+ub320i_transport_bridge_read_block(
+                const struct ub320i_transport_io *io,
+                ub320i_transport_u8 channel,
+                ub320i_transport_u8 start_reg,
+                ub320i_transport_u8 *data,
+                ub320i_transport_u16 data_length)
+{
+        ub320i_transport_u8 response[
+                UB320I_BRIDGE_TABLE_SNAPSHOT_SIZE + 1u];
+        struct ub320i_control_request request;
+        ub320i_transport_u8 reg;
+        int ret;
+
+        if (!io || !io->control_in || !data || channel > 1u ||
+            !data_length ||
+            data_length > UB320I_BRIDGE_TABLE_SNAPSHOT_SIZE ||
+            start_reg > 0x7fu ||
+            (unsigned int)start_reg + (unsigned int)data_length > 0x80u)
+                return -EINVAL;
+
+        reg = channel ? (ub320i_transport_u8)(start_reg | 0x80u) :
+                        start_reg;
+        ub320i_build_request(&request, UB320I_BRIDGE_REQ_READ, reg, 0,
+                             data_length + 1u);
+
+        ret = io->control_in(io->context, &request, response,
+                             sizeof(response));
+        if (ret < 0)
+                return ret;
+        if (ret != request.length ||
+            response[0] != UB320I_I2C_STATUS_OK)
+                return -EREMOTEIO;
+
+        memcpy(data, response + 1, data_length);
+        return 0;
+}
+
+/* Capture the exact 65-byte PID/control table image used by the Windows path. */
+static inline int
+ub320i_transport_read_pid_filter_snapshot(
+                const struct ub320i_transport_io *io,
+                ub320i_transport_u8 channel,
+                ub320i_transport_u8 snapshot[
+                        UB320I_BRIDGE_TABLE_SNAPSHOT_SIZE])
+{
+        return ub320i_transport_bridge_read_block(
+                io, channel, 0, snapshot,
+                UB320I_BRIDGE_TABLE_SNAPSHOT_SIZE);
+}
+
+/*
  * Reproduce the vendor's generic multi-register writer (VA 0x15BD8).
  *
  * Writes a byte range in sequential request-0x05 chunks of at most three
