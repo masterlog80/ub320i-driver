@@ -23,7 +23,7 @@ USB identifiers and descriptors are useful for identifying the device. They do n
 |---|---|---|
 | USB identity | Cold ID `1738:5211` and warm ID `1b80:b320` both observed on Ubuntu; Proxmox physical-port passthrough (`host=1-6`) follows the product-ID change | Repeat enumeration after a clean power-cycle |
 | Firmware upload | Verified 16 KiB image; DMA-safe upload path completed all four captured OUT transfers (10,240 bytes) and the tuner re-enumerated as `1b80:b320` | Repeat the complete cold-to-warm test with the final disconnect-callback revision |
-| Warm chip identification | Final source built against Ubuntu 6.8.0-151-generic and its read-only register-2 probe returned status `01`, ID `11 52` | No further identification operation; operational startup is not enabled |
+| Warm chip identification | Read-only register-2 probe returns status `01`, ID `11 52`, on Ubuntu 6.8.0-151-generic | Default probe stays read-only; opt-in startup state-machine revision awaits target-VM validation |
 | Operational commands | DMA-safe, mockable GPIO/I²C transport and the captured type-0x11/type-0x16 startup branch are implemented | Startup is opt-in and unvalidated on hardware; GPIO pin roles/polarity and the later bridge/stream commands remain open |
 | Startup | Two complete 19-write `0xEE` + eight-write `0xC0` groups captured; one earlier helper call aborts after ten failures, then recovery succeeds on attempt five; second run succeeds on attempt ten | Hardware validation; GPIO pin mapping/polarity; Windows state-byte mapping for final failure path |
 | Tuning | 56-entry channels 13–68 table; three-register selector sequence; 22 captured I²C gate-open/write/close triplets | Device identities behind encoded address bytes `EE`/`C0`, electrical I²C behavior, demodulator lock checks and Linux hardware validation |
@@ -170,7 +170,8 @@ ub320i-driver/
 │   ├── README.md
 │   ├── ub320i_fw.c
 │   ├── ub320i_protocol.h
-│   └── ub320i_transport.h
+│   ├── ub320i_transport.h
+│   └── ub320i_startup.h
 ├── docs/
 │   ├── KS-PROPERTY-ID-9-AES-ANALYSIS-2026-11-29.md
 │   ├── LINUX-HOST-INVENTORY.md
