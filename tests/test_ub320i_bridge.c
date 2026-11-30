@@ -273,6 +273,49 @@ static void test_filter_reset_and_stream_channel_commands(void)
                -EINVAL);
 }
 
+
+static void test_opaque_query_shapes_and_raw_responses(void)
+{
+        struct mock_bridge mock = { .response_status = 0x01,
+                                    .channel_status = 0x5a };
+        struct ub320i_transport_io io = mock_io(&mock);
+        struct ub320i_control_request request;
+        ub320i_transport_u8 raw = 0;
+
+        assert(ub320i_bridge_build_opaque_query_request(
+                &request, UB320I_BRIDGE_REQ_OPAQUE_0A) == 0);
+        assert(request.request == 0x0a);
+        assert(request.value == 0);
+        assert(request.index == 0);
+        assert(request.length == 1);
+
+        assert(ub320i_transport_opaque_query(
+                &io, UB320I_BRIDGE_REQ_OPAQUE_0A, &raw) == 0);
+        assert(raw == 0x5a);
+        assert(mock.request_count == 1);
+        assert(mock.requests[0].request == 0x0a);
+        assert(mock.requests[0].value == 0);
+        assert(mock.requests[0].index == 0);
+        assert(mock.requests[0].length == 1);
+
+        mock.channel_status = 0xa5;
+        raw = 0;
+        assert(ub320i_transport_opaque_query(
+                &io, UB320I_BRIDGE_REQ_OPAQUE_12, &raw) == 0);
+        assert(raw == 0xa5);
+        assert(mock.request_count == 2);
+        assert(mock.requests[1].request == 0x12);
+        assert(mock.requests[1].value == 0);
+        assert(mock.requests[1].index == 0);
+        assert(mock.requests[1].length == 1);
+
+        assert(ub320i_bridge_build_opaque_query_request(&request, 0x0b) ==
+               -EINVAL);
+        assert(ub320i_transport_opaque_query(&io, 0x0b, &raw) == -EINVAL);
+        assert(ub320i_transport_opaque_query(&io, 0x0a, NULL) == -EINVAL);
+        assert(mock.request_count == 2);
+}
+
 int main(void)
 {
         test_bridge_read_builder();
@@ -282,6 +325,7 @@ int main(void)
         test_filter_control_read_modify_write();
         test_filter_update_rejects_unknown_bits();
         test_filter_reset_and_stream_channel_commands();
+        test_opaque_query_shapes_and_raw_responses();
 
         puts("UB320-i bridge/stream control tests: PASS");
         return 0;

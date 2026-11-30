@@ -85,7 +85,8 @@ captured request fields for bridge register read/write (`0x04`/`0x05`),
 channel-filter reset (`0x09`), and stream-channel start/stop
 (`0x06`/`0x07`). The helpers are included by the kernel module so the
 kernel compiler checks their types, but **the warm-device probe does not call
-them**.
+them**. The same header also exposes the exact one-byte zero-setup request
+shapes for opaque requests `0x0A` and `0x12`.
 
 - `0x04`: register selector in the low byte of `wValue`; response is status
   `0x01` followed by register data.
@@ -95,6 +96,10 @@ them**.
 - `0x09`: channel in the low byte and mode in the high byte of `wValue`.
 - `0x06`/`0x07`: channel in `wValue`, with the one-byte `0x01` response
   observed in the capture.
+- `0x0A`/`0x12`: zero `wValue`/`wIndex`, one-byte response. The new
+  `ub320i_transport_opaque_query()` returns that byte unchanged; it does not
+  interpret `0x01` as success, lock, readiness or power state. The `0x12`
+  caller must enforce the statically recovered type/state condition.
 
 Filter register `0x40` helpers preserve unrelated bits while updating only
 the corroborated TS-input bits 0–1 or filter-run bit 3. The filter reset
@@ -110,8 +115,8 @@ preserved in any future integration: allocate/start the host reader, issue
 bulk test is part of this change.
 
 Run `make -C tests clean test` for request-encoding, status handling,
-read/modify/write preservation and stream-command mock tests. All tests use
-an injected mock I/O function and do not open USB devices.
+read/modify/write preservation, stream-command and opaque-query mock tests.
+All tests use an injected mock I/O function and do not open USB devices.
 
 ## Tuner frequency selection (offline only)
 
