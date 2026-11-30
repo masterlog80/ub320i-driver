@@ -60,11 +60,13 @@ ub320i_stream_lifecycle_init(
 	    !ops->stop_reader)
 		return -EINVAL;
 
-	*lifecycle = (struct ub320i_stream_lifecycle) {
-		.ops = ops,
-		.context = context,
-		.state = UB320I_STREAM_LIFECYCLE_IDLE,
-	};
+	lifecycle->ops = ops;
+	lifecycle->context = context;
+	lifecycle->state = UB320I_STREAM_LIFECYCLE_IDLE;
+	lifecycle->reader_started = false;
+	lifecycle->channel_started = false;
+	lifecycle->last_start_error = 0;
+	lifecycle->last_cleanup_error = 0;
 	return 0;
 }
 
