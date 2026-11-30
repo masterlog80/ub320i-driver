@@ -11,7 +11,7 @@ test_ub320i_protocol: test_ub320i_protocol.c ../kernel/ub320i_protocol.h
 test_ub320i_transport: test_ub320i_transport.c ../kernel/ub320i_transport.h ../kernel/ub320i_protocol.h
 	$(CC) $(CFLAGS) -o $@ test_ub320i_transport.c
 
-test_ub320i_startup: test_ub320i_startup.c ../kernel/ub320i_transport.h ../kernel/ub320i_protocol.h
+test_ub320i_startup: test_ub320i_startup.c ../kernel/ub320i_startup.h ../kernel/ub320i_transport.h ../kernel/ub320i_protocol.h
 	$(CC) $(CFLAGS) -o $@ test_ub320i_startup.c
 
 test: all

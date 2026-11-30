@@ -2,10 +2,10 @@
 /*
  * KWorld UB320-i / AsicEN ASV5211: verified cold-boot firmware loader.
  *
- * This implements the captured cold-device firmware upload and one
- * read-only warm-device chip-ID request. Dormant, mockable GPIO/I2C transport
- * and one secondary startup-helper implementation are also present, but no
- * operational helper is called from probe and no DVB frontend is registered.
+ * This implements the captured cold-device firmware upload and a read-only
+ * warm-device chip-ID request. The reconstructed GPIO/capability/secondary-
+ * helper startup segment is strictly opt-in via enable_startup=false by
+ * default. No DVB frontend is registered.
  */
 #include <linux/delay.h>
 #include <linux/firmware.h>
@@ -16,6 +16,7 @@
 
 #include "ub320i_protocol.h"
 #include "ub320i_transport.h"
+#include "ub320i_startup.h"
 
 #define UB320I_VENDOR_ID          0x1738
 #define UB320I_BOOTLOADER_PRODUCT 0x5211
@@ -30,6 +31,15 @@
 #define UB320I_FIRMWARE_WINDEX    0x55dc
 #define UB320I_CONTROL_TIMEOUT   5000
 
+/*
+ * Startup GPIO/I2C operations are opt-in and remain off for normal binding.
+ * Enable only for a deliberate, reviewed hardware bring-up.
+ */
+static bool ub320i_enable_startup;
+module_param_named(enable_startup, ub320i_enable_startup, bool, 0444);
+MODULE_PARM_DESC(enable_startup,
+		 "Enable captured UB320-i GPIO/I2C startup sequence on the warm device (default: false)");
+
 struct ub320i_fw_segment {
 	u8 request;
 	u16 offset;
@@ -39,9 +49,10 @@ struct ub320i_fw_segment {
 /*
  * Operational transport adapter.
  *
- * These functions are intentionally not called from probe. They are the
- * DMA-safe USB boundary for the subsequently staged startup implementation.
- * Every request is vendor IN; the 0x03/0x14 write data remains in setup wIndex.
+ * These functions are used only after the explicit enable_startup parameter
+ * has opted the warm-device probe into the captured startup sequence. They
+ * provide a DMA-safe USB boundary; all requests are vendor IN and the
+ * 0x03/0x14 write data remains in setup wIndex.
  */
 static int ub320i_usb_control_in(void *context,
 				 const struct ub320i_control_request *request,
@@ -217,7 +228,8 @@ static int ub320i_upload_firmware(struct usb_device *udev,
  * data buffer; a stack array is not a suitable general USB transfer buffer.
  */
 static int ub320i_read_chip_id(struct usb_interface *intf,
-			       struct usb_device *udev)
+			       struct usb_device *udev,
+			       u8 *device_type)
 {
 	struct ub320i_control_request request;
 	u8 *response;
@@ -253,14 +265,18 @@ static int ub320i_read_chip_id(struct usb_interface *intf,
 		 UB320I_REGISTER_CHIP_ID, response[0], response[1], response[2]);
 
 	if (response[1] == 0x11 && response[2] == 0x52) {
+		if (device_type)
+			*device_type = 0x11;
 		dev_info(&intf->dev,
-			 "ASV5211 device type 0x11 detected; operational bring-up not yet enabled\n");
+			 "ASV5211 device type 0x11 detected\n");
 		ret = 0;
 		goto out;
 	}
 	if (response[1] == 0x16 && response[2] == 0x52) {
+		if (device_type)
+			*device_type = 0x16;
 		dev_info(&intf->dev,
-			 "ASV5211 device type 0x16 detected; operational bring-up not yet enabled\n");
+			 "ASV5211 device type 0x16 detected\n");
 		ret = 0;
 		goto out;
 	}
@@ -284,8 +300,41 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 
 	if (id->idVendor == UB320I_WARM_VENDOR_ID &&
 	    id->idProduct == UB320I_WARM_PRODUCT) {
+		struct ub320i_startup_report report;
+		struct ub320i_transport_io io;
+		unsigned int i;
+		u8 device_type = 0;
+
 		dev_info(&intf->dev, "UB320-i warm device detected\n");
-		return ub320i_read_chip_id(intf, udev);
+		ret = ub320i_read_chip_id(intf, udev, &device_type);
+		if (ret || !ub320i_enable_startup)
+			return ret;
+
+		io.context = udev;
+		io.control_in = ub320i_usb_control_in;
+		io.delay_ms = ub320i_usb_delay_ms;
+
+		dev_warn(&intf->dev,
+			 "explicit startup enable is active; sending captured GPIO/I2C initialization requests\n");
+		ret = ub320i_transport_run_startup(&io, device_type, 0,
+						   &report);
+		dev_info(&intf->dev,
+			 "startup report: capability=%s attempts=%u last_error=%d helper_calls=%u first=%d second=%d recovery=%u\n",
+			 report.capability_supported ? "supported" : "unsupported",
+			 report.capability_attempts, report.capability_last_error,
+			 report.helper_invocations, report.helper_results[0],
+			 report.helper_results[1], report.recovery_path_used);
+		for (i = 0; i < report.gpio_readback_count; i++)
+			dev_info(&intf->dev, "startup GPIO readback[%u]=%02x\n",
+				 i, report.gpio_readbacks[i]);
+		if (ret) {
+			dev_err(&intf->dev, "UB320-i startup failed: %d\n", ret);
+			return ret;
+		}
+
+		dev_info(&intf->dev,
+			 "UB320-i captured GPIO/capability/secondary-helper segment completed; later bridge and stream initialization is not run\n");
+		return 0;
 	}
 
 	dev_info(&intf->dev, "UB320-i cold bootloader detected\n");
@@ -330,6 +379,6 @@ static struct usb_driver ub320i_fw_driver = {
 module_usb_driver(ub320i_fw_driver);
 
 MODULE_AUTHOR("masterlog80 / UB320-i Linux driver research");
-MODULE_DESCRIPTION("KWorld UB320-i firmware loader and read-only warm probe");
+MODULE_DESCRIPTION("KWorld UB320-i firmware loader and opt-in startup bring-up");
 MODULE_LICENSE("GPL");
 MODULE_FIRMWARE(UB320I_FIRMWARE_NAME);
