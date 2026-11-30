@@ -449,4 +449,6 @@ Helper VA `0x1AEDC` returns false immediately for nonzero channel. For channel z
 
 This is a callback-driven state/recovery path, distinct from both the normal `0x164DC` initialization path and the initial 8-byte single-PID property handler. The saved image must not be treated as a universal Linux startup table.
 
+The pure branch policy is implemented in `kernel/ub320i_callback_recovery.h`. It models the state/counter/predicate/active-marker decisions only; it deliberately does not execute the recovery sequence or touch hardware. Host tests cover all reconstructed branches.
+
 The original Windows handlers have object-state and property-dispatch preconditions not represented by the Linux transport primitives. The Linux read/write helpers remain uncalled from probe, startup, PID-list programming and stream lifecycle. No USB PID writes have been tested on the physical UB320-i.
