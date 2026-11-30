@@ -14,6 +14,7 @@
 #ifdef __KERNEL__
 #include <linux/errno.h>
 #include <linux/types.h>
+#include <linux/string.h>
 typedef u8 ub320i_tsmon_u8;
 typedef u16 ub320i_tsmon_u16;
 typedef u64 ub320i_tsmon_u64;
