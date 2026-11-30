@@ -26,6 +26,8 @@ TARGET_ENDPOINT_IN = 0x81
 EXPECTED_COMPLETIONS = 866
 EXPECTED_4096_COMPLETIONS = 865
 EXPECTED_2048_COMPLETIONS = 1
+EXPECTED_SUCCESS_COMPLETIONS = 865
+EXPECTED_CANCELLED_COMPLETIONS_WITH_DATA = 1
 EXPECTED_BYTES = 3_545_088
 
 
@@ -105,6 +107,7 @@ def extract_bulk_payload(path: pathlib.Path) -> tuple[bytes, int, int]:
     raw = bytearray()
     completion_count = 0
     lengths: dict[int, int] = {}
+    statuses: dict[int, int] = {}
 
     for interface_id, captured_len, _original_len, packet, interfaces in iter_pcapng(path):
         if interface_id >= len(interfaces):
@@ -129,7 +132,6 @@ def extract_bulk_payload(path: pathlib.Path) -> tuple[bytes, int, int]:
             and bus == TARGET_BUS
             and device_address == TARGET_DEVICE_ADDRESS
             and endpoint == TARGET_ENDPOINT_IN
-            and status == 0
             and data_length > 0
         )
         if not is_target_completion:
@@ -147,6 +149,7 @@ def extract_bulk_payload(path: pathlib.Path) -> tuple[bytes, int, int]:
         raw.extend(payload)
         completion_count += 1
         lengths[data_length] = lengths.get(data_length, 0) + 1
+        statuses[status] = statuses.get(status, 0) + 1
 
     if completion_count != EXPECTED_COMPLETIONS:
         raise ValueError(f"expected {EXPECTED_COMPLETIONS} bulk completions, got {completion_count}")
@@ -154,10 +157,14 @@ def extract_bulk_payload(path: pathlib.Path) -> tuple[bytes, int, int]:
         raise ValueError(f"expected {EXPECTED_4096_COMPLETIONS} 4096-byte completions, got {lengths}")
     if lengths.get(2048, 0) != EXPECTED_2048_COMPLETIONS:
         raise ValueError(f"expected one 2048-byte completion, got {lengths}")
+    if statuses.get(0, 0) != EXPECTED_SUCCESS_COMPLETIONS:
+        raise ValueError(f"expected {EXPECTED_SUCCESS_COMPLETIONS} successful completions, got {statuses}")
+    if statuses.get(0xC0010000, 0) != EXPECTED_CANCELLED_COMPLETIONS_WITH_DATA:
+        raise ValueError(f"expected one cancelled completion with recorded payload, got {statuses}")
     if len(raw) != EXPECTED_BYTES:
         raise ValueError(f"expected {EXPECTED_BYTES} bulk bytes, got {len(raw)}")
 
-    return bytes(raw), completion_count, len(raw)
+    return bytes(raw), completion_count, len(raw), statuses
 
 
 def main() -> int:
@@ -169,7 +176,7 @@ def main() -> int:
         return 2
 
     try:
-        raw, completions, byte_count = extract_bulk_payload(CAPTURE)
+        raw, completions, byte_count, statuses = extract_bulk_payload(CAPTURE)
     except (OSError, ValueError, struct.error) as exc:
         print(f"USBPcap extraction failed: {exc}", file=sys.stderr)
         return 1
@@ -186,7 +193,7 @@ def main() -> int:
         sys.stderr.write(result.stdout.decode("utf-8", errors="replace"))
         return result.returncode
 
-    print(f"USBPcap payload extraction: PASS ({completions} completions, {byte_count} bytes)")
+    print(f"USBPcap payload extraction: PASS ({completions} completions, {byte_count} bytes; statuses={statuses})")
     sys.stdout.write(result.stdout.decode("utf-8", errors="replace"))
     return 0
 
