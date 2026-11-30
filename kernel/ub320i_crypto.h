@@ -18,12 +18,44 @@ typedef u8 ub320i_crypto_u8;
 #else
 #include <errno.h>
 #include <stdint.h>
+#include <string.h>
 typedef uint8_t ub320i_crypto_u8;
 #endif
 
 #define UB320I_CRYPTO_AES128_KEY_SIZE 16u
 #define UB320I_CRYPTO_PARAMETER_COUNT 16u
 #define UB320I_CRYPTO_AES128_ROUNDS   10u
+
+#define UB320I_CRYPTO_DEVICE_INFO_PREFIX_SIZE 12u
+#define UB320I_CRYPTO_DEVICE_INFO_SUFFIX_SIZE 4u
+
+/*
+ * Build the device-information AES input from the exact raw extension fields:
+ * eight bytes at +0x611, two bytes at +0x5E3, two bytes at +0x5E5, then the
+ * fixed suffix EF 00 EE FB. Inputs are byte arrays in captured memory order.
+ */
+static inline int
+ub320i_crypto_build_device_info_key(
+		const ub320i_crypto_u8 extension_611[8],
+		const ub320i_crypto_u8 extension_5e3[2],
+		const ub320i_crypto_u8 extension_5e5[2],
+		ub320i_crypto_u8 device_info[UB320I_CRYPTO_AES128_KEY_SIZE])
+{
+	static const ub320i_crypto_u8 suffix[UB320I_CRYPTO_DEVICE_INFO_SUFFIX_SIZE] = {
+		0xef, 0x00, 0xee, 0xfb,
+	};
+
+	if (!extension_611 || !extension_5e3 || !extension_5e5 ||
+	    !device_info)
+		return -EINVAL;
+
+	memcpy(device_info, extension_611, 8);
+	memcpy(device_info + 8, extension_5e3, 2);
+	memcpy(device_info + 10, extension_5e5, 2);
+	memcpy(device_info + UB320I_CRYPTO_DEVICE_INFO_PREFIX_SIZE,
+	       suffix, sizeof(suffix));
+	return 0;
+}
 
 /*
  * Reverse all eight bits. The vendor code uses this mapping to encode both
