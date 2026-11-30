@@ -145,6 +145,45 @@ the channel-22 register values and the three gate-wrapped write triplets.
 Failure tests confirm that a failed target write still attempts gate closure,
 and that a failed gate-open does not continue to the target write.
 
+## Bulk-reader queue lifecycle model (offline only)
+
+The Windows x64 disassembly reconstructs a host-reader setup with eight transfer
+contexts and a `0x0FA0`-byte transfer size. The host reader is prepared before
+the device-side stream-channel start request `0x06`. During teardown,
+request `0x07` precedes cleanup of the old reader resources.
+
+The mockable lifecycle model in `ub320i_stream_queue.h` captures the resource
+ordering without allocating real URBs or issuing USB commands:
+
+1. Allocate every queue slot.
+2. Submit every initial read only after all allocations succeed.
+3. On an allocation or initial-submit error, cancel submitted slots in
+   reverse order and release allocated slots in reverse order.
+4. On a successful completion, re-submit that slot while the queue is running.
+   A failed re-submit transitions the model to `FAILED`; the owner must
+   schedule teardown rather than retrying automatically.
+5. Teardown synchronously cancels remaining in-flight slots before releasing
+   any buffers/URB resources.
+
+The model is included by the kernel module so the target compiler checks it,
+but it has **no probe, startup, completion or disconnect caller**. Its
+callbacks are deterministic test seams, not a production USB adapter. In
+particular, they do not implement the spinlock/anchor/reference-count and
+disconnect synchronization required by a real asynchronous URB completion
+path. The future adapter must supply those rules, use DMA-capable transfer
+buffers and prevent completion callbacks from re-arming a queue after stop.
+
+The model does not send device request `0x06` or `0x07`, does not alter filter
+register `0x40`, and does not make the stream active. Preserve the reconstructed
+KWorld order in a later integration: prepare the host reader, issue `0x06`,
+then set filter-run bit 3. For teardown, issue `0x07` before killing/freeing
+the stream resources. No experimental command is permitted by this helper.
+
+Run `make -C tests clean test` to exercise the captured eight-slot /
+`0x0FA0` shape, allocation and submit rollback, completion re-submit,
+failed-queue shutdown, reverse-order cancellation/release and restart after
+stop.
+
 ## Captured startup state machine (opt-in)
 
 `ub320i_transport_run_startup()` models the known index-zero portion of
