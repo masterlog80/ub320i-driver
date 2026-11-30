@@ -67,7 +67,7 @@ ub320i_callback_predicate_from_read(int read_succeeded,
 }
 
 struct ub320i_callback_recovery_input {
-        ub320i_callback_u8 state;
+        ub320i_callback_u32 state;
         ub320i_callback_u8 active_marker;
         ub320i_callback_u8 channel;
         ub320i_callback_u8 predicate_known;
@@ -83,7 +83,7 @@ struct ub320i_callback_recovery_input {
 
 struct ub320i_callback_recovery_result {
         enum ub320i_callback_action action;
-        ub320i_callback_u8 next_state;
+        ub320i_callback_u32 next_state;
         ub320i_callback_u8 deliver_buffer;
         ub320i_callback_u8 restart_required;
         ub320i_callback_u8 consumer_counter_updated;
@@ -116,7 +116,7 @@ ub320i_callback_recovery_decide(
         const struct ub320i_callback_recovery_input *input,
         struct ub320i_callback_recovery_result *result)
 {
-        ub320i_callback_u8 state;
+        ub320i_callback_u32 state;
         int common_active_path = 0;
 
         if (!input || !result || input->channel > 1u ||
