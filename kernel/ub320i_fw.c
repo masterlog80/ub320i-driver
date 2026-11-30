@@ -30,6 +30,7 @@
 #include "ub320i_callback_recovery.h"
 #include "ub320i_callback_buffer.h"
 #include "ub320i_callback_channel.h"
+#include "ub320i_callback_handler.h"
 #include "ub320i_callback_predicate.h"
 #include "ub320i_callback_executor.h"
 
