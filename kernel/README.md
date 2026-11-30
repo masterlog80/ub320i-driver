@@ -448,6 +448,37 @@ board-specific functional purpose is still unknown.
 tune the tuner, start the channel or enable filter-run.
 Do not interpret the `0x0A` reply as readiness or tuner lock.
 
+## Single-PID property payload parser (host-tested; not connected)
+
+`ub320i_pid_property.h` parses the exact 8-byte BDA property payload used by
+the archived handler at VA `0x17758`. It preserves the opaque byte at offset
+2 and the unused byte at offset 3, masks the little-endian PID to 13 bits,
+and reproduces the observed arithmetic on the little-endian dword at offset
+4: ceiling division by five, clamp to 40, and substitute one for zero.
+
+The parser calls the derived dword result only `bounded_value`; its actual
+downstream semantic role remains unknown. The host tests cover byte order,
+PID masking, all rounding boundaries, zero/max clamping, and invalid lengths.
+The firmware-loader translation unit includes the header for kernel compiler
+coverage.
+
+**Pure parsing only:** the parser is not called from probe or a BDA property
+handler. It does not issue any bridge request or change device state.
+
+## Callback-driven PID snapshot recovery (analyzed; not implemented)
+
+The Windows callback/state branch at VA `0x17960` uses per-channel state
+`+0x3AC` and counters `+0x3BC`/`+0x3C0`. In state 2, after the counters
+change, it queries one byte through request `0x02` at encoded selector
+`0xEE`, register `0x32`; the helper checks mask `0x0A` but its semantic
+meaning is unknown. When the predicate is false and the channel is active,
+the callback stops the channel, releases the reader, resets the filter,
+restores the saved 65-byte image, and restarts the reader/channel path.
+
+This callback/state/counter recovery is not implemented. In particular,
+`0xEE:0x32` must not be described as a tuner-lock indication, and the saved
+snapshot remains per-channel runtime state rather than a fixed configuration.
+
 ## Stream activation lifecycle coordinator (mock-tested; dormant)
 
 `ub320i_stream_lifecycle.h` coordinates the captured parameter/filter/reader

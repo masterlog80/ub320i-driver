@@ -130,6 +130,48 @@ The independent ASV5211 implementation sends request `0x06` with `wValue=channel
 The independent implementation describes registers after `0x40` as channel-filter words and writes 16-bit values high-byte first. Its PLEX PX-W3U3 V2 path specifically writes `0x1FFF` to filter words `0x41` and `0x43` when the optional TS rate-converter path is present. The UB320-i capture uses the same register/value pair, so “channel-filter words” is supported; the PLEX-specific rate-converter purpose is **not** assigned to the UB320-i.
 
 The external code and board documentation are pinned to commit `63643f0019187e6fef80f0e17294bc7535207b6c`: [bridge filter and stream helpers](https://github.com/Till0196/coax/blob/63643f0019187e6fef80f0e17294bc7535207b6c/internal/coaxd/usb/bridge/asv5211/asv5211.go), [PLEX stream startup](https://github.com/Till0196/coax/blob/63643f0019187e6fef80f0e17294bc7535207b6c/internal/coaxd/usb/board/px3/px3.go), [PLEX board scope](https://github.com/Till0196/coax/blob/63643f0019187e6fef80f0e17294bc7535207b6c/docs/boards/px3.md).
+## 1b. Separate single-PID BDA property reconfiguration path
+
+The Windows property dispatcher has a second operation (command selector 2,
+8-byte input) that reaches VA `0x17758`. It is not part of the observed
+`0x164DC` initialization routine. The payload fields and call order are
+recorded in the [static driver analysis](WINDOWS-DRIVER-STATIC-ANALYSIS-2026-11-29.md);
+the short form is a 13-bit PID in bytes 0–1, an opaque byte 2, an unused byte 3,
+and a 32-bit field in bytes 4–7 that is transformed to `ceil(value/5)`,
+bounded to 1–40.
+
+This property path:
+1. Sends `0x07` and releases the existing reader.
+2. Reads the 65-byte per-channel bridge image (`0x00..0x40`).
+3. Issues `0x09`, with mode from a separate context byte.
+4. Writes the new PID into slot zero.
+5. Reads register `0x40` and, on read success, ORs bits 0 and 3 (`0x09`)
+   into the existing value before writing it back.
+6. Clears a 188-byte buffer and restarts the eight-slot reader/channel path
+   through VA `0x16268` (reader allocation followed by request `0x06`).
+
+The 65-byte pre-change image is retained per channel and is later passed to
+the generic VA `0x15BD8` writer in the callback/state branch at VA `0x17960`.
+That branch uses per-channel state `+0x3AC` and compares counters
+`+0x3BC`/`+0x3C0`. In state 2, if the counters differ it calls helper
+`0x1AEDC`. For channel zero this helper reads one byte through request
+`0x02` at encoded selector `0xEE`, register `0x32`, and tests whether
+`(value & 0x0A) == 0x0A`. The meaning of that bit predicate is unknown.
+
+When the predicate is false and the channel is marked active, the callback
+path stops the channel, releases the reader, issues `0x09`, restores the
+saved 65-byte image with the chunked writer, then calls `0x16268` to prepare
+a new reader and issue `0x06`. The full state/counter meaning remains
+unresolved.
+
+This path's ordering differs from the successful main initialization path:
+the single-PID property handler sets TS-input and run bits together before
+restarting the reader/channel; the main initialization path sets TS-input
+first, then starts the reader and channel, then enables run bit 3. Keep the
+paths separate. The pure parser `ub320i_single_pid_property_parse()` covers
+only payload extraction and the bounded dword arithmetic; it does not run this
+state machine or issue hardware commands.
+
 ## 2. Stream-resource lifecycle: requests 0x06 and 0x07
 
 The helpers at VAs `0x112A4` and `0x11304` construct vendor-IN commands `0x06` and `0x07`, respectively. Both use a one-byte control data stage, `wIndex=0`, and place the stream-channel/device index in the low byte of `wValue`. The observed index-zero requests therefore have `wValue=0`, `wLength=1`, and response `01`. An independent ASV5211 implementation names these commands as per-channel stream start and stop, and associates channel 0 with bulk endpoint `0x81` and channel 1 with `0x82`. The UB320-i capture uses channel 0 and endpoint `0x81` only; it does not establish that a second physical tuner/channel is wired on this product.
