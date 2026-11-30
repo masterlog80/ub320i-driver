@@ -21,6 +21,7 @@
 #include "ub320i_bulk_urb.h"
 #include "ub320i_crypto_pipeline.h"
 #include "ub320i_crypto_session.h"
+#include "ub320i_crypto_session_transport.h"
 #include "ub320i_ts_sink.h"
 
 struct ub320i_stream_runtime {
@@ -90,6 +91,24 @@ err_session:
         ub320i_crypto_session_destroy(&runtime->session);
         memzero_explicit(runtime, sizeof(*runtime));
         return ret;
+}
+
+/*
+ * Send the session-derived 0x13 parameter sequence using the captured
+ * initial delay and retry policy. This is an explicit state-changing
+ * operation and is intentionally not called by init, probe, or disconnect.
+ */
+static inline int
+ub320i_stream_runtime_program_crypto_parameters(
+                struct ub320i_stream_runtime *runtime,
+                const struct ub320i_transport_io *transport)
+{
+        if (!runtime || !runtime->initialized ||
+            !runtime->session.initialized)
+                return -EINVAL;
+
+        return ub320i_crypto_session_initialize_parameters(
+                        transport, &runtime->session);
 }
 
 /*

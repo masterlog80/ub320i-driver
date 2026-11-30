@@ -185,3 +185,25 @@ The raw capture remains outside the repository. Preserve the user's original `.p
 
 
 The packet-AES input contract is now traced to Kernel Streaming property ID 9 (32 bytes, split into two 16-byte blocks); see [the property-ID-9 analysis](KS-PROPERTY-ID-9-AES-ANALYSIS-2026-11-29.md). The user-mode property buffer is above the USB capture layer and is not contained in this PCAPNG.
+
+
+### Type-0x11 dynamic parameter writes
+
+The first 20 vendor-IN `0x13` setup packets in the capture have the following
+`wValue` sequence (all use `wIndex=0`, `wLength=1`):
+
+```
+8600 B110 9008 8018 2C04 5D14 7D0C 401C
+7A02 5412 E20A 921A 7A06 3116 3B0E 391E
+391E 391E 391E 391E
+```
+
+Each synchronous completion returns one byte `01`. The first 16 high bytes
+are bit-reversed mixed-seed bytes; the low bytes are the bit-reversed
+`index * 8` sequence. The final word `391E` is sent four more times after
+its initial sixteenth-parameter write. The Windows call site waits 30 ms
+before the sequence and its shared request wrapper retries an individual
+parameter up to 10 times with 10 ms between failures. No retries were needed
+for these 20 captured writes. Subsequent `FFFF` and `00FF` values occur
+later in the capture and are not treated as part of this key-parameter
+sequence until their purpose is established.
