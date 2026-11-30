@@ -71,7 +71,7 @@ The type-0x11 stream transform is mapped at the block-layout level. The captured
 
 Linux 6.8 provides `aes_expandkey()` and `aes_encrypt()` through `<crypto/aes.h>`. The expanded AES-128 schedule's final round key is the 16-byte region at `key_enc[40..43]`; its in-memory byte order matches the standard AES round-10 key. This permits use of the kernel AES implementation rather than a vendor-specific or home-grown AES primitive. The key mixing and byte-reversal transformations remain small, independently testable helpers.
 
-The per-packet byte layout and forward-AES call path are documented in [the type-0x11 record transform reconstruction](TYPE11-PACKET-TRANSFORM-RECONSTRUCTION-2026-11-30.md). These findings define the algorithmic inputs and data layout, but do not demonstrate that the resulting output from this tuner is a valid transport stream. The device-information bytes still need to be sourced from the exact Linux-side identity/startup path, and the final stream must be checked for sync bytes, PAT/PMT, valid continuity counters and expected service PIDs.
+The per-record byte layout and forward-AES call path are documented in [the type-0x11 record transform reconstruction](TYPE11-PACKET-TRANSFORM-RECONSTRUCTION-2026-11-30.md). These findings define the algorithmic inputs and data layout, but do not demonstrate that the resulting output from this tuner is a valid transport stream. The device-information bytes still need to be sourced from the exact Linux-side identity/startup path, and the final stream must be checked for sync bytes, PAT/PMT, valid continuity counters and expected service PIDs.
 
 ## What this means for a native Linux driver
 
@@ -84,7 +84,7 @@ A fresh cryptographically random 16-byte value per initialized device session is
 - Use the same value throughout that device session when deriving the host packet contexts and the corresponding `0x13` device parameters.
 - Regenerate the dependent state together after a full device reinitialization.
 
-This is an architectural conclusion from static code flow, **not a hardware-validated result**. It does not establish that any arbitrary key will yield a valid MPEG-TS stream. The host implementation must reproduce the driver's AES round-key extraction, bytewise mixing, mode-context generation, packet transform, and dynamic `0x13` values consistently. The result must then be checked for valid 188-byte MPEG-TS structure and expected PAT/PMT/PID behavior.
+This is an architectural conclusion from static code flow, **not a hardware-validated result**. It does not establish that any arbitrary key will yield a valid MPEG-TS stream. The host implementation must reproduce the driver's AES round-key extraction, bytewise mixing, mode-context generation, record transform, and dynamic `0x13` values consistently. The result must then be checked for valid 188-byte MPEG-TS structure and expected PAT/PMT/PID behavior.
 
 There is no evidence supporting a mapping from Linux `/etc/machine-id`, DMI strings, filesystem UUIDs, or other Linux identifiers to the Windows PC-key formula. Do not substitute those values merely to imitate a Windows fingerprint.
 
