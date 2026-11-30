@@ -27,6 +27,7 @@
 #include "ub320i_crypto_pipeline.h"
 #include "ub320i_stream_lifecycle.h"
 #include "ub320i_pid_property.h"
+#include "ub320i_pid_list_property.h"
 #include "ub320i_callback_recovery.h"
 #include "ub320i_callback_buffer.h"
 #include "ub320i_callback_channel.h"
