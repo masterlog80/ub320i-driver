@@ -45,6 +45,32 @@ static void test_channel_zero_predicate_requires_success_and_both_bits(void)
         assert(ub320i_callback_predicate_from_read(0, 0x0a) == 0);
 }
 
+static void test_state_one_buffer_length_and_overlay_order(void)
+{
+        struct ub320i_callback_recovery_input input = input_base();
+        struct ub320i_callback_recovery_result result;
+
+        input.state = 1;
+        input.requested_length = 64;
+        input.buffered_length_high = 0x00;
+        input.buffered_length_low = 0x20;
+        input.buffer_metadata_d = 0xd4;
+        input.buffer_metadata_e = 0xe3;
+
+        assert(ub320i_callback_recovery_decide(&input, &result) == 0);
+        assert(result.deliver_buffer == 1);
+        assert(result.buffered_length == 35);
+        /* Output buffer +1..+4 receives source +40C,+40B,+40E,+40D. */
+        assert(result.buffer_overlay[0] == 0x20);
+        assert(result.buffer_overlay[1] == 0x00);
+        assert(result.buffer_overlay[2] == 0xe3);
+        assert(result.buffer_overlay[3] == 0xd4);
+
+        input.requested_length = 12;
+        assert(ub320i_callback_recovery_decide(&input, &result) == 0);
+        assert(result.buffered_length == 12);
+}
+
 static void test_state_one_delivers_and_only_restarts_when_active(void)
 {
         struct ub320i_callback_recovery_input input = input_base();
@@ -208,6 +234,7 @@ int main(void)
 {
         test_buffered_result_length_formula_and_caps();
         test_channel_zero_predicate_requires_success_and_both_bits();
+        test_state_one_buffer_length_and_overlay_order();
         test_state_one_delivers_and_only_restarts_when_active();
         test_state_two_equal_counters_returns_immediately();
         test_channel_zero_requests_predicate_for_changed_counter();
