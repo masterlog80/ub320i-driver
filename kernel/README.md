@@ -311,7 +311,7 @@ sudo rmmod ub320i_crypto_kat
 ```
 
 The expected log line is
-`UB320-i crypto KAT: PASS (AES-128, round-10, seed, 0x13 and 188-byte record transform)`.
+`UB320-i crypto KAT: PASS (AES-128, round-10, seed, session, framer, sync and 188-byte record transform)`.
 The module exits initialization with an error if any AES, seed or record
 vector fails.
 
@@ -325,7 +325,11 @@ the kernel CSPRNG as a per-session PC-key substitute. The temporary random
 input is wiped immediately after derivation. The retained session state
 contains only the AES schedule and the 16 dynamic parameter high bytes;
 there are no logs, sysfs/debugfs attributes, persistent files, or userspace
-interfaces for the key material.
+interfaces for the key material. On 2026-11-30, the expanded KAT built and
+ran successfully on the target Ubuntu 24.04 VM with kernel
+`6.8.0-151-generic`; it reported the session/framer/sync/188-byte transform
+PASS result. This is target-kernel CPU-only validation, not hardware
+acceptance or live decryption.
 
 The helper rejects device IDs other than the captured warm UB320-i ID
 `1b80:b320`. Its deterministic derivation entry point supports the CPU-only
@@ -340,11 +344,12 @@ It does not send the `0x13` writes, start endpoint `0x81`, or decrypt live
 bulk records. The default AP key is based on the supplied
 `NsDEV.INI` value `DisableEncryption=0`; because the Windows application
 uses a relative INI path, the effective working-directory resolution remains
-a caveat. A random Linux session value is a static-code-flow-based design
-proposal, not a hardware-validated equivalent of the Windows viewer key.
+a caveat. Although the CPU-only KAT now passes on the target kernel, a random
+Linux session value remains a static-code-flow-based design proposal, not a
+hardware-validated equivalent of the Windows viewer key.
 Keep `enable_startup=false` and the URB reader dormant.
 
-## Type-0x11 framed decrypt pipeline (CPU-tested; not connected to USB)
+## Type-0x11 framed decrypt pipeline (target-VM CPU KAT passed; not connected to USB)
 
 `ub320i_crypto_pipeline.h` composes the existing incremental record framer,
 the captured sync-marker normalization and the mode-0 AES transform. Its
@@ -361,15 +366,16 @@ before wiping the session.
 
 The expanded CPU-only KAT feeds three deterministic synthetic device records
 across a split chunk boundary and checks that all three records are emitted
-with the expected transformed bytes and normalized sync marker. This tests
-the software composition only. It does not establish valid MPEG-TS, and it
-does not parse PAT/PMT or continuity counters.
+with the expected transformed bytes and normalized sync marker. This KAT
+passed on the target Ubuntu 24.04 VM with kernel `6.8.0-151-generic` on
+2026-11-30. It tests the software composition only: it does not establish
+valid MPEG-TS, and it does not parse PAT/PMT or continuity counters.
 
 **Not connected to probe, startup, the real URB adapter, or DVB.** The helper
 does not send request `0x13`, request `0x06`/`0x07`, or change filter
-register `0x40`. The random session key remains a static-code-flow-based
-proposal pending target-kernel and physical-device validation. Keep
-`enable_startup=false` and the URB reader dormant.
+register `0x40`. The random session key remains a static-code-flow-based proposal pending
+physical-device validation. Keep `enable_startup=false` and the URB reader
+dormant.
 
 ## Captured bulk device-record framing
 
