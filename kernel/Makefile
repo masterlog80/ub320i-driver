@@ -5,10 +5,13 @@ KDIR ?= /lib/modules/$(shell uname -r)/build
 PWD := $(shell pwd)
 INSTALL_MOD_DIR ?= extra
 
+# Forward optional Kbuild warning level (for example, W=1) to the kernel tree.
+KBUILD_WARNINGS := $(if $(W),W=$(W))
+
 .PHONY: all clean install
 
 all:
-	$(MAKE) -C $(KDIR) M=$(PWD) modules
+	$(MAKE) -C $(KDIR) M=$(PWD) $(KBUILD_WARNINGS) modules
 
 clean:
 	$(MAKE) -C $(KDIR) M=$(PWD) clean
