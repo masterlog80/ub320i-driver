@@ -35,33 +35,21 @@ struct ub320i_stream_runtime {
 };
 
 /*
- * Prepare the software chain using the two explicit property-ID-9 key blocks
- * and the raw 58-byte response from the captured read-only request 0x0C.
- * No URB is allocated or submitted and no device control request is sent here.
+ * Initialize the host-side sink, decrypt pipeline and dormant bulk-URB
+ * adapter after the caller has derived the session. No USB control request
+ * or endpoint submission is performed here.
  */
 static inline int
-ub320i_stream_runtime_init(struct ub320i_stream_runtime *runtime,
-                           struct usb_interface *intf,
-                           const ub320i_crypto_u8 ap_key[
-                                   UB320I_CRYPTO_AES128_KEY_SIZE],
-                           const ub320i_crypto_u8 pc_session_key[
-                                   UB320I_CRYPTO_AES128_KEY_SIZE],
-                           const ub320i_crypto_u8 device_config[
-                                   UB320I_CRYPTO_DEVICE_CONFIG_SIZE],
-                           ub320i_ts_sink_record_fn consume,
-                           void *consume_context)
+ub320i_stream_runtime_finish_init(struct ub320i_stream_runtime *runtime,
+                                 struct usb_interface *intf,
+                                 ub320i_ts_sink_record_fn consume,
+                                 void *consume_context)
 {
         int ret;
 
-        if (!runtime || !intf || !consume)
+        if (!runtime || !intf || !consume ||
+            !runtime->session.initialized)
                 return -EINVAL;
-
-        memset(runtime, 0, sizeof(*runtime));
-        ret = ub320i_crypto_session_derive_from_config(
-                        &runtime->session, ap_key, pc_session_key,
-                        device_config);
-        if (ret)
-                return ret;
 
         ret = ub320i_ts_sink_init(&runtime->sink, consume, consume_context);
         if (ret)
@@ -91,6 +79,72 @@ err_session:
         ub320i_crypto_session_destroy(&runtime->session);
         memzero_explicit(runtime, sizeof(*runtime));
         return ret;
+}
+
+/*
+ * Deterministic initializer used by the CPU-only KAT and controlled tests.
+ * It accepts explicit AP/PC keys and the captured 58-byte device config.
+ */
+static inline int
+ub320i_stream_runtime_init(struct ub320i_stream_runtime *runtime,
+                           struct usb_interface *intf,
+                           const ub320i_crypto_u8 ap_key[
+                                   UB320I_CRYPTO_AES128_KEY_SIZE],
+                           const ub320i_crypto_u8 pc_session_key[
+                                   UB320I_CRYPTO_AES128_KEY_SIZE],
+                           const ub320i_crypto_u8 device_config[
+                                   UB320I_CRYPTO_DEVICE_CONFIG_SIZE],
+                           ub320i_ts_sink_record_fn consume,
+                           void *consume_context)
+{
+        int ret;
+
+        if (!runtime || !intf || !consume)
+                return -EINVAL;
+
+        memset(runtime, 0, sizeof(*runtime));
+        ret = ub320i_crypto_session_derive_from_config(
+                        &runtime->session, ap_key, pc_session_key,
+                        device_config);
+        if (ret) {
+                memzero_explicit(runtime, sizeof(*runtime));
+                return ret;
+        }
+
+        return ub320i_stream_runtime_finish_init(runtime, intf, consume,
+                                                 consume_context);
+}
+
+/*
+ * Experimental Linux runtime initializer. It uses the normal/default AP key
+ * and a fresh random PC/session input, then prepares the dormant host-side
+ * pipeline. It sends no control requests and does not start endpoint 0x81.
+ * The random-PC-key strategy still requires live hardware validation.
+ */
+static inline int
+ub320i_stream_runtime_init_random_pc_key(
+                           struct ub320i_stream_runtime *runtime,
+                           struct usb_interface *intf,
+                           const ub320i_crypto_u8 device_config[
+                                   UB320I_CRYPTO_DEVICE_CONFIG_SIZE],
+                           ub320i_ts_sink_record_fn consume,
+                           void *consume_context)
+{
+        int ret;
+
+        if (!runtime || !intf || !consume)
+                return -EINVAL;
+
+        memset(runtime, 0, sizeof(*runtime));
+        ret = ub320i_crypto_session_derive_random_from_config(
+                        &runtime->session, device_config);
+        if (ret) {
+                memzero_explicit(runtime, sizeof(*runtime));
+                return ret;
+        }
+
+        return ub320i_stream_runtime_finish_init(runtime, intf, consume,
+                                                 consume_context);
 }
 
 /*
