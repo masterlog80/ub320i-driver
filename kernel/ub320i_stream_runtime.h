@@ -210,6 +210,11 @@ ub320i_stream_runtime_init_default_from_device_mode(
             !transport->delay_ms || !consume)
                 return -EINVAL;
 
+        ret = ub320i_stream_mode_select(device_type, false,
+                                        alternate_stream_mode, &mode);
+        if (ret)
+                return ret;
+
         ret = ub320i_transport_capability_probe(transport, &report);
         if (ret)
                 return ret;
@@ -288,6 +293,8 @@ ub320i_stream_runtime_program_crypto_parameters(
                 return -EINVAL;
         if (runtime->transform_mode == UB320I_STREAM_TRANSFORM_COPY)
                 return 0;
+        if (runtime->transform_mode != UB320I_STREAM_TRANSFORM_TYPE11_AES)
+                return -EINVAL;
         if (!runtime->session.initialized)
                 return -ENOKEY;
 
