@@ -1,0 +1,313 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef UB320I_BULK_URB_H
+#define UB320I_BULK_URB_H
+
+/*
+ * Real usbcore bulk-IN transport primitives for the UB320-i.
+ *
+ * This adapter owns eight URBs and DMA-coherent 0x0FA0-byte buffers on the
+ * captured bulk-IN endpoint 0x81. It deliberately does not issue device
+ * control requests 0x06/0x07, alter filter register 0x40, initialize GPIO,
+ * decrypt records, or register a DVB adapter. It is not called by probe().
+ *
+ * The data callback runs in URB completion/atomic context. It must not sleep,
+ * must not retain the supplied buffer after returning, and should hand data
+ * to a separately managed worker if processing can block. A callback must
+ * never call stop/destroy synchronously.
+ */
+#ifdef __KERNEL__
+#include <linux/errno.h>
+#include <linux/mutex.h>
+#include <linux/slab.h>
+#include <linux/spinlock.h>
+#include <linux/usb.h>
+#include <linux/types.h>
+
+#include "ub320i_stream_queue.h"
+
+typedef void (*ub320i_bulk_urb_data_fn)(void *context,
+                                        const u8 *data,
+                                        size_t length);
+
+struct ub320i_bulk_urb;
+
+struct ub320i_bulk_urb_slot {
+        struct ub320i_bulk_urb *owner;
+        struct urb *urb;
+        void *buffer;
+        dma_addr_t dma;
+        u8 index;
+};
+
+struct ub320i_bulk_urb {
+        struct usb_device *udev;
+        struct usb_interface *intf;
+        struct usb_anchor submitted;
+        struct mutex lifecycle_lock;
+        spinlock_t state_lock;
+        struct ub320i_bulk_urb_slot slots[UB320I_STREAM_QUEUE_DEPTH];
+        ub320i_bulk_urb_data_fn data;
+        void *data_context;
+        unsigned int slot_count;
+        unsigned int transfer_size;
+        u8 endpoint;
+        bool initialized;
+        bool started;
+        bool stopping;
+        bool failed;
+        int last_status;
+};
+
+static inline bool
+ub320i_bulk_urb_endpoint_present(struct usb_interface *intf, u8 endpoint)
+{
+        struct usb_host_interface *alt;
+        unsigned int i;
+
+        if (!intf || !intf->cur_altsetting)
+                return false;
+
+        alt = intf->cur_altsetting;
+        for (i = 0; i < alt->desc.bNumEndpoints; i++) {
+                const struct usb_endpoint_descriptor *desc =
+                        &alt->endpoint[i].desc;
+
+                if (desc->bEndpointAddress == endpoint &&
+                    usb_endpoint_is_bulk_in(desc))
+                        return true;
+        }
+        return false;
+}
+
+static inline void
+ub320i_bulk_urb_release_slots(struct ub320i_bulk_urb *stream)
+{
+        unsigned int i;
+
+        for (i = 0; i < stream->slot_count; i++) {
+                struct ub320i_bulk_urb_slot *slot = &stream->slots[i];
+
+                if (slot->urb) {
+                        usb_free_urb(slot->urb);
+                        slot->urb = NULL;
+                }
+                if (slot->buffer) {
+                        usb_free_coherent(stream->udev,
+                                          stream->transfer_size,
+                                          slot->buffer, slot->dma);
+                        slot->buffer = NULL;
+                        slot->dma = 0;
+                }
+        }
+}
+
+/* Caller holds state_lock. */
+static inline int
+ub320i_bulk_urb_submit_locked(struct ub320i_bulk_urb *stream,
+                              struct ub320i_bulk_urb_slot *slot,
+                              gfp_t flags)
+{
+        int ret;
+
+        if (stream->stopping || stream->failed)
+                return -ESHUTDOWN;
+
+        usb_anchor_urb(slot->urb, &stream->submitted);
+        ret = usb_submit_urb(slot->urb, flags);
+        if (ret) {
+                usb_unanchor_urb(slot->urb);
+                stream->failed = true;
+                stream->last_status = ret;
+        }
+        return ret;
+}
+
+static inline void ub320i_bulk_urb_complete(struct urb *urb)
+{
+        struct ub320i_bulk_urb_slot *slot = urb->context;
+        struct ub320i_bulk_urb *stream = slot->owner;
+        unsigned long flags;
+        bool deliver;
+
+        usb_unanchor_urb(urb);
+
+        spin_lock_irqsave(&stream->state_lock, flags);
+        deliver = !stream->stopping && !stream->failed;
+        if (urb->status && deliver) {
+                stream->failed = true;
+                stream->last_status = urb->status;
+                deliver = false;
+        }
+        spin_unlock_irqrestore(&stream->state_lock, flags);
+
+        if (deliver && urb->status == 0 && urb->actual_length > 0 &&
+            stream->data)
+                stream->data(stream->data_context, urb->transfer_buffer,
+                             urb->actual_length);
+
+        spin_lock_irqsave(&stream->state_lock, flags);
+        if (!stream->stopping && !stream->failed)
+                ub320i_bulk_urb_submit_locked(stream, slot, GFP_ATOMIC);
+        spin_unlock_irqrestore(&stream->state_lock, flags);
+}
+
+/*
+ * Initialize metadata only; no URB allocation, endpoint submission or device
+ * control request occurs here. The endpoint must be present as bulk-IN in the
+ * interface's current alternate setting.
+ */
+static inline int
+ub320i_bulk_urb_init(struct ub320i_bulk_urb *stream,
+                     struct usb_interface *intf,
+                     u8 endpoint,
+                     ub320i_bulk_urb_data_fn data,
+                     void *data_context)
+{
+        if (!stream || !intf || !data ||
+            endpoint != 0x81 ||
+            !ub320i_bulk_urb_endpoint_present(intf, endpoint))
+                return -EINVAL;
+
+        memset(stream, 0, sizeof(*stream));
+        stream->udev = usb_get_dev(interface_to_usbdev(intf));
+        stream->intf = intf;
+        stream->endpoint = endpoint;
+        stream->slot_count = UB320I_STREAM_QUEUE_DEPTH;
+        stream->transfer_size = UB320I_STREAM_TRANSFER_SIZE;
+        stream->data = data;
+        stream->data_context = data_context;
+        init_usb_anchor(&stream->submitted);
+        mutex_init(&stream->lifecycle_lock);
+        spin_lock_init(&stream->state_lock);
+        stream->initialized = true;
+        return 0;
+}
+
+/*
+ * Allocate every URB and coherent buffer before submitting any transfer.
+ * Initial submission is all-or-cleanup: on failure, kill all submitted URBs
+ * synchronously and release every allocated slot. This does not start the
+ * device-side stream; KWorld request 0x06 and filter-run sequencing remain
+ * the responsibility of a later, separately reviewed integration.
+ */
+static inline int
+ub320i_bulk_urb_start_reader(struct ub320i_bulk_urb *stream)
+{
+        unsigned int i;
+        unsigned long flags;
+        int ret = 0;
+
+        if (!stream || !stream->initialized)
+                return -EINVAL;
+
+        mutex_lock(&stream->lifecycle_lock);
+        if (stream->started) {
+                ret = -EBUSY;
+                goto out_unlock;
+        }
+
+        spin_lock_irqsave(&stream->state_lock, flags);
+        stream->stopping = false;
+        stream->failed = false;
+        stream->last_status = 0;
+        spin_unlock_irqrestore(&stream->state_lock, flags);
+
+        for (i = 0; i < stream->slot_count; i++) {
+                struct ub320i_bulk_urb_slot *slot = &stream->slots[i];
+
+                slot->owner = stream;
+                slot->index = (u8)i;
+                slot->urb = usb_alloc_urb(0, GFP_KERNEL);
+                if (!slot->urb) {
+                        ret = -ENOMEM;
+                        goto rollback;
+                }
+
+                slot->buffer = usb_alloc_coherent(
+                        stream->udev, stream->transfer_size, GFP_KERNEL,
+                        &slot->dma);
+                if (!slot->buffer) {
+                        ret = -ENOMEM;
+                        goto rollback;
+                }
+
+                usb_fill_bulk_urb(slot->urb, stream->udev,
+                                  usb_rcvbulkpipe(stream->udev,
+                                                  stream->endpoint & USB_ENDPOINT_NUMBER_MASK),
+                                  slot->buffer, stream->transfer_size,
+                                  ub320i_bulk_urb_complete, slot);
+                slot->urb->transfer_dma = slot->dma;
+                slot->urb->transfer_flags |= URB_NO_TRANSFER_DMA_MAP;
+        }
+
+        stream->started = true;
+        for (i = 0; i < stream->slot_count; i++) {
+                spin_lock_irqsave(&stream->state_lock, flags);
+                ret = ub320i_bulk_urb_submit_locked(
+                        stream, &stream->slots[i], GFP_ATOMIC);
+                spin_unlock_irqrestore(&stream->state_lock, flags);
+                if (ret)
+                        goto rollback;
+        }
+        goto out_unlock;
+
+rollback:
+        spin_lock_irqsave(&stream->state_lock, flags);
+        stream->stopping = true;
+        spin_unlock_irqrestore(&stream->state_lock, flags);
+        for (i = 0; i < stream->slot_count; i++) {
+                if (stream->slots[i].urb)
+                        usb_kill_urb(stream->slots[i].urb);
+        }
+        ub320i_bulk_urb_release_slots(stream);
+        stream->started = false;
+out_unlock:
+        mutex_unlock(&stream->lifecycle_lock);
+        return ret;
+}
+
+/* Stop re-arming first, then synchronously quiesce every submitted URB. */
+static inline int
+ub320i_bulk_urb_stop_reader(struct ub320i_bulk_urb *stream)
+{
+        unsigned long flags;
+
+        if (!stream || !stream->initialized)
+                return -EINVAL;
+
+        mutex_lock(&stream->lifecycle_lock);
+        spin_lock_irqsave(&stream->state_lock, flags);
+        stream->stopping = true;
+        spin_unlock_irqrestore(&stream->state_lock, flags);
+
+        {
+                unsigned int i;
+
+                for (i = 0; i < stream->slot_count; i++) {
+                        if (stream->slots[i].urb)
+                                usb_kill_urb(stream->slots[i].urb);
+                }
+        }
+        ub320i_bulk_urb_release_slots(stream);
+        stream->started = false;
+        mutex_unlock(&stream->lifecycle_lock);
+        return 0;
+}
+
+/* Final release; caller must have stopped the reader before device teardown. */
+static inline void
+ub320i_bulk_urb_destroy(struct ub320i_bulk_urb *stream)
+{
+        if (!stream || !stream->initialized)
+                return;
+
+        ub320i_bulk_urb_stop_reader(stream);
+        usb_put_dev(stream->udev);
+        stream->udev = NULL;
+        stream->intf = NULL;
+        stream->initialized = false;
+}
+
+#endif /* __KERNEL__ */
+
+#endif /* UB320I_BULK_URB_H */
