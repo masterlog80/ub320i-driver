@@ -14,6 +14,7 @@ struct mock_transport {
 	unsigned int delay_total_ms;
 	unsigned int fail_all_status;
 	unsigned int fail_status_remaining;
+	unsigned int short_read_remaining;
 	ub320i_transport_u8 gpio_readback;
 };
 
@@ -48,6 +49,12 @@ static int mock_control_in(void *context,
 	for (ub320i_transport_u16 i = 1; i < request->length; i++)
 		response[i] = (ub320i_transport_u8)(
 			(request->value >> 8) + (i - 1u));
+
+	if (request->request == UB320I_REQ_I2C_READ &&
+	    mock->short_read_remaining) {
+		mock->short_read_remaining--;
+		return request->length - 1;
+	}
 
 	return request->length;
 }
@@ -143,6 +150,20 @@ static void test_i2c_read_retry_exhaustion_preserves_output(void)
         assert(mock.delay_count == UB320I_RETRY_MAX_ATTEMPTS - 1);
         assert(mock.delay_total_ms ==
                (UB320I_RETRY_MAX_ATTEMPTS - 1) * UB320I_RETRY_DELAY_MS);
+}
+
+static void test_i2c_read_retries_short_response(void)
+{
+        struct mock_transport mock = { .short_read_remaining = 1 };
+        struct ub320i_transport_io io = mock_io(&mock);
+        ub320i_transport_u8 value = 0xee;
+
+        assert(ub320i_transport_i2c_read(&io, 0xee, 0x32, 0,
+                                         &value, 1) == 0);
+        assert(value == 0x32);
+        assert(mock.request_count == 2);
+        assert(mock.delay_count == 1);
+        assert(mock.delay_total_ms == UB320I_RETRY_DELAY_MS);
 }
 
 static void test_i2c_read_two_byte_result_and_validation(void)
@@ -279,6 +300,7 @@ int main(void)
 	test_i2c_read_retry_success_on_fifth_attempt();
 	test_i2c_read_retry_exhaustion_preserves_output();
 	test_i2c_read_two_byte_result_and_validation();
+	test_i2c_read_retries_short_response();
 	test_gpio_raw_readback();
 	test_i2c_retry_success_on_fifth_attempt();
 	test_i2c_retry_exhaustion();
