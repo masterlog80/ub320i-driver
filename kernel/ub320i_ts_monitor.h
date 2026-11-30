@@ -88,6 +88,11 @@ ub320i_ts_monitor_push(struct ub320i_ts_monitor *monitor,
 		monitor->stats.scrambled_packets++;
 		found |= UB320I_TS_EVENT_SCRAMBLED;
 	}
+	if (info.has_payload)
+		monitor->stats.payload_packets++;
+	else
+		monitor->stats.adaptation_only_packets++;
+
 	if (info.pid != UB320I_TS_NULL_PID) {
 		state = &monitor->pid[info.pid];
 		if (info.discontinuity_indicator) {
@@ -97,7 +102,6 @@ ub320i_ts_monitor_push(struct ub320i_ts_monitor *monitor,
 		}
 
 		if (info.has_payload) {
-			monitor->stats.payload_packets++;
 			if (state->have_payload_cc) {
 				ub320i_tsmon_u8 expected =
 					(state->last_payload_cc + 1u) & 0x0fu;
@@ -113,11 +117,7 @@ ub320i_ts_monitor_push(struct ub320i_ts_monitor *monitor,
 			}
 			state->last_payload_cc = info.continuity_counter;
 			state->have_payload_cc = 1;
-		} else {
-			monitor->stats.adaptation_only_packets++;
 		}
-	} else if (!info.has_payload) {
-		monitor->stats.adaptation_only_packets++;
 	}
 
 	if (events)
