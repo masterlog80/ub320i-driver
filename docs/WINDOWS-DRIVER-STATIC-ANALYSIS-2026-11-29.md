@@ -502,7 +502,15 @@ The state-1 copy helper at VA `0x17960` copies the calculated length from extens
 - **Other states:** skip the state-1 delivery and state-2 predicate branches and enter common active-channel handling with a zero byte count.
 - **Common active-channel handling:** if active marker `+0x3A8` is not 1, it returns the current state. If it is 1, it sends `0x07`, releases the old reader, issues `0x09` with mode derived from the parent-device byte at offset zero, restores the saved 65-byte image through VA `0x15BD8` (chunks of at most three bytes, skipping all-zero chunks), and calls VA `0x16268` to allocate a new reader and issue `0x06`. On successful restart it clears the parent active flag at `+0x688` and channel active marker at `+0x3A8`. Cleanup or restart failure returns error code 5.
 
-Helper VA `0x1AEDC` returns false immediately for nonzero channel. For channel zero, it invokes the generic request-`0x02` register-read wrapper for encoded address `0xEE`, register `0x32`, one data byte. The wrapper retries up to 10 times, with a 10 ms delay between failed attempts. The helper returns true only if the read succeeds and `(value & 0x0A) == 0x0A`. This is a KWorld-specific predicate; neither its bit meanings nor its relationship to tuner lock, signal quality or reception is established.
+Helper VA `0x1AEDC` returns false immediately for nonzero channel. For channel zero, it invokes the generic request-`0x02` register-read wrapper for encoded address `0xEE`, register `0x32`, one data byte. The wrapper retries up to 10 times, with a 10 ms delay between failed attempts. The helper returns true only if the read succeeds and `(value & 0x0A) == 0x0A`. Its individual bit meanings remain unknown, but the BDA signal-statistics property table establishes its high-level role: the SignalPresent (property ID 2) and SignalLocked (property ID 3) handlers both call this helper and return its boolean result.
+
+The `KSPROPSETID_BdaSignalStats` GUID `1347D106-CF3A-428A-A5CB-AC0D9A2A4338` has five registered property handlers in the Windows driver:
+- Property ID 0, SignalStrength, handler VA `0x151A8`: validates the channel context and writes `0` to the output. Windows therefore does not provide a nonzero signal-strength measurement.
+- Property ID 1, SignalQuality, handler VA `0x1520C`: calls VA `0x1AF28`, writes its calibrated 0..100 result as a ULONG, and returns success.
+- Property IDs 2 and 3, SignalPresent and SignalLocked, share handler VA `0x15284`, which calls VA `0x1AEDC` and writes its boolean result.
+- Property ID 4, SampleTime, handler VA `0x15304`: returns `100` (milliseconds).
+
+The Linux DVB frontend now reflects this mapping: it reports `FE_HAS_SIGNAL | FE_HAS_LOCK` from the shared predicate, exposes the 0..100 quality value through `read_snr` scaled to the DVB relative 0..65535 range, and intentionally leaves `read_signal_strength` unset because the Windows property returns zero.
 
 This is a callback-driven state/recovery path, distinct from both the normal `0x164DC` initialization path and the initial 8-byte single-PID property handler. The saved image must not be treated as a universal Linux startup table.
 
