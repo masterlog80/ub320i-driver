@@ -99,7 +99,9 @@ shapes for opaque requests `0x0A` and `0x12`.
 - `0x0A`/`0x12`: zero `wValue`/`wIndex`, one-byte response. The new
   `ub320i_transport_opaque_query()` returns that byte unchanged; it does not
   interpret `0x01` as success, lock, readiness or power state. The `0x12`
-  caller must enforce the statically recovered type/state condition.
+  call belongs to the type-`0x11` path when capability flag `+0x4736A` is
+  zero (the flag is `1` on successful `0x02` capability read and `0` on
+  failure); the native driver does not invoke it.
 
 Filter register `0x40` helpers preserve unrelated bits while updating only
 the corroborated TS-input bits 0–1 or filter-run bit 3. The filter reset
