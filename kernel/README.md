@@ -542,7 +542,7 @@ full `0x11C` stride and every recovered offset. Reserved spans remain opaque.
 `ub320i_callback_buffer.h` provides a bounds-checked copy helper for the
 state-1 source slice and exact four-byte overlay. It requires destination
 capacity of at least `max(copied_length, 5)` and sufficient source capacity.
-It uses `memmove()`, so overlapping source/destination ranges are supported.
+It uses `memmove()`, so overlapping source/destination ranges are supported. The common active-marker branch compares against exactly `1`; other values are inactive.
 A channel-layout adapter reads the length and metadata bytes directly from the
 recovered `ub320i_callback_channel_state.buffered` array. Host tests cover both
 the generic helper and the channel adapter; failed bounds checks leave both
