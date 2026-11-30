@@ -9,9 +9,10 @@
  * initialize GPIO, start a stream, or register a DVB adapter. The caller
  * must invoke it only after it has positively identified the warm UB320-i.
  *
- * All derivation inputs are explicit. No host identifier, USB descriptor, or
- * random substitute is silently promoted to a validated device-session key.
- * The session retains only the AES context and derived 0x13 parameter bytes.
+ * The deterministic initializer accepts explicit inputs. A separately named
+ * experimental helper can use a fresh random PC key, but it is not selected
+ * implicitly and remains unvalidated on hardware. The session retains only
+ * the AES context and derived 0x13 parameter bytes.
  */
 #ifdef __KERNEL__
 #include <crypto/aes.h>
