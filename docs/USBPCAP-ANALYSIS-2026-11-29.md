@@ -48,7 +48,23 @@ The 32-byte configuration descriptor describes one vendor-specific interface (in
 
 Endpoint `0x82` is therefore confirmed by the warm configuration descriptor as bulk IN, but this application session did not issue transfers on it. The capture gives no basis for calling it a status endpoint.
 
-A vendor request `bRequest=0x0C` also returns 58 bytes containing the ASCII identity text `KWorld ISDB-T UB320-i`.
+A vendor request `bRequest=0x0C` also returns 58 bytes. Its exact setup packet is
+`C0 0C 00 00 00 00 3A 00` (vendor IN, value/index zero, length 58), and its
+successful completion begins:
+
+```
+01 AE 36 1B 80 B3 20 4B 57 6F 72 6C 64 20 20 20
+20 49 53 44 42 2D 54 20 55 42 33 32 30 2D 69 20
+20 55 42 33 32 30 2D 69 20 49 52 20 20 20 20 20
+00 00 00 00 00 00 00 00 00 06
+```
+
+The Windows driver copies this 58-byte response at device-extension offset
+`+0x5E0`. Consequently, the crypto inputs at `+0x5E3`, `+0x5E5`, and
+`+0x611` are response offsets 3–4 (`1B 80`), 5–6 (`B3 20`), and 49–56
+(eight zero bytes). With the fixed suffix `EF 00 EE FB`, the captured
+16-byte device-information AES input is
+`00 00 00 00 00 00 00 00 1B 80 B3 20 EF 00 EE FB`.
 
 ## Driver binary associated with the capture
 
