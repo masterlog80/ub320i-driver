@@ -141,15 +141,20 @@ static inline void ub320i_bulk_urb_worker(struct work_struct *work)
                 container_of(work, struct ub320i_bulk_urb_slot, work);
         struct ub320i_bulk_urb *stream = slot->owner;
         unsigned long flags;
+        int ret = 0;
 
         if (slot->work_length && stream->data)
-                stream->data(stream->data_context, slot->work_buffer,
-                             slot->work_length);
+                ret = stream->data(stream->data_context, slot->work_buffer,
+                                   slot->work_length);
         slot->work_length = 0;
 
         spin_lock_irqsave(&stream->state_lock, flags);
-        if (!stream->stopping && !stream->failed)
+        if (ret) {
+                stream->failed = true;
+                stream->last_status = ret;
+        } else if (!stream->stopping && !stream->failed) {
                 ub320i_bulk_urb_submit_locked(stream, slot, GFP_ATOMIC);
+        }
         spin_unlock_irqrestore(&stream->state_lock, flags);
 }
 
