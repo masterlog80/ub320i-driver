@@ -8,6 +8,9 @@
  * The owner supplies operations for session-parameter initialization, reader
  * start, channel start, filter-run enable, channel stop and reader stop.
  * This header performs no USB I/O and is not called from probe/startup.
+ * The caller must complete startup, filter reset, PID/filter-word setup and
+ * TS-input enable before invoking start(); this coordinator does not model
+ * those prerequisites or the unexplained shutdown 0x13=0x00FF operations.
  *
  * The reader-start callback must be all-or-nothing: on error it must leave no
  * submitted URBs or allocated reader resources behind. Stop callbacks must be
