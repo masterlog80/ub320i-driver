@@ -17,11 +17,11 @@ The record routine begins at x64 VA `0x19AE4`. Its caller supplies:
 
 - the device extension (RCX);
 - the current source record buffer (RDX);
-- a packet count (R8D);
+- a record count (R8D);
 - the destination buffer (R9).
 
 It processes `record_count` consecutive 188-byte device records. The source and
-destination advance by `0xBC` (188) bytes per packet. The vendor routine
+destination advance by `0xBC` (188) bytes per record. The vendor routine
 supports separate source/destination buffers and an in-place arrangement.
 
 The routine checks a device-extension state byte at `+0x4736A`. When that
@@ -58,7 +58,7 @@ Only bytes 0..14 of blocks 0..10 remain in their original positions; the
 last block's full 16 bytes (ending at record byte 187) remain. Twelve blocks
 cover the complete suffix from record byte 7 through byte 187.
 
-The source tail is always read from the original packet buffer. This is why
+The source tail is always read from the original device-record buffer. This is why
 the helper constructs a complete 16-byte input block before writing its
 output. Exact in-place processing is safe: after a block is written, the next
 block reads its 15 new source bytes strictly after the previous block's
@@ -75,7 +75,7 @@ from the final AES-128 round keys of three 16-byte inputs:
    `EF 00 EE FB`.
 
 The three final round keys are added bytewise modulo 256. The mixed seed is
-then used as the AES-128 key for the mode-0 packet context stored at device
+then used as the AES-128 key for the mode-0 record context stored at device
 extension `+0x46ED4`. Linux `aes_expandkey()` and `aes_encrypt()` provide
 the matching AES-128 key schedule and forward block operation.
 
@@ -90,12 +90,20 @@ for the property-ID-9 inputs and why a fresh 16-byte per-device-session key
 is a plausible Linux replacement. That proposal still needs a real device
 stream test.
 
+## Relationship to bulk framing
+
+The 188-byte device records are carried inside variable-sized USB bulk
+completions. The capture-backed framing and reassembly evidence is documented
+in [bulk device-record framing reconstruction](BULK-RECORD-FRAMING-RECONSTRUCTION-2026-11-30.md).
+Framing is a separate stage: the `0xC7` record marker is not MPEG-TS sync
+`0x47`, and a successful AES record transform does not itself prove that a
+valid MPEG-TS packet has been produced.
+
 ## Software test coverage
 
 - `tests/test_ub320i_stream.c` uses a mock block-encrypt callback to check
   record header preservation, all 12 block offsets, one-byte chaining,
-  multi-packet advancement, exact in-place processing, invalid inputs and
-  callback-error propagation.
+  multi-record advancement, exact in-place processing, invalid inputs.
 - `ub320i_crypto_kat.ko` uses Linux AES-128 on a deterministic synthetic
   188-byte device record. Its expected output was computed independently using
   AES-128-ECB blocks with the same explicit one-byte chaining rule. The KAT
