@@ -35,8 +35,6 @@ For device index zero, the vendor helper at VA `0x1A8E8` brackets each tuner wri
 
 The `0x04`/`0x05` register interface and the `0x06`/`0x07` stream-resource lifecycle are reconstructed in [bridge and stream control](BRIDGE-STREAM-CONTROL-RECONSTRUCTION-2026-11-30.md).
 
-
-
 Requests `0x0A` and `0x12` have opaque one-byte response/control roles; see [opaque status-request analysis](OPAQUE-STATUS-REQUESTS-0A-12-ANALYSIS-2026-11-30.md). Do not assign them a lock, reset or power meaning based only on their return byte.
 
 Other command IDs exist and are not fully catalogued. Do not send arbitrary values to unknown requests.
