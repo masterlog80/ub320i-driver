@@ -854,7 +854,9 @@ A repeated continuity counter is reported separately as **ambiguous**, not
 automatically classified as a duplicate: confirming a legal duplicate requires
 byte-for-byte comparison with the previous payload packet, which this bounded
 monitor intentionally does not retain. Null PID packets are excluded from
-per-PID continuity tracking. Invalid packets do not update statistics.
+per-PID continuity tracking but remain included in payload/adaptation packet
+counts. One monitor instance is intended for one stream; callers must serialize
+push/reset access. Invalid packets do not update statistics.
 
 The monitor is compiled by the kernel module and covered by host tests. It is
 still a dormant helper: it is not connected to decrypted records, USB/URB
