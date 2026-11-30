@@ -924,17 +924,22 @@ validated 188-byte packet to `dvb_dmx_swfilter_packets()`. The demux exposes
 32 PID-list entries.
 
 The demux's `start_feed` and `stop_feed` callbacks are injected by the
-caller. They are mandatory because the actual hardware feed lifecycle still
-needs to program the PID table, apply the bridge filter state, start the
-host-side reader in the recovered order, and issue the device-side stream
-commands. The helper serializes these callbacks but does not invent their
-hardware implementation.
+caller. They are mandatory because the device-specific first-feed/last-feed
+stream lifecycle is not yet bound to DVB. The supplied Windows capture shows
+the type-0x11 initialization's request-`0x0A` response leaves `+0x684=1`,
+which bypasses the Windows PID-table writer; the capture does not prove that
+all PIDs reach the host. The Linux software demux is ready to filter packets
+if the hardware stream supplies them. The helper serializes feed callbacks
+but does not invent their hardware implementation.
 
-`ub320i_dvb_core_register()` is compile-checked but is not called from probe.
-It registers DVB nodes and initializes software state only; it does not send
-USB control requests or submit URBs. If eventually called, frontend tune/status
-operations and demux feed callbacks can cause hardware I/O, so the caller must
-complete and validate startup before registration. Teardown unregisters the
+`ub320i_dvb_core_register()` and `ub320i_dvb_core_register_default()` are
+compile-checked but are not called from probe. The deterministic form accepts
+explicit AP/PC keys and device config. The default form performs one
+read-only `0x0C` configuration read and prepares a CSPRNG-backed session with
+the recovered normal/default AP key. Neither form sends `0x13`, GPIO,
+filter-control or stream commands, nor submits URBs. If eventually called,
+frontend tune/status operations and demux feed callbacks can cause hardware
+I/O, so the caller must complete and validate startup before registration. Teardown unregisters the
 frontend, closes demux feeds, destroys the stream runtime, releases the demux,
 and finally unregisters the adapter.
 
