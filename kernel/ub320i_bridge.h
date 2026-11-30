@@ -240,7 +240,7 @@ ub320i_transport_bridge_write_block(
 
         if (!io || !io->control_in || channel > 1u || start_reg > 0x7fu ||
             (length && !data) ||
-            (ub320i_transport_u32)start_reg + length > 0x80u)
+            (unsigned int)start_reg + (unsigned int)length > 0x80u)
                 return -EINVAL;
 
         while (offset < length) {
