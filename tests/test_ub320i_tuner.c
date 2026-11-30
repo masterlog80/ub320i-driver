@@ -12,6 +12,7 @@ struct mock_tuner {
         struct ub320i_control_request requests[MOCK_MAX_REQUESTS];
         unsigned int request_count;
         unsigned int fail_target_remaining;
+        ub320i_transport_u8 fail_target_register;
         unsigned int fail_open_remaining;
         unsigned int delay_calls;
         unsigned int delay_total_ms;
@@ -69,6 +70,58 @@ static struct ub320i_transport_io mock_io(struct mock_tuner *mock)
         };
 
         return io;
+}
+
+static void test_exact_tuner_initialization_sequence(void)
+{
+        struct mock_tuner mock = { 0 };
+        struct ub320i_transport_io io = mock_io(&mock);
+        unsigned int i;
+
+        assert(ub320i_transport_tuner_initialize(&io) == 0);
+        assert(mock.request_count == UB320I_TUNER_INIT_REGISTER_COUNT * 3u);
+        assert(mock.delay_calls == 0);
+
+        for (i = 0; i < UB320I_TUNER_INIT_REGISTER_COUNT; i++) {
+                const struct ub320i_tuner_init_register *entry =
+                        &ub320i_tuner_init_registers[i];
+                unsigned int base = i * 3u;
+
+                assert(mock.requests[base].request ==
+                       UB320I_REQ_I2C_WRITE_NO_STOP);
+                assert(mock.requests[base].value == 0x02ee);
+                assert(mock.requests[base].index == 0x0001);
+
+                assert(mock.requests[base + 1u].request ==
+                       UB320I_REQ_I2C_WRITE);
+                assert(mock.requests[base + 1u].value ==
+                       (((ub320i_transport_u16)entry->reg << 8) | 0x00c0));
+                assert(mock.requests[base + 1u].index == entry->value);
+
+                assert(mock.requests[base + 2u].request ==
+                       UB320I_REQ_I2C_WRITE);
+                assert(mock.requests[base + 2u].value == 0x02ee);
+                assert(mock.requests[base + 2u].index == 0x0000);
+        }
+}
+
+static void test_tuner_initialization_stops_after_failed_register(void)
+{
+        struct mock_tuner mock = {
+                .fail_target_remaining = UB320I_RETRY_MAX_ATTEMPTS,
+                .fail_target_register = 0x02,
+        };
+        struct ub320i_transport_io io = mock_io(&mock);
+
+        assert(ub320i_transport_tuner_initialize(&io) == -EREMOTEIO);
+        /* Open, ten failed writes to C0:02, then close; no later registers. */
+        assert(mock.request_count == 12u);
+        assert(mock.requests[0].value == 0x02ee);
+        assert(mock.requests[1].value == 0x02c0);
+        assert(mock.requests[10].value == 0x02c0);
+        assert(mock.requests[11].value == 0x02ee);
+        assert(mock.requests[11].index == 0x0000);
+        assert(mock.delay_calls == UB320I_RETRY_MAX_ATTEMPTS - 1u);
 }
 
 static void test_table_and_frequency_matching(void)
@@ -184,6 +237,7 @@ static void test_gate_closes_after_target_write_failure(void)
 {
         struct mock_tuner mock = {
                 .fail_target_remaining = UB320I_RETRY_MAX_ATTEMPTS,
+                .fail_target_register = 0x05,
         };
         struct ub320i_transport_io io = mock_io(&mock);
         ub320i_tuner_u8 selected_channel = 0;
@@ -226,6 +280,8 @@ static void test_gate_open_failure_does_not_write_or_close(void)
 
 int main(void)
 {
+        test_exact_tuner_initialization_sequence();
+        test_tuner_initialization_stops_after_failed_register();
         test_table_and_frequency_matching();
         test_out_of_range_and_invalid_arguments();
         test_channel_22_programming_sequence();
