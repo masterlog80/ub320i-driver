@@ -7,7 +7,7 @@
 #include "../kernel/ub320i_bridge.h"
 
 #define MOCK_MAX_REQUESTS 32u
-#define MOCK_RESPONSE_MAX 4u
+#define MOCK_RESPONSE_MAX 66u
 
 struct mock_bridge {
         struct ub320i_control_request requests[MOCK_MAX_REQUESTS];
@@ -28,6 +28,7 @@ static int mock_control_in(void *context,
 {
         struct mock_bridge *mock = context;
         ub320i_transport_u8 reg;
+        unsigned int i;
 
         assert(mock != NULL);
         assert(request != NULL);
@@ -41,10 +42,12 @@ static int mock_control_in(void *context,
                 reg = (ub320i_transport_u8)(request->value & 0xffu);
                 response[0] = mock->fail_read ? 0x00 :
                               mock->response_status;
-                if (request->length > 1 && reg < sizeof(mock->registers))
-                        response[1] = mock->registers[reg];
-                if (request->length > 2 && reg + 1u < sizeof(mock->registers))
-                        response[2] = mock->registers[reg + 1u];
+                for (i = 0; i + 1u < request->length; i++) {
+                        if ((unsigned int)reg + i <
+                            sizeof(mock->registers))
+                                response[i + 1u] =
+                                        mock->registers[reg + i];
+                }
                 return request->length;
         }
 
@@ -407,6 +410,69 @@ static void test_channel_index_bridge_write_encoding(void)
 }
 
 
+
+static void test_read_pid_filter_table_snapshot(void)
+{
+        struct mock_bridge mock = { .response_status = 0x01 };
+        struct ub320i_transport_io io = mock_io(&mock);
+        ub320i_transport_u8 snapshot[UB320I_BRIDGE_TABLE_SNAPSHOT_SIZE];
+        unsigned int i;
+
+        for (i = 0; i < UB320I_BRIDGE_TABLE_SNAPSHOT_SIZE; i++)
+                mock.registers[i] = (ub320i_transport_u8)(i * 3u + 5u);
+        memset(snapshot, 0, sizeof(snapshot));
+
+        assert(ub320i_transport_read_pid_filter_snapshot(
+                &io, 0, snapshot) == 0);
+        assert(mock.request_count == 1);
+        assert(mock.requests[0].request == UB320I_BRIDGE_REQ_READ);
+        assert(mock.requests[0].value == 0x0000);
+        assert(mock.requests[0].index == 0);
+        assert(mock.requests[0].length ==
+               UB320I_BRIDGE_TABLE_SNAPSHOT_SIZE + 1u);
+        for (i = 0; i < UB320I_BRIDGE_TABLE_SNAPSHOT_SIZE; i++)
+                assert(snapshot[i] == mock.registers[i]);
+}
+
+static void test_bridge_read_block_channel_encoding_and_failures(void)
+{
+        struct mock_bridge mock = { .response_status = 0x01 };
+        struct ub320i_transport_io io = mock_io(&mock);
+        ub320i_transport_u8 value = 0x5a;
+        ub320i_transport_u8 snapshot[UB320I_BRIDGE_TABLE_SNAPSHOT_SIZE];
+
+        assert(ub320i_transport_bridge_read_block(
+                &io, 1, 0x10, &value, 1) == 0);
+        assert(mock.request_count == 1);
+        assert(mock.requests[0].request == UB320I_BRIDGE_REQ_READ);
+        assert(mock.requests[0].value == 0x0090);
+        assert(mock.requests[0].length == 2);
+
+        memset(&mock, 0, sizeof(mock));
+        mock.response_status = 0x01;
+        mock.fail_read = 1;
+        io = mock_io(&mock);
+        memset(snapshot, 0xa5, sizeof(snapshot));
+        assert(ub320i_transport_read_pid_filter_snapshot(
+                &io, 0, snapshot) == -EREMOTEIO);
+        assert(mock.request_count == 1);
+        for (unsigned int i = 0; i < sizeof(snapshot); i++)
+                assert(snapshot[i] == 0xa5);
+
+        memset(&mock, 0, sizeof(mock));
+        io = mock_io(&mock);
+        assert(ub320i_transport_bridge_read_block(
+                &io, 0, 0x7f, snapshot, 2) == -EINVAL);
+        assert(ub320i_transport_bridge_read_block(
+                &io, 2, 0, snapshot, 1) == -EINVAL);
+        assert(ub320i_transport_bridge_read_block(
+                &io, 0, 0, snapshot, 0) == -EINVAL);
+        assert(ub320i_transport_bridge_read_block(
+                &io, 0, 0, snapshot,
+                UB320I_BRIDGE_TABLE_SNAPSHOT_SIZE + 1u) == -EINVAL);
+        assert(mock.request_count == 0);
+}
+
 static void test_bridge_block_chunking_and_zero_skip(void)
 {
         struct mock_bridge mock = { .response_status = 0x01 };
@@ -617,6 +683,8 @@ int main(void)
         test_captured_filter_preparation_order();
         test_filter_preparation_stops_on_first_error();
         test_channel_index_bridge_write_encoding();
+        test_read_pid_filter_table_snapshot();
+        test_bridge_read_block_channel_encoding_and_failures();
         test_bridge_block_chunking_and_zero_skip();
         test_bridge_block_without_zero_skip();
         test_bridge_block_failure_aborts_and_validates_range();
