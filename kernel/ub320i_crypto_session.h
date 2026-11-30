@@ -110,7 +110,7 @@ ub320i_crypto_session_derive_from_config(
                 const ub320i_crypto_u8 ap_key[UB320I_CRYPTO_AES128_KEY_SIZE],
                 const ub320i_crypto_u8 pc_session_key[
                         UB320I_CRYPTO_AES128_KEY_SIZE],
-                const ub320i_crypto_u8 config[UB320I_DEVICE_CONFIG_SIZE])
+                const ub320i_crypto_u8 config[UB320I_CRYPTO_DEVICE_CONFIG_SIZE])
 {
         ub320i_crypto_u8 device_info[UB320I_CRYPTO_AES128_KEY_SIZE];
         int ret;
