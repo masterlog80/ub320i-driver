@@ -426,6 +426,7 @@ int main(void)
         test_state_two_false_predicate_sets_state_four_and_recovers();
         test_nonzero_channel_false_predicate_has_no_i2c_read();
         test_other_state_uses_common_active_check();
+        test_non_one_active_marker_does_not_restart();
         test_predicate_read_exhaustion_takes_false_path();
         test_state_one_copy_capacity_failure_does_not_recover();
 
