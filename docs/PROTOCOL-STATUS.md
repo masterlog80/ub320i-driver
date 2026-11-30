@@ -178,3 +178,17 @@ read-only capability probe, rejects an unknown nonzero alternate stream-mode
 byte, and initializes the matching software pipeline. It sends no
 state-changing request and submits no URB. Existing deterministic/random
 initializers remain explicitly AES-mode APIs.
+
+
+## Independent ASV5211 packet-sync cross-check
+
+A separate Linux userspace implementation for the PLEX PX3 family documents
+the same ASV5211 `0xC7` packet marker and clears bit 7 at each 188-byte packet
+boundary before passing data to transport-stream readers:
+[PX3 packet-sync implementation](https://github.com/Till0196/coax/blob/63643f0019187e6fef80f0e17294bc7535207b6c/internal/coaxd/usb/board/px3/packetsync.go).
+This independently supports the sync-normalization stage used here.
+
+That project also uses a different board-level guarded card-interface protocol
+(requests `0x1A`/`0x1C`) for its PLEX tuner path. Those operations do not appear
+in the UB320-i capture and are deliberately not imported into this driver.
+Only the ASV5211 packet-sync behavior is treated as cross-model corroboration.
