@@ -175,9 +175,40 @@ sudo rmmod ub320i_crypto_kat
 ```
 
 The expected log line is
-`UB320-i crypto KAT: PASS (AES-128, round-10, seed, 0x13 and TS packet transform)`.
-The module exits initialization with an error if any AES, seed or packet
+`UB320-i crypto KAT: PASS (AES-128, round-10, seed, 0x13 and 188-byte record transform)`.
+The module exits initialization with an error if any AES, seed or record
 vector fails.
+
+## Captured bulk device-record framing
+
+The USBPcap capture contains 188-byte vendor records marked with `0xC7`.
+These are **not yet established as MPEG-TS packets**: the transform preserves
+the first seven bytes, and `0xC7` is not the MPEG-TS sync byte `0x47`.
+
+The incremental host-testable framer in `ub320i_bulk_framer.h` handles
+arbitrary completion chunk sizes, confirms sync using three `0xC7` markers
+188 bytes apart, and keeps incomplete bytes across calls. It recognizes the
+one exact duplicate-tail pattern found in the capture (16 bytes identical to
+the preceding record's final 16 bytes, immediately followed by the next
+`0xC7` marker). Other alignment failures return to marker-based resynchronization.
+Finishing a stream discards an incomplete final record instead of fabricating
+a padded 188-byte record.
+
+A capture-backed regression is now part of `make -C tests clean test`. It
+parses `capture/ub320i-full-session.pcapng`, reconstructs non-empty bulk-IN
+completion payloads for bus 1/device 8/endpoint `0x81`, and feeds those bytes
+through the C framer. The capture contains 865 successful 4096-byte
+completions plus one cancelled 2048-byte completion with a recorded payload,
+for 3,545,088 total bytes. The framer recovers 18,856 complete device records,
+removes one verified duplicate 16-byte tail block, and discards the 144-byte
+incomplete ending. The non-zero-status completion is included because the
+USBPcap record has a non-empty `dataLength`; its status is reported separately
+by the test rather than silently omitting the captured bytes.
+
+This validates offline reassembly of the supplied capture, not a live Linux
+URB stream. The framer is not yet connected to a USB bulk-completion callback,
+and the AES record transform is not yet connected to the framer or DVB demux.
+See [the detailed bulk-record reconstruction](../docs/BULK-RECORD-FRAMING-RECONSTRUCTION-2026-11-30.md).
 
 To keep the GPIO operations disabled, use the normal module load with no
 parameter. The optional parameter `enable_startup=1` executes the captured
@@ -301,11 +332,12 @@ matches your own host's USB topology.
 5. Validate the type-`0x11` seed and packet-transform helpers on the target
    kernel. The host mock and synthetic AES KATs do not replace a hardware
    stream test.
-6. Reconstruct the complete bulk framing and safe hardware initialization
-   sequence. Only after GPIO mapping/polarity and tuner setup are reviewed,
-   test the derived session key and packet transform on real bulk data.
-7. Validate resulting MPEG-TS packets (sync, PAT/PMT, continuity counters and
-   service PIDs), then add DVB-USB v2 frontend and bulk-stream integration.
+6. Connect the tested bulk framer and record transform to a Linux bulk-URB
+   completion path. This remains a code-integration task; do not send tuner
+   startup requests while GPIO mapping and polarity are unresolved.
+7. Identify the post-decryption record payload and prove how MPEG-TS packets
+   are reconstructed. Then validate TS sync, PAT/PMT, continuity counters and
+   service PIDs before adding DVB-USB v2 demux/frontend integration.
 
 The current Linux host inventory established that Ubuntu 24.04.5 has DVB core,
 DVB-USB and DVB-USB v2 modules available. The eventual adapter can use the
