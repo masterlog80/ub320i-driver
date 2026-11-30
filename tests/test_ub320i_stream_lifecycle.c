@@ -24,6 +24,9 @@ struct lifecycle_mock {
 	int fail_event;
 	unsigned int fail_remaining;
 	int fail_error;
+	int fail_event2;
+	unsigned int fail_remaining2;
+	int fail_error2;
 };
 
 static int mock_record(struct lifecycle_mock *mock, int event)
@@ -35,6 +38,10 @@ static int mock_record(struct lifecycle_mock *mock, int event)
 	if (mock->fail_event == event && mock->fail_remaining) {
 		mock->fail_remaining--;
 		return mock->fail_error;
+	}
+	if (mock->fail_event2 == event && mock->fail_remaining2) {
+		mock->fail_remaining2--;
+		return mock->fail_error2;
 	}
 	return 0;
 }
@@ -283,43 +290,28 @@ static void test_start_rollback_cleanup_failure_is_retryable(void)
 		.fail_event = MOCK_FILTER_RUN_ENABLE,
 		.fail_remaining = 1,
 		.fail_error = -EIO,
+		.fail_event2 = MOCK_READER_STOP,
+		.fail_remaining2 = 1,
+		.fail_error2 = -ETIMEDOUT,
 	};
 	struct ub320i_stream_lifecycle lifecycle;
 
 	assert(ub320i_stream_lifecycle_init(&lifecycle, &mock_ops, &mock) == 0);
 
-	/* The original start error is preserved if rollback also fails. */
-	mock.fail_event = MOCK_READER_STOP;
-	mock.fail_remaining = 1;
-	mock.fail_error = -ETIMEDOUT;
-	/* Fail filter-run first, then reader cleanup. */
-	mock.fail_event = MOCK_FILTER_RUN_ENABLE;
-	mock.fail_remaining = 1;
-	mock.fail_error = -EIO;
+	/* Preserve the original start error while retaining failed cleanup state. */
 	assert(ub320i_stream_lifecycle_start(&lifecycle) == -EIO);
-
 	assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_FAILED);
 	assert(lifecycle.last_start_error == -EIO);
-	assert(lifecycle.last_cleanup_error == 0);
+	assert(lifecycle.last_cleanup_error == -ETIMEDOUT);
 	assert(!lifecycle.channel_started);
-	assert(!lifecycle.reader_started);
-	assert_events(&mock, expected, 7);
-
-	/* A failure in cleanup must retain ownership for a later retry. */
-	mock.event_count = 0;
-	mock.fail_event = MOCK_READER_STOP;
-	mock.fail_remaining = 1;
-	mock.fail_error = -ETIMEDOUT;
-	/* Recreate a running state, then force reader-stop failure on stop. */
-	assert(ub320i_stream_lifecycle_start(&lifecycle) == 0);
-	assert(ub320i_stream_lifecycle_stop(&lifecycle) == -ETIMEDOUT);
-	assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_FAILED);
 	assert(lifecycle.reader_started);
-	assert(!lifecycle.channel_started);
+
+	/* A later stop retries the still-owned reader resource. */
+	assert(ub320i_stream_lifecycle_start(&lifecycle) == -EBUSY);
 	assert(ub320i_stream_lifecycle_stop(&lifecycle) == 0);
 	assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_STOPPED);
-	assert(!lifecycle.reader_started);
-	(void)expected;
+	assert(!lifecycle.channel_started && !lifecycle.reader_started);
+	assert_events(&mock, expected, sizeof(expected) / sizeof(expected[0]));
 }
 
 static void test_init_rejects_incomplete_operations(void)
