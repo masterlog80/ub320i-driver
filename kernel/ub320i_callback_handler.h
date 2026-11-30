@@ -49,10 +49,12 @@ ub320i_callback_handler_validate_executor(
  * the old reader, reset/restore, allocate/start the new reader/channel, and
  * clear the device-level +0x688 and per-channel active markers on success.
  *
- * The caller supplies the separate filter mode and the destination buffer.
- * State-1 buffer copying occurs before any requested recovery, matching the
- * Windows callback order. On a recovery error, copied_length remains valid
- * and state/counter changes already made by the callback are preserved.
+ * The caller supplies the separate filter mode, snapshot-validity result,
+ * and destination buffer. snapshot_valid may be 1 only after the complete
+ * 65-byte per-channel image was captured successfully. State-1 buffer copying
+ * occurs before any requested recovery, matching the Windows callback order.
+ * On a recovery error, copied_length remains valid and state/counter changes
+ * already made by the callback are preserved.
  */
 static inline int
 ub320i_callback_handle(
@@ -65,6 +67,7 @@ ub320i_callback_handle(
         const struct ub320i_transport_io *io,
         struct ub320i_callback_executor *executor,
         ub320i_callback_channel_u8 filter_mode,
+        ub320i_callback_channel_u8 snapshot_valid,
         struct ub320i_callback_handler_result *result)
 {
         ub320i_callback_channel_u32 state;
@@ -73,7 +76,8 @@ ub320i_callback_handle(
         int ret;
 
         if (!channel_state || !result ||
-            channel >= UB320I_CALLBACK_CHANNEL_COUNT)
+            channel >= UB320I_CALLBACK_CHANNEL_COUNT ||
+            snapshot_valid > 1u)
                 return -EINVAL;
 
         result->next_state = channel_state->state;
@@ -135,10 +139,14 @@ ub320i_callback_handle(
                 if (ret)
                         return ret;
 
+                if (!snapshot_valid)
+                        return -ENODATA;
+
                 result->recovery_attempted = 1;
                 ret = ub320i_callback_executor_run(
                         executor, filter_mode, channel_state->snapshot,
-                        UB320I_CALLBACK_CHANNEL_SNAPSHOT_SIZE);
+                        UB320I_CALLBACK_CHANNEL_SNAPSHOT_SIZE,
+                        snapshot_valid);
                 if (ret)
                         return ret;
 
