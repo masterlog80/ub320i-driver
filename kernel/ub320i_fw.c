@@ -21,6 +21,7 @@
 #include "ub320i_tuner.h"
 #include "ub320i_frontend_status.h"
 #include "ub320i_stream_runtime.h"
+#include "ub320i_stream_mode.h"
 #include "ub320i_dvb_frontend.h"
 #include "ub320i_dvb_core.h"
 #include "ub320i_stream_queue.h"
