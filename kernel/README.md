@@ -559,6 +559,8 @@ false (including read exhaustion) transitions to state 4; nonzero channels
 take the false path without an I2C read. Other states use the common active
 marker check.
 
+The callback state field is a 32-bit DWORD, not a byte; the decision helper and handler preserve all 32 bits when carrying unrecognized state values.
+
 The handler expects the owner to hold the per-channel lock across the call.
 The executor's `clear_active_markers` callback must clear the device-level
 extension flag at `+0x688` and the per-channel active marker. The handler
