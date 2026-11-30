@@ -195,8 +195,9 @@ The adapter provides explicit init, start-reader, stop-reader and destroy
 operations. It allocates every URB and coherent buffer before submitting the
 initial set, anchors submitted URBs, re-submits successful completions with
 `GFP_ATOMIC`, records terminal transfer/resubmit errors without inventing
-retries, and uses a stopping flag plus `usb_kill_anchored_urbs()` to prevent
-completion callbacks from re-arming transfers during teardown. Allocation or
+retries, and uses a stopping flag plus per-URB `usb_kill_urb()` calls. Killing
+each URB synchronously waits for its completion callback to finish before
+its coherent buffer and URB are released. Allocation or
 initial-submit failure rolls back all resources.
 
 The data callback runs in URB completion/atomic context. It must not sleep or
