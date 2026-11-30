@@ -862,3 +862,19 @@ The monitor is compiled by the kernel module and covered by host tests. It is
 still a dormant helper: it is not connected to decrypted records, USB/URB
 callbacks, or DVB demux. Synthetic tests do not prove the hardware output is
 valid MPEG-TS.
+
+
+## Validated downstream TS sink
+
+`ub320i_ts_sink.h` provides a synchronous record callback compatible with the
+type-0x11 crypto pipeline. It runs the structural 188-byte parser, updates the
+per-PID monitor, drops malformed records, and forwards only structurally valid
+packets to a caller-owned consumer. It tracks received, accepted, rejected and
+consumer-call counts, plus the parser's last error. The owner must serialize
+access and keep the consumer context alive; callbacks must consume or copy the
+record before returning.
+
+This is an integration seam, not evidence of real transport-stream output. The
+crypto pipeline still needs valid session context, and the sink has not been
+connected to a USB/URB path or DVB demux. Passing synthetic packets proves only
+the helper behavior, not the tuner decryption path.
