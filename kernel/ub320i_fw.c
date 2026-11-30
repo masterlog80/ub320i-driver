@@ -36,6 +36,7 @@
 #include "ub320i_callback_handler.h"
 #include "ub320i_ts_packet.h"
 #include "ub320i_ts_monitor.h"
+#include "ub320i_ts_sink.h"
 
 #define UB320I_VENDOR_ID          0x1738
 #define UB320I_BOOTLOADER_PRODUCT 0x5211
