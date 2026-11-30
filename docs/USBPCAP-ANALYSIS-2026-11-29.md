@@ -95,6 +95,21 @@ The supplied x64 vendor BDA binary's sole statically identified `bRequest=0x14` 
 
 The independent PCAPNG parse confirms all 22 submissions have `bmRequestType=0xC0`, `wValue=0x02EE`, `wIndex=0x0001` and `wLength=2`, all to the same warm tuner device (bus 1, address 8). The requests cluster as 8, 8, 3 and 3 in time: 17:54:07.866–17:54:07.886, 17:54:10.123–17:54:10.142, 17:54:13.191–17:54:13.197, and 17:55:04.328–17:55:04.334 JST. The eight-operation helper at VA `0x1AD80` and the three selector calls (5/6/7) in the frequency routine at VA `0x1A78C` both route through the mode-4 caller branch; two executions of each are consistent with the observed group sizes. No kernel call stack was captured, so the burst correlation does not prove the reason for each invocation. The copied `0x01` byte is part of `wIndex`, not an OUT data-stage payload.
 
+### Startup capability and secondary-helper retry chronology
+
+The capture contains two top-level initialization runs, identified by fresh register-2 reads at 17:54:06.406 and 17:54:09.190 JST. Each run performs ten `bRequest=0x02`, `wValue=0x095A`, `wIndex=0`, `wLength=2` capability attempts. The first cluster runs at 17:54:06.778–07.021 and the second at 17:54:09.567–09.809. All twenty complete at the USB layer but return `00 11`; because the Windows helper expects leading status `01`, both capability checks fail at the protocol level.
+
+The secondary-helper behavior is conditional and the retry bursts matter:
+
+| Run / call | Submission interval (JST) | Result |
+|---|---|---|
+| First top-level run, helper call 1 | 17:54:07.028–07.277 | First `EE:01=01` write fails all ten attempts; the helper aborts immediately |
+| First run, fallback GPIO | 17:54:07.298–07.617 | `0400`, `F000`, `0808`, 200 ms delay, then `0C00` and `F4F4` |
+| First run, helper call 2 | 17:54:07.724–07.888 | `EE:01=01` fails four times and succeeds on attempt five; remaining 18 `EE` writes and all eight gated `C0` writes succeed |
+| Second top-level run, helper call 1 | 17:54:09.841–10.144 | `EE:01=01` fails nine times and succeeds on attempt ten; remaining 18 `EE` writes and all eight gated `C0` writes succeed |
+
+Therefore the full 19-write `EE` + eight-write `C0` block is completed twice, not three times. There are three helper invocations total: the first aborts after its first operation; the recovery invocation and the next top-level run each complete the block. The successful 19-write/8-write intervals are the later subranges documented in [the startup-helper reconstruction](STARTUP-HELPER-AND-POWER-CALLBACK-RECONSTRUCTION-2026-11-30.md).
+
 ### The bRequest=0x13 sequence
 
 At 17:54:10.498–17:54:10.809 JST, `bRequest=0x13` carries the following `wValue` sequence, with `wIndex=0`, `wLength=1`, and response `01` each time:
