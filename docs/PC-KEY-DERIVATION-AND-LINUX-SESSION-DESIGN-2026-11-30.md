@@ -120,6 +120,15 @@ startup, stream setup, or disconnect. It does not send request `0x13` and
 does not instantiate the URB reader. Hardware startup, session acceptance,
 record decryption and MPEG-TS output remain unvalidated.
 
+The companion `kernel/ub320i_crypto_pipeline.h` composes the incremental
+`0xC7` record framer, the captured `0xC7 → 0x47` sync normalization, and
+the existing overlapping AES record transform. Its synthetic KAT feeds three
+records across a transfer boundary and checks the transformed output. It is
+still an offline software pipeline: the USB URB adapter does not call it, no
+`0x13` control writes are sent, and no MPEG-TS validity is inferred from the
+synthetic test.
+
+
 ## Validation status and safety boundary
 
 - The application call chain and the four-word PC-key formula are statically reconstructed.
