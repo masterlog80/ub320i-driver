@@ -27,6 +27,9 @@ typedef uint16_t ub320i_u16;
 #define UB320I_REQ_I2C_WRITE          0x03u
 #define UB320I_REQ_GPIO_UPDATE        0x08u
 #define UB320I_REQ_I2C_WRITE_NO_STOP  0x14u
+#define UB320I_REQ_DEVICE_CONFIG_READ 0x0cu
+
+#define UB320I_DEVICE_CONFIG_SIZE     58u
 
 #define UB320I_I2C_STATUS_OK          0x01u
 #define UB320I_I2C_MAX_WRITE_BYTES    2u
@@ -84,6 +87,15 @@ ub320i_build_gpio_request(struct ub320i_control_request *request,
 }
 
 /* Register-read helper: one leading status byte plus requested data bytes. */
+/* Captured read-only device configuration request: C0 0C 0000 0000 3A00. */
+static inline void
+ub320i_build_device_config_read_request(
+                struct ub320i_control_request *request)
+{
+        ub320i_build_request(request, UB320I_REQ_DEVICE_CONFIG_READ,
+                             0, 0, UB320I_DEVICE_CONFIG_SIZE);
+}
+
 static inline void
 ub320i_build_register_read_request(struct ub320i_control_request *request,
 				   ub320i_u8 reg,

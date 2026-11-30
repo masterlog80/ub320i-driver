@@ -333,6 +333,8 @@ The supplied Presto! PVR 8.21.00 bundle resolves the application side of this pr
 
 The validator and the complete property-ID-9 input contract are now documented separately in [KS property ID 9 and packet-AES inputs](KS-PROPERTY-ID-9-AES-ANALYSIS-2026-11-29.md). The important remaining input is the second 16-byte block supplied by the Windows BDA/Kernel Streaming viewer; it is not present in the USBPcap capture.
 
+The device-extension values used by that derivation are populated by a separate configuration read. The initialization helper at VA `0x12B1F` issues vendor-IN request `0x0C`, value/index zero, length `0x3A` (58 bytes), into the buffer at extension offset `+0x5E0`. The supplied USBPcap capture contains the successful response. Its bytes at offsets 3–4 are `1B 80`, offsets 5–6 are `B3 20`, and offsets 49–56 are eight zero bytes. Those are exactly extension offsets `+0x5E3`, `+0x5E5`, and `+0x611`, respectively. The type-0x11 derivation appends fixed `EF 00 EE FB`, producing the captured 16-byte device-information input `00 00 00 00 00 00 00 00 1B 80 B3 20 EF 00 EE FB`. This recovers the device-specific portion of the derivation; the two 16-byte property-ID-9 inputs remain separate and are not present in USBPcap.
+
 Further tracing of the caller chain identifies where the packet-AES derivation inputs enter the driver:
 
 - The property-dispatch routine at VA `0x15700` reads a property identifier from the KS property request structure at offset `+0x10`.

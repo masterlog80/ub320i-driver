@@ -35,6 +35,35 @@ struct ub320i_transport_io {
 };
 
 /*
+ * Read the 58-byte device configuration block with the captured, read-only
+ * vendor-IN request 0x0C. This helper performs one request only: it does not
+ * retry and copies the response to caller memory only after a full transfer.
+ */
+static inline int
+ub320i_transport_read_device_config(
+                const struct ub320i_transport_io *io,
+                ub320i_transport_u8 config[UB320I_DEVICE_CONFIG_SIZE])
+{
+        struct ub320i_control_request request;
+        ub320i_transport_u8 response[UB320I_DEVICE_CONFIG_SIZE];
+        int ret;
+
+        if (!io || !io->control_in || !config)
+                return -EINVAL;
+
+        ub320i_build_device_config_read_request(&request);
+        ret = io->control_in(io->context, &request, response,
+                             sizeof(response));
+        if (ret < 0)
+                return ret;
+        if (ret != UB320I_DEVICE_CONFIG_SIZE)
+                return -EREMOTEIO;
+
+        memcpy(config, response, sizeof(response));
+        return 0;
+}
+
+/*
  * Execute one bRequest=0x08 GPIO masked update.
  * Success returns 0 and stores the raw one-byte reply in readback.
  * The reply is deliberately not interpreted as a status byte.
