@@ -178,6 +178,7 @@ static void test_bridge_status_and_transport_errors(void)
 
         mock.fail_read = 0;
         mock.fail_write = 1;
+        mock.response_status = 0x01;
         mock.registers[0x40] = 0x07;
         assert(ub320i_transport_filter_set_run(&io, 1, NULL) ==
                -EREMOTEIO);
@@ -211,8 +212,13 @@ static void test_filter_control_read_modify_write(void)
         assert(mock.registers[0x40] == 0x0c);
 
         /* No unnecessary write when the register already has the requested bit. */
-        assert(ub320i_transport_filter_set_run(&io, 1, &updated) == 0);
-        assert(updated == 0x0c);
+        {
+                unsigned int requests_before = mock.request_count;
+
+                assert(ub320i_transport_filter_set_run(&io, 1, &updated) == 0);
+                assert(updated == 0x0c);
+                assert(mock.request_count == requests_before + 1);
+        }
 }
 
 static void test_filter_update_rejects_unknown_bits(void)
