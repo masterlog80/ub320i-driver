@@ -923,23 +923,29 @@ validated 188-byte packet to `dvb_dmx_swfilter_packets()`. The demux exposes
 32 feeds and 32 filters, matching the Windows driver's confirmed maximum of
 32 PID-list entries.
 
-The demux's `start_feed` and `stop_feed` callbacks are injected by the
-caller. They are mandatory because the device-specific first-feed/last-feed
-stream lifecycle is not yet bound to DVB. The supplied Windows capture shows
-the type-0x11 initialization's request-`0x0A` response leaves `+0x684=1`,
-which bypasses the Windows PID-table writer; the capture does not prove that
-all PIDs reach the host. The Linux software demux is ready to filter packets
-if the hardware stream supplies them. The helper serializes feed callbacks
-but does not invent their hardware implementation.
+The generic `ub320i_dvb_core_register()` and
+`ub320i_dvb_core_register_default()` forms still accept injected feed
+callbacks. An optional `ub320i_dvb_core_register_default_software()` now
+provides concrete first-feed/last-feed callbacks: it starts the captured
+stream lifecycle for the first active feed and stops it after the last feed.
+It does not program hardware PID slots; DVB-core software filtering handles
+the requested PIDs. This path requires the caller to pass
+`all_pid_output_confirmed=true` only after proving the device emits a full
+transport stream without hardware PID-table writes. The supplied Windows
+capture shows the type-0x11 request-`0x0A` response leaves `+0x684=1`, which
+bypasses the Windows PID-table writer, but does not prove that all PIDs reach
+the host.
 
-`ub320i_dvb_core_register()` and `ub320i_dvb_core_register_default()` are
-compile-checked but are not called from probe. The deterministic form accepts
+`ub320i_dvb_core_register()`, `ub320i_dvb_core_register_default()` and
+`ub320i_dvb_core_register_default_software()` are compile-checked but are
+not called from probe. The deterministic form accepts
 explicit AP/PC keys and device config. The default form performs one
 read-only `0x0C` configuration read and prepares a CSPRNG-backed session with
 the recovered normal/default AP key. Neither form sends `0x13`, GPIO,
-filter-control or stream commands, nor submits URBs. If eventually called,
-frontend tune/status operations and demux feed callbacks can cause hardware
-I/O, so the caller must complete and validate startup before registration. Teardown unregisters the
+filter-control or stream commands, nor submits URBs. The software-feed form starts/stops the device when the first/last feed
+opens/closes. All forms remain explicit caller actions; frontend tune/status
+operations and feed callbacks can cause hardware I/O, so the caller must
+complete startup first. Teardown unregisters the
 frontend, closes demux feeds, destroys the stream runtime, releases the demux,
 and finally unregisters the adapter.
 
