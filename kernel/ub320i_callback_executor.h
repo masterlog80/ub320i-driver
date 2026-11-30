@@ -158,6 +158,8 @@ ub320i_callback_executor_run(
                                                        executor->channel);
         if (!release_error)
                 executor->reader_owned = 0;
+        else
+                executor->cleanup_error = release_error;
 
         if (stop_error)
                 return ub320i_callback_executor_fail(
