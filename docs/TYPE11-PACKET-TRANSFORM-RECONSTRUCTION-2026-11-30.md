@@ -1,0 +1,115 @@
+# UB320-i type-0x11 packet AES transform reconstruction (2026-11-30)
+
+## Evidence and scope
+
+This note reconstructs the per-packet transform from the supplied x64
+`KWORLD_UB320i.sys` by static disassembly. The EXE/DLL/SYS files were not
+executed. The transform has been implemented as a pure helper in
+`kernel/ub320i_stream.h`; host tests exercise its byte layout and the
+CPU-only `ub320i_crypto_kat.ko` checks a synthetic known-answer packet.
+
+No USB bulk endpoint, URB, DVB demux or frontend path is integrated yet. The
+synthetic test is not a validation of real tuner output or MPEG-TS contents.
+
+## Vendor routine and arguments
+
+The packet routine begins at x64 VA `0x19AE4`. Its caller supplies:
+
+- the device extension (RCX);
+- the current source buffer (RDX);
+- a packet count (R8D);
+- the destination buffer (R9).
+
+It processes `packet_count` consecutive 188-byte packets. The source and
+destination advance by `0xBC` (188) bytes per packet. The vendor routine
+supports separate source/destination buffers and an in-place arrangement.
+
+The routine checks a device-extension state byte at `+0x4736A`. When that
+byte equals `1`, it copies each 188-byte packet without applying AES. In the
+other branch, it performs the transform described below. The captured type
+0x11 data path follows the AES branch; the meaning and lifecycle of the
+passthrough state byte should remain separately tracked rather than inferred
+from the byte value alone.
+
+## Exact 188-byte transform
+
+For each packet, let `src` and `dst` point to its first byte.
+
+1. Copy `src[0..6]` unchanged to `dst[0..6]`.
+2. Process 12 blocks, indexed `i = 0..11`, at byte offset
+   `offset = 7 + 15*i`.
+3. For `i = 0`, the 16-byte AES input is `src[offset..offset+15]`.
+4. For `i > 0`, AES input byte 0 is `dst[offset]`, which is the final
+   output byte of the preceding block. AES input bytes 1..15 are
+   `src[offset+1..offset+15]`.
+5. AES-encrypt the 16-byte input and write all 16 output bytes at
+   `dst[offset..offset+15]`.
+
+The AES context pointer used by the caller is device-extension
+`+0x46ED4`. The wrapper at VA `0x1BFC8` dispatches by its context mode byte:
+mode 0 calls VA `0x1B72C`, whose lookup tables are the forward AES
+encryption tables; mode 1 calls VA `0x1BAD4`, the inverse/decryption path.
+The captured type-0x11 path uses the mode-0 context and forward AES.
+
+Because the stride is 15 while each AES output is 16 bytes, each new block
+starts on the prior block's last output byte. That byte is consumed as the
+next block's first input and then overwritten by the new block's first output.
+Only bytes 0..14 of blocks 0..10 remain in their original positions; the
+last block's full 16 bytes (ending at packet byte 187) remain. Twelve blocks
+cover the complete suffix from packet byte 7 through byte 187.
+
+The source tail is always read from the original packet buffer. This is why
+the helper constructs a complete 16-byte input block before writing its
+output. Exact in-place processing is safe: after a block is written, the next
+block reads its 15 new source bytes strictly after the previous block's
+written range.
+
+## AES key/context connection
+
+The context initializer at VA `0x18AD0` constructs the 16-byte mixed seed
+from the final AES-128 round keys of three 16-byte inputs:
+
+1. the AP-key value selected by the property-ID-9 validator;
+2. the PC/session key passed in property ID 9;
+3. the device-information block assembled from the device subcontext plus
+   `EF 00 EE FB`.
+
+The three final round keys are added bytewise modulo 256. The mixed seed is
+then used as the AES-128 key for the mode-0 packet context stored at device
+extension `+0x46ED4`. Linux `aes_expandkey()` and `aes_encrypt()` provide
+the matching AES-128 key schedule and forward block operation.
+
+The dynamic type-0x11 request-`0x13` high bytes are computed separately as
+the 8-bit reversal of each mixed-seed byte. The low bytes use the fixed
+bit-reversal-derived index sequence. The existing helpers expose these
+operations without storing host-specific identifiers or a fixed captured
+high-byte vector.
+
+See [PC-key derivation and Linux session-key assessment](PC-KEY-DERIVATION-AND-LINUX-SESSION-DESIGN-2026-11-30.md)
+for the property-ID-9 inputs and why a fresh 16-byte per-device-session key
+is a plausible Linux replacement. That proposal still needs a real device
+stream test.
+
+## Software test coverage
+
+- `tests/test_ub320i_stream.c` uses a mock block-encrypt callback to check
+  packet prefix preservation, all 12 block offsets, one-byte chaining,
+  multi-packet advancement, exact in-place processing, invalid inputs and
+  callback-error propagation.
+- `ub320i_crypto_kat.ko` uses Linux AES-128 on a deterministic synthetic
+  188-byte packet. Its expected output was computed independently using
+  AES-128-ECB blocks with the same explicit one-byte chaining rule. The KAT
+  compares the entire 188-byte result.
+
+These tests validate the software transformation and Linux AES implementation
+against deterministic inputs. They do not prove that the device's live bulk
+buffer is ready for this helper, that the correct session inputs were used on
+hardware, or that the output is a valid MPEG-TS stream.
+
+## Safety boundary
+
+The change does not alter `ub320i_fw.c`, the USB probe, startup requests,
+`enable_startup`, bridge/pipe initialization, tuner I2C writes or bulk
+endpoint handling. Keep `enable_startup=false`. GPIO pin roles, electrical
+polarity and reset function remain unresolved. Do not treat a passing synthetic
+packet KAT as authorization to run the reconstructed GPIO sequence.

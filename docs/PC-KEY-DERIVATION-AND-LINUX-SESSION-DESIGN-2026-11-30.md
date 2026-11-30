@@ -71,7 +71,7 @@ The type-0x11 stream transform is also now mapped at the block-layout level. The
 
 Linux 6.8 provides `aes_expandkey()` and `aes_encrypt()` through `<crypto/aes.h>`. The expanded AES-128 schedule's final round key is the 16-byte region at `key_enc[40..43]`; its in-memory byte order matches the standard AES round-10 key. This permits use of the kernel AES implementation rather than a vendor-specific or home-grown AES primitive. The key mixing and byte-reversal transformations remain small, independently testable helpers.
 
-These findings define the algorithmic inputs and data layout, but do not demonstrate that the resulting output from this tuner is a valid transport stream. The device-information bytes still need to be sourced from the exact Linux-side identity/startup path, and the final stream must be checked for sync bytes, PAT/PMT, valid continuity counters and expected service PIDs.
+The per-packet byte layout and forward-AES call path are documented in [the type-0x11 packet transform reconstruction](TYPE11-PACKET-TRANSFORM-RECONSTRUCTION-2026-11-30.md). These findings define the algorithmic inputs and data layout, but do not demonstrate that the resulting output from this tuner is a valid transport stream. The device-information bytes still need to be sourced from the exact Linux-side identity/startup path, and the final stream must be checked for sync bytes, PAT/PMT, valid continuity counters and expected service PIDs.
 
 ## What this means for a native Linux driver
 
