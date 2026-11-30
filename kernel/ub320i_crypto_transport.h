@@ -11,14 +11,14 @@
  * This helper deliberately has no retry or delay policy.
  */
 #include <linux/errno.h>
-#include <linux/types.h>
 
-#include "ub320i_crypto_session.h"
+#include "ub320i_crypto.h"
 #include "ub320i_transport.h"
 
 static inline int
 ub320i_transport_write_crypto_parameter(
-                const struct ub320i_transport_io *io, u16 parameter)
+                const struct ub320i_transport_io *io,
+                ub320i_transport_u16 parameter)
 {
         struct ub320i_control_request request;
         ub320i_transport_u8 response = 0;
@@ -42,37 +42,37 @@ ub320i_transport_write_crypto_parameter(
 }
 
 /*
- * Program the 16 session parameters, then repeat the final parameter four
- * times exactly as observed in the Windows USBPcap capture. Abort at the
- * first transport/status error. This function is not called by probe.
+ * Program the 16 parameter-high bytes supplied by an initialized crypto
+ * session, then repeat the final parameter four times. The caller is
+ * responsible for passing session->parameter_high only after derivation.
+ * This function is not called by probe.
  */
 static inline int
 ub320i_transport_program_crypto_parameters(
                 const struct ub320i_transport_io *io,
-                const struct ub320i_crypto_session *session)
+                const ub320i_crypto_u8 parameter_high[
+                        UB320I_CRYPTO_PARAMETER_COUNT])
 {
-        u16 parameter;
+        ub320i_transport_u16 parameter;
         unsigned int i;
         int ret;
 
-        if (!io || !io->control_in || !session || !session->initialized)
+        if (!io || !io->control_in || !parameter_high)
                 return -EINVAL;
 
         for (i = 0; i < UB320I_CRYPTO_PARAMETER_COUNT; i++) {
-                ret = ub320i_crypto_session_parameter(session, i,
-                                                      &parameter);
-                if (ret)
-                        return ret;
+                parameter =
+                        ((ub320i_transport_u16)parameter_high[i] << 8) |
+                        ub320i_crypto_parameter_low_byte(i);
                 ret = ub320i_transport_write_crypto_parameter(io,
                                                               parameter);
                 if (ret)
                         return ret;
         }
 
-        ret = ub320i_crypto_session_repeat_parameter(session, &parameter);
-        if (ret)
-                return ret;
-
+        parameter =
+                ((ub320i_transport_u16)parameter_high[
+                        UB320I_CRYPTO_PARAMETER_COUNT - 1u] << 8) | 0x1e;
         for (i = 0; i < 4; i++) {
                 ret = ub320i_transport_write_crypto_parameter(io,
                                                               parameter);
