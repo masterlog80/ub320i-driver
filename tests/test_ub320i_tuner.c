@@ -116,17 +116,20 @@ static void test_tuner_initialization_stops_after_failed_register(void)
         struct ub320i_transport_io io = mock_io(&mock);
 
         assert(ub320i_transport_tuner_initialize(&io) == -EREMOTEIO);
-        /* Open, ten failed writes to C0:02, then close; no later registers. */
-        if (mock.request_count != 12u)
-                fprintf(stderr, "tuner init failure request_count=%u remaining=%u last_value=0x%04x\\n",
-                        mock.request_count, mock.fail_target_remaining,
-                        mock.request_count ? mock.requests[mock.request_count - 1u].value : 0);
-        assert(mock.request_count == 12u);
+        /*
+         * Registers 00 and 01 complete (six requests); register 02 then
+         * exhausts ten retries, closes the gate, and aborts the block.
+         */
+        assert(mock.request_count == 18u);
         assert(mock.requests[0].value == 0x02ee);
-        assert(mock.requests[1].value == 0x02c0);
-        assert(mock.requests[10].value == 0x02c0);
-        assert(mock.requests[11].value == 0x02ee);
-        assert(mock.requests[11].index == 0x0000);
+        assert(mock.requests[1].value == 0x00c0);
+        assert(mock.requests[3].value == 0x02ee);
+        assert(mock.requests[4].value == 0x01c0);
+        assert(mock.requests[6].value == 0x02ee);
+        assert(mock.requests[7].value == 0x02c0);
+        assert(mock.requests[16].value == 0x02c0);
+        assert(mock.requests[17].value == 0x02ee);
+        assert(mock.requests[17].index == 0x0000);
         assert(mock.delay_calls == UB320I_RETRY_MAX_ATTEMPTS - 1u);
 }
 
