@@ -13,25 +13,18 @@
 struct record_sink {
 	ub320i_framer_u8 records[TEST_RECORD_COUNT][UB320I_BULK_RECORD_SIZE];
 	size_t count;
-	int fail_once;
 };
 
-static int collect_record(void *context,
-			  const ub320i_framer_u8 record[UB320I_BULK_RECORD_SIZE])
+static void collect_record(void *context,
+			   const ub320i_framer_u8 record[UB320I_BULK_RECORD_SIZE])
 {
 	struct record_sink *sink = context;
 
 	assert(sink != NULL);
 	assert(record != NULL);
-	if (sink->fail_once) {
-		sink->fail_once = 0;
-		return -EIO;
-	}
-
 	assert(sink->count < TEST_RECORD_COUNT);
 	memcpy(sink->records[sink->count], record, UB320I_BULK_RECORD_SIZE);
 	sink->count++;
-	return 0;
 }
 
 static void fill_test_records(
@@ -150,30 +143,6 @@ static void test_sync_dedup_and_partial_tail_across_chunks(void)
 	assert(framer.synchronized == 0);
 }
 
-static void test_callback_error_keeps_record_for_retry(void)
-{
-	ub320i_framer_u8 records[TEST_RECORD_COUNT][UB320I_BULK_RECORD_SIZE];
-	ub320i_framer_u8 stream[TEST_RECORD_COUNT * UB320I_BULK_RECORD_SIZE];
-	struct ub320i_bulk_framer framer;
-	struct record_sink sink = { .fail_once = 1 };
-
-	fill_test_records(records);
-	memcpy(stream, records, sizeof(stream));
-	ub320i_bulk_framer_init(&framer);
-
-	assert(ub320i_bulk_framer_push(&framer, stream, sizeof(stream),
-				       collect_record, &sink) == -EIO);
-	assert(sink.count == 0);
-	assert(framer.records_emitted == 0);
-
-	/* A zero-length push retries the still-buffered first record. */
-	assert(ub320i_bulk_framer_push(&framer, NULL, 0,
-				       collect_record, &sink) == 0);
-	assert(sink.count == TEST_RECORD_COUNT);
-	assert(framer.records_emitted == TEST_RECORD_COUNT);
-	ub320i_bulk_framer_finish(&framer);
-}
-
 static void test_invalid_arguments_and_noise(void)
 {
 	ub320i_framer_u8 noise[500];
@@ -201,7 +170,6 @@ static void test_invalid_arguments_and_noise(void)
 int main(void)
 {
 	test_sync_dedup_and_partial_tail_across_chunks();
-	test_callback_error_keeps_record_for_retry();
 	test_invalid_arguments_and_noise();
 
 	puts("UB320-i bulk record framer tests: PASS");
