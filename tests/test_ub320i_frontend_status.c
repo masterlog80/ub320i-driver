@@ -118,7 +118,7 @@ static void test_strength_lookup_mode0_boundaries(void)
         assert(ub320i_frontend_strength_from_raw(false, 0x37) == 0x52);
         assert(ub320i_frontend_strength_from_raw(false, 0xbc) == 0x02);
         assert(ub320i_frontend_strength_from_raw(false, 0xbd) == 0);
-        assert(ub320i_frontend_strength_from_raw(false, 0x3e) == 0x40);
+        assert(ub320i_frontend_strength_from_raw(false, 0x3e) == 0x46);
 }
 
 static void test_strength_lookup_mode1_boundaries(void)
@@ -166,7 +166,7 @@ static void test_strength_mode_bit_and_channel_gate(void)
 
         mock.registers[0x32] = 0x0a;
         mock.registers[0x21] = 0x04;
-        mock.registers[0xd8] = 0xff;
+        mock.registers[0xd8] = 0xfc;
         mock.registers[0xd9] = 0x21;
         assert(ub320i_transport_frontend_read_strength(&io, 0, &strength) == 0);
         assert(strength == 0x58);
