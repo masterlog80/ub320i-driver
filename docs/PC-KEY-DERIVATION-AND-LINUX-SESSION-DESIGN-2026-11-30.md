@@ -92,6 +92,34 @@ There is no evidence supporting a mapping from Linux `/etc/machine-id`, DMI stri
 
 The user-provided `NsDEV.INI` reports `[Test] DisableEncryption=0`, which selects the normal/default AP-key branch when that is the profile file actually read by the process. The DLL passes the relative filename `NsDEV.ini` to `GetPrivateProfileIntA`; Windows resolves it against HPVR's process current working directory. Until that working directory is confirmed, the supplied file is strong configuration evidence but not proof that it is the effective file.
 
+## Linux session helper implementation (staged 2026-11-30)
+
+The branch `feature/crypto-session-state` adds
+`kernel/ub320i_crypto_session.h`. Its deterministic path takes an AP key,
+a caller-supplied 16-byte session input, and the 16-byte device-information
+block. Its convenience initializer accepts only warm ID `1b80:b320`,
+generates the session input using `get_random_bytes()`, derives the mode-0
+AES schedule and 16 dynamic parameter high bytes, then wipes both temporary
+input buffers. The session structure retains only the AES schedule, parameter
+bytes and an initialized flag. The API includes accessors for the 16 initial
+`0x13` words and the repeated final high-byte/`0x1E` word, plus an explicit
+wipe function.
+
+The expanded CPU-only KAT covers a deterministic vector built from the
+documented default AP-key branch, captured device-information block, and a
+synthetic `00..0F` session input. It checks the mixed seed, parameter bytes
+and AES block output against independently calculated test values. It also
+smoke-tests the random initializer without recording its output and confirms
+that the cold bootloader ID is rejected. These tests validate implementation
+consistency, not that a random session input is accepted by physical tuner
+firmware.
+
+The new helper is included by the firmware-loader translation unit so the
+target compiler sees it, but it is deliberately **not called** from probe,
+startup, stream setup, or disconnect. It does not send request `0x13` and
+does not instantiate the URB reader. Hardware startup, session acceptance,
+record decryption and MPEG-TS output remain unvalidated.
+
 ## Validation status and safety boundary
 
 - The application call chain and the four-word PC-key formula are statically reconstructed.
