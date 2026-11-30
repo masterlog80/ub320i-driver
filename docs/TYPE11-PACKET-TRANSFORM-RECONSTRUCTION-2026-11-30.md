@@ -79,6 +79,15 @@ then used as the AES-128 key for the mode-0 record context stored at device
 extension `+0x46ED4`. Linux `aes_expandkey()` and `aes_encrypt()` provide
 the matching AES-128 key schedule and forward block operation.
 
+The kernel helper `ub320i_crypto_init_type11_packet_aes()` now implements the
+complete input-to-context chain: it accepts the selected AP key, a
+caller-supplied 16-byte session key and the 16-byte device-information block;
+derives the mixed seed; expands that seed into a Linux `crypto_aes_ctx`; and
+optionally returns the bit-reversed seed bytes used as the type-0x11
+request-`0x13` high-byte vector. The helper deliberately does not generate or
+persist a session key, select an AP-key profile, or perform USB operations.
+Those remain responsibilities of a future device-session owner.
+
 The dynamic type-0x11 request-`0x13` high bytes are computed separately as
 the 8-bit reversal of each mixed-seed byte. The low bytes use the fixed
 bit-reversal-derived index sequence. The existing helpers expose these
@@ -109,10 +118,13 @@ valid MPEG-TS packet has been produced.
   AES-128-ECB blocks with the same explicit one-byte chaining rule. The KAT
   compares the entire 188-byte result.
 
-These tests validate the software transformation and Linux AES implementation
-against deterministic inputs. They do not prove that the device's live bulk
-buffer is ready for this helper, that the correct session inputs were used on
-hardware, or that the output is a valid MPEG-TS stream.
+The CPU-only KAT also checks the synthetic AP/session/device input
+chain through mixed-seed calculation, packet-context expansion and the full
+188-byte record transform. These tests validate the software transformation
+and Linux AES implementation against deterministic inputs. They do not prove
+that the proposed random Linux session key works with the hardware, that the
+device parameters and host context are initialized in a matching live session,
+or that the output is a valid MPEG-TS stream.
 
 ## Safety boundary
 
