@@ -146,7 +146,7 @@ static void test_successful_recovery_order(void)
                                               0, 1) == 0);
         assert(ub320i_callback_executor_run(
                 &executor, 0x2a, mock.expected_snapshot,
-                UB320I_CALLBACK_SNAPSHOT_SIZE) == 0);
+                UB320I_CALLBACK_SNAPSHOT_SIZE, 1u) == 0);
         assert(executor.state == UB320I_CALLBACK_EXECUTOR_COMPLETE);
         assert(executor.reader_owned == 1);
         assert(executor.channel_stopped == 1);
@@ -157,7 +157,7 @@ static void test_successful_recovery_order(void)
         assert_events(&mock, expected, sizeof(expected) / sizeof(expected[0]));
         assert(ub320i_callback_executor_run(
                 &executor, 0x2a, mock.expected_snapshot,
-                UB320I_CALLBACK_SNAPSHOT_SIZE) == -EBUSY);
+                UB320I_CALLBACK_SNAPSHOT_SIZE, 1u) == -EBUSY);
 }
 
 static void test_stop_failure_still_releases_reader_and_stops(void)
@@ -174,7 +174,7 @@ static void test_stop_failure_still_releases_reader_and_stops(void)
                                               0, 1) == 0);
         assert(ub320i_callback_executor_run(
                 &executor, 1, mock.expected_snapshot,
-                UB320I_CALLBACK_SNAPSHOT_SIZE) == -EREMOTEIO);
+                UB320I_CALLBACK_SNAPSHOT_SIZE, 1u) == -EREMOTEIO);
         assert(executor.state == UB320I_CALLBACK_EXECUTOR_FAILED);
         assert(executor.failed_stage ==
                UB320I_CALLBACK_EXECUTOR_STOPPING_CHANNEL);
@@ -198,7 +198,7 @@ static void test_reader_release_failure_stops_before_reset(void)
                                               0, 1) == 0);
         assert(ub320i_callback_executor_run(
                 &executor, 1, mock.expected_snapshot,
-                UB320I_CALLBACK_SNAPSHOT_SIZE) == -ETIMEDOUT);
+                UB320I_CALLBACK_SNAPSHOT_SIZE, 1u) == -ETIMEDOUT);
         assert(executor.failed_stage ==
                UB320I_CALLBACK_EXECUTOR_RELEASING_READER);
         assert(executor.reader_owned == 1);
@@ -223,7 +223,7 @@ static void test_filter_reset_failure_does_not_restore_or_restart(void)
                                               0, 1) == 0);
         assert(ub320i_callback_executor_run(
                 &executor, 1, mock.expected_snapshot,
-                UB320I_CALLBACK_SNAPSHOT_SIZE) == -EIO);
+                UB320I_CALLBACK_SNAPSHOT_SIZE, 1u) == -EIO);
         assert(executor.failed_stage ==
                UB320I_CALLBACK_EXECUTOR_RESETTING_FILTER);
         assert(executor.reader_owned == 0);
@@ -247,7 +247,7 @@ static void test_partial_snapshot_restore_is_terminal(void)
                                               0, 1) == 0);
         assert(ub320i_callback_executor_run(
                 &executor, 1, mock.expected_snapshot,
-                UB320I_CALLBACK_SNAPSHOT_SIZE) == -EREMOTEIO);
+                UB320I_CALLBACK_SNAPSHOT_SIZE, 1u) == -EREMOTEIO);
         assert(executor.failed_stage ==
                UB320I_CALLBACK_EXECUTOR_RESTORING_SNAPSHOT);
         assert(executor.state == UB320I_CALLBACK_EXECUTOR_FAILED);
@@ -271,7 +271,7 @@ static void test_reader_start_failure_is_terminal(void)
                                               0, 1) == 0);
         assert(ub320i_callback_executor_run(
                 &executor, 1, mock.expected_snapshot,
-                UB320I_CALLBACK_SNAPSHOT_SIZE) == -ENOMEM);
+                UB320I_CALLBACK_SNAPSHOT_SIZE, 1u) == -ENOMEM);
         assert(executor.failed_stage ==
                UB320I_CALLBACK_EXECUTOR_STARTING_READER);
         assert(executor.reader_owned == 0);
@@ -296,7 +296,7 @@ static void test_channel_start_failure_releases_new_reader(void)
                                               0, 1) == 0);
         assert(ub320i_callback_executor_run(
                 &executor, 1, mock.expected_snapshot,
-                UB320I_CALLBACK_SNAPSHOT_SIZE) == -EREMOTEIO);
+                UB320I_CALLBACK_SNAPSHOT_SIZE, 1u) == -EREMOTEIO);
         assert(executor.failed_stage ==
                UB320I_CALLBACK_EXECUTOR_STARTING_CHANNEL);
         assert(executor.reader_owned == 0);
@@ -319,10 +319,26 @@ static void test_channel_start_failure_preserves_rollback_error(void)
                                               0, 1) == 0);
         assert(ub320i_callback_executor_run(
                 &executor, 1, mock.expected_snapshot,
-                UB320I_CALLBACK_SNAPSHOT_SIZE) == -EREMOTEIO);
+                UB320I_CALLBACK_SNAPSHOT_SIZE, 1u) == -EREMOTEIO);
         assert(executor.reader_owned == 1);
         assert(executor.cleanup_error == -ETIMEDOUT);
         assert(executor.state == UB320I_CALLBACK_EXECUTOR_FAILED);
+}
+
+static void test_invalid_snapshot_has_no_side_effects(void)
+{
+        struct mock mock;
+        struct ub320i_callback_executor executor;
+
+        init_mock(&mock);
+        assert(ub320i_callback_executor_init(&executor, &mock_ops, &mock,
+                                              0, 1) == 0);
+        assert(ub320i_callback_executor_run(
+                &executor, 1, mock.expected_snapshot,
+                UB320I_CALLBACK_SNAPSHOT_SIZE, 0u) == -ENODATA);
+        assert(executor.state == UB320I_CALLBACK_EXECUTOR_IDLE);
+        assert(executor.reader_owned == 1);
+        assert(mock.count == 0);
 }
 
 static void test_validation_and_initial_ownership(void)
@@ -339,7 +355,7 @@ static void test_validation_and_initial_ownership(void)
                                               2, 1) == -EINVAL);
         assert(ub320i_callback_executor_run(
                 &executor, 1, mock.expected_snapshot,
-                UB320I_CALLBACK_SNAPSHOT_SIZE - 1u) == -EINVAL);
+                UB320I_CALLBACK_SNAPSHOT_SIZE - 1u, 1u) == -EINVAL);
         assert(mock.count == 0);
 }
 
@@ -354,6 +370,7 @@ int main(void)
         test_channel_start_failure_releases_new_reader();
         test_channel_start_failure_preserves_rollback_error();
         test_validation_and_initial_ownership();
+        test_invalid_snapshot_has_no_side_effects();
 
         puts("UB320-i callback recovery executor tests: PASS");
         return 0;
