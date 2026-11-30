@@ -3,7 +3,7 @@
 #define UB320I_STREAM_H
 
 /*
- * Host-testable implementation of the captured type-0x11 188-byte packet
+ * Host-testable implementation of the captured type-0x11 188-byte device record
  * transform. The callback boundary keeps the byte-layout tests independent
  * of an AES library. Kernel builds also expose a wrapper around aes_encrypt().
  *
@@ -24,8 +24,8 @@ typedef u8 ub320i_stream_u8;
 typedef uint8_t ub320i_stream_u8;
 #endif
 
-#define UB320I_TS_PACKET_SIZE          188u
-#define UB320I_TS_CLEAR_PREFIX_SIZE      7u
+#define UB320I_STREAM_RECORD_SIZE          188u
+#define UB320I_STREAM_RECORD_HEADER_SIZE      7u
 #define UB320I_TS_AES_BLOCK_SIZE        16u
 #define UB320I_TS_AES_BLOCK_STRIDE      15u
 #define UB320I_TS_AES_BLOCK_COUNT       12u
@@ -36,7 +36,7 @@ typedef int (*ub320i_stream_encrypt_block_fn)(
 		ub320i_stream_u8 output[UB320I_TS_AES_BLOCK_SIZE]);
 
 /*
- * Transform a sequence of 188-byte packets:
+ * Transform a sequence of 188-byte device records:
  *
  * - Copy bytes 0..6 unchanged.
  * - Encrypt twelve 16-byte blocks at offsets 7 + 15*i.
@@ -44,11 +44,11 @@ typedef int (*ub320i_stream_encrypt_block_fn)(
  *   the next 15 source bytes. This is the one-byte overlap/chaining observed
  *   in the vendor's type-0x11 stream routine.
  *
- * For one packet, the final block starts at offset 172 and ends at byte 187.
+ * For one record, the final block starts at offset 172 and ends at byte 187.
  * The function supports exact in-place transformation or separate buffers.
  */
 static inline int
-ub320i_stream_transform_type11_packets(
+ub320i_stream_transform_type11_records(
 		const ub320i_stream_u8 *source,
 		ub320i_stream_u8 *destination,
 		size_t packet_count,
@@ -57,39 +57,39 @@ ub320i_stream_transform_type11_packets(
 {
 	ub320i_stream_u8 input_block[UB320I_TS_AES_BLOCK_SIZE];
 	ub320i_stream_u8 output_block[UB320I_TS_AES_BLOCK_SIZE];
-	size_t packet_index;
+	size_t record_index;
 
 	if (!packet_count)
 		return 0;
 	if (!source || !destination || !encrypt_block)
 		return -EINVAL;
-	if (packet_count > (size_t)-1 / UB320I_TS_PACKET_SIZE)
+	if (packet_count > (size_t)-1 / UB320I_STREAM_RECORD_SIZE)
 		return -EOVERFLOW;
 
-	for (packet_index = 0; packet_index < packet_count; packet_index++) {
-		const ub320i_stream_u8 *source_packet =
-			source + packet_index * UB320I_TS_PACKET_SIZE;
-		ub320i_stream_u8 *destination_packet =
-			destination + packet_index * UB320I_TS_PACKET_SIZE;
+	for (record_index = 0; record_index < packet_count; record_index++) {
+		const ub320i_stream_u8 *source_record =
+			source + record_index * UB320I_STREAM_RECORD_SIZE;
+		ub320i_stream_u8 *destination_record =
+			destination + record_index * UB320I_STREAM_RECORD_SIZE;
 		unsigned int block_index;
 		int ret;
 
-		memmove(destination_packet, source_packet,
-			UB320I_TS_CLEAR_PREFIX_SIZE);
+		memmove(destination_record, source_record,
+			UB320I_STREAM_RECORD_HEADER_SIZE);
 
 		for (block_index = 0;
 		     block_index < UB320I_TS_AES_BLOCK_COUNT;
 		     block_index++) {
 			const size_t offset =
-				UB320I_TS_CLEAR_PREFIX_SIZE +
+				UB320I_STREAM_RECORD_HEADER_SIZE +
 				block_index * UB320I_TS_AES_BLOCK_STRIDE;
 
 			if (block_index == 0) {
-				memcpy(input_block, source_packet + offset,
+				memcpy(input_block, source_record + offset,
 				       UB320I_TS_AES_BLOCK_SIZE);
 			} else {
-				input_block[0] = destination_packet[offset];
-				memcpy(input_block + 1, source_packet + offset + 1,
+				input_block[0] = destination_record[offset];
+				memcpy(input_block + 1, source_record + offset + 1,
 				       UB320I_TS_AES_BLOCK_SIZE - 1u);
 			}
 
@@ -98,7 +98,7 @@ ub320i_stream_transform_type11_packets(
 			if (ret)
 				return ret;
 
-			memcpy(destination_packet + offset, output_block,
+			memcpy(destination_record + offset, output_block,
 			       UB320I_TS_AES_BLOCK_SIZE);
 		}
 	}
@@ -122,7 +122,7 @@ ub320i_stream_aes_encrypt_block(
 	return 0;
 }
 
-/* Kernel AES-128 wrapper for the captured type-0x11 packet transform. */
+/* Kernel AES-128 wrapper for the captured type-0x11 device-record transform. */
 static noinline int
 ub320i_stream_transform_type11_aes(
 		const struct crypto_aes_ctx *aes,
@@ -133,7 +133,7 @@ ub320i_stream_transform_type11_aes(
 	if (!aes)
 		return -EINVAL;
 
-	return ub320i_stream_transform_type11_packets(
+	return ub320i_stream_transform_type11_records(
 		source, destination, packet_count,
 		ub320i_stream_aes_encrypt_block, (void *)aes);
 }
