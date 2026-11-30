@@ -26,6 +26,8 @@
 #define UB320I_BRIDGE_REQ_STREAM_START  0x06u
 #define UB320I_BRIDGE_REQ_STREAM_STOP   0x07u
 #define UB320I_BRIDGE_REQ_FILTER_RESET  0x09u
+#define UB320I_BRIDGE_REQ_OPAQUE_0A     0x0au
+#define UB320I_BRIDGE_REQ_OPAQUE_12     0x12u
 
 #define UB320I_BRIDGE_MAX_DATA_BYTES    3u
 #define UB320I_FILTER_CONTROL_REGISTER  0x40u
@@ -197,6 +199,59 @@ ub320i_transport_channel_command(const struct ub320i_transport_io *io,
                 return ret;
         if (ret != request.length || response[0] != UB320I_I2C_STATUS_OK)
                 return -EREMOTEIO;
+        return 0;
+}
+
+/*
+ * Requests 0x0A and 0x12 are intentionally unnamed. Static call-site and
+ * capture analysis establishes only a zeroed setup packet and one-byte
+ * response. Keep their returned bytes opaque; do not infer lock/readiness,
+ * reset, power or other semantics.
+ */
+static inline int
+ub320i_bridge_build_opaque_query_request(
+                struct ub320i_control_request *request,
+                ub320i_transport_u8 request_id)
+{
+        if (!request ||
+            (request_id != UB320I_BRIDGE_REQ_OPAQUE_0A &&
+             request_id != UB320I_BRIDGE_REQ_OPAQUE_12))
+                return -EINVAL;
+
+        ub320i_build_request(request, request_id, 0, 0, 1);
+        return 0;
+}
+
+/*
+ * Perform one captured opaque one-byte query and return its raw byte without
+ * interpretation. The 0x12 caller must independently enforce the recovered
+ * type-0x11/object-state condition; this helper does not guess that state.
+ */
+static inline int
+ub320i_transport_opaque_query(const struct ub320i_transport_io *io,
+                              ub320i_transport_u8 request_id,
+                              ub320i_transport_u8 *raw_response)
+{
+        struct ub320i_control_request request;
+        ub320i_transport_u8 response[1];
+        int ret;
+
+        if (!io || !io->control_in || !raw_response)
+                return -EINVAL;
+
+        ret = ub320i_bridge_build_opaque_query_request(&request,
+                                                       request_id);
+        if (ret)
+                return ret;
+
+        ret = io->control_in(io->context, &request, response,
+                             sizeof(response));
+        if (ret < 0)
+                return ret;
+        if (ret != request.length)
+                return -EREMOTEIO;
+
+        *raw_response = response[0];
         return 0;
 }
 
