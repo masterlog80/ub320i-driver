@@ -225,6 +225,19 @@ static void test_parameter_initialize_matches_capture(void)
 	assert(mock.delay_count == 2);
 	assert(mock.delay_total_ms == 40);
 
+	/* A short transfer also retries the same parameter. */
+	memset(&mock, 0, sizeof(mock));
+	io = mock_io(&mock);
+	mock.parameter_short_at = 6;
+	assert(ub320i_transport_parameter_initialize(
+		       &io, high_bytes,
+		       high_bytes[UB320I_CRYPTO_PARAMETER_COUNT - 1u]) == 0);
+	assert(mock.request_count == 21);
+	assert(mock.requests[5].value == captured_values[5]);
+	assert(mock.requests[6].value == captured_values[5]);
+	assert(mock.delay_count == 2);
+	assert(mock.delay_total_ms == 40);
+
 	/* A permanently bad status stops after the configured retry budget. */
 	memset(&mock, 0, sizeof(mock));
 	io = mock_io(&mock);
