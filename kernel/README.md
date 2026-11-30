@@ -1047,3 +1047,19 @@ the capture and exercise retry exhaustion.
 The runtime exposes an explicit wrapper for this operation, but neither the
 wrapper nor the transport helper is called by probe/startup. These requests
 change device state and remain dormant pending a controlled hardware test.
+
+
+## Host-transform bypass query
+
+`ub320i_transport_read_host_transform_bypass()` implements the captured
+read-only `0x09/wValue=0x0100` query. It mirrors the Windows retry rule (up to
+ten attempts, 10 ms between non-`01` responses) and maps the final response
+to the host-transform branch: zero selects host AES; nonzero selects record
+copy. This is distinct from the zero-length `0x09/wValue=1` command.
+
+The supplied capture returns `01` for all nine queries, so Windows copies
+188-byte vendor records without applying the host AES transform. The Linux
+helper is host-tested but remains disconnected from probe and stream startup.
+The copied `0xC7` record format and its downstream BDA conversion are still
+unresolved; do not connect the provisional TS sink/DVB registration to this
+branch.
