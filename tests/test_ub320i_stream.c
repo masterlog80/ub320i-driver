@@ -52,11 +52,13 @@ static void fill_packets(ub320i_stream_u8 *packets, size_t length)
 
 static void assert_mock_block_output(
 		const ub320i_stream_u8 input[UB320I_TS_AES_BLOCK_SIZE],
-		const ub320i_stream_u8 output[UB320I_TS_AES_BLOCK_SIZE])
+		const ub320i_stream_u8 output[UB320I_TS_AES_BLOCK_SIZE],
+		unsigned int compare_length)
 {
 	unsigned int i;
 
-	for (i = 0; i < UB320I_TS_AES_BLOCK_SIZE; i++) {
+	assert(compare_length <= UB320I_TS_AES_BLOCK_SIZE);
+	for (i = 0; i < compare_length; i++) {
 		const ub320i_stream_u8 expected =
 			(ub320i_stream_u8)(input[i] ^ (0xa5u + i));
 
@@ -110,8 +112,12 @@ static void test_layout_and_overlap_for_two_packets(void)
 					      UB320I_TS_AES_BLOCK_SIZE - 1u) == 0);
 			}
 
-			assert_mock_block_output(recorded,
-						 destination_packet + offset);
+			/* The next block overwrites this block's final byte. */
+			assert_mock_block_output(
+				recorded, destination_packet + offset,
+				block_index + 1u == UB320I_TS_AES_BLOCK_COUNT ?
+				UB320I_TS_AES_BLOCK_SIZE :
+				UB320I_TS_AES_BLOCK_SIZE - 1u);
 		}
 	}
 
