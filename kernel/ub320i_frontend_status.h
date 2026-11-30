@@ -24,13 +24,13 @@ typedef uint16_t ub320i_frontend_u16;
 
 #define UB320I_FRONTEND_STATUS_ADDRESS 0xeeu
 #define UB320I_FRONTEND_STATUS_LOCK_REGISTER 0x32u
-#define UB320I_FRONTEND_STATUS_STRENGTH_FIRST_REGISTER 0x20u
-#define UB320I_FRONTEND_STATUS_STRENGTH_MODE_REGISTER 0x21u
-#define UB320I_FRONTEND_STATUS_STRENGTH_HIGH_REGISTER 0xd8u
-#define UB320I_FRONTEND_STATUS_STRENGTH_LOW_REGISTER 0xd9u
+#define UB320I_FRONTEND_STATUS_QUALITY_FIRST_REGISTER 0x20u
+#define UB320I_FRONTEND_STATUS_QUALITY_MODE_REGISTER 0x21u
+#define UB320I_FRONTEND_STATUS_QUALITY_HIGH_REGISTER 0xd8u
+#define UB320I_FRONTEND_STATUS_QUALITY_LOW_REGISTER 0xd9u
 
-#define UB320I_FRONTEND_STRENGTH_MODE0_INTERVALS 22u
-#define UB320I_FRONTEND_STRENGTH_MODE1_INTERVALS 18u
+#define UB320I_FRONTEND_QUALITY_MODE0_INTERVALS 22u
+#define UB320I_FRONTEND_QUALITY_MODE1_INTERVALS 18u
 
 /*
  * Windows VA 0x1AEDC reads EE:32 and returns true only when both masked
@@ -71,29 +71,29 @@ ub320i_transport_frontend_lock_indicator(
  * tables. They are not a measured dBm value and should not be relabelled.
  */
 static inline ub320i_frontend_u8
-ub320i_frontend_strength_from_raw(bool alternate_mode,
+ub320i_frontend_quality_from_raw(bool alternate_mode,
                                   ub320i_frontend_u16 raw)
 {
         static const ub320i_frontend_u16 mode0_thresholds[
-                UB320I_FRONTEND_STRENGTH_MODE0_INTERVALS + 1u] = {
+                UB320I_FRONTEND_QUALITY_MODE0_INTERVALS + 1u] = {
                 0x32, 0x37, 0x3b, 0x3e, 0x47, 0x51, 0x55, 0x5d,
                 0x63, 0x65, 0x6f, 0x74, 0x7d, 0x83, 0x89, 0x92,
                 0x9a, 0xa1, 0xa5, 0xad, 0xb1, 0xba, 0xbd,
         };
         static const ub320i_frontend_u8 mode0_values[
-                UB320I_FRONTEND_STRENGTH_MODE0_INTERVALS] = {
+                UB320I_FRONTEND_QUALITY_MODE0_INTERVALS] = {
                 0x58, 0x52, 0x4c, 0x46, 0x40, 0x3a, 0x34, 0x2e,
                 0x28, 0x22, 0x1c, 0x16, 0x10, 0x0a, 0x09, 0x08,
                 0x07, 0x06, 0x05, 0x04, 0x03, 0x02,
         };
         static const ub320i_frontend_u16 mode1_thresholds[
-                UB320I_FRONTEND_STRENGTH_MODE1_INTERVALS + 1u] = {
+                UB320I_FRONTEND_QUALITY_MODE1_INTERVALS + 1u] = {
                 0x21, 0x24, 0x26, 0x28, 0x2a, 0x2c, 0x2d, 0x2e,
                 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37,
                 0x38, 0x39, 0x3a,
         };
         static const ub320i_frontend_u8 mode1_values[
-                UB320I_FRONTEND_STRENGTH_MODE1_INTERVALS] = {
+                UB320I_FRONTEND_QUALITY_MODE1_INTERVALS] = {
                 0x58, 0x52, 0x4c, 0x46, 0x40, 0x3a, 0x34, 0x2e,
                 0x28, 0x22, 0x1c, 0x16, 0x10, 0x0a, 0x08, 0x07,
                 0x06, 0x05,
@@ -106,11 +106,11 @@ ub320i_frontend_strength_from_raw(bool alternate_mode,
         if (alternate_mode) {
                 thresholds = mode1_thresholds;
                 values = mode1_values;
-                count = UB320I_FRONTEND_STRENGTH_MODE1_INTERVALS;
+                count = UB320I_FRONTEND_QUALITY_MODE1_INTERVALS;
         } else {
                 thresholds = mode0_thresholds;
                 values = mode0_values;
-                count = UB320I_FRONTEND_STRENGTH_MODE0_INTERVALS;
+                count = UB320I_FRONTEND_QUALITY_MODE0_INTERVALS;
         }
 
         if (raw < thresholds[0])
@@ -127,15 +127,16 @@ ub320i_frontend_strength_from_raw(bool alternate_mode,
 }
 
 /*
- * Read the vendor signal-level value for channel zero. The Windows routine
- * first checks EE:32, then reads EE:20..22, EE:D8 and EE:D9. On transport
- * failure this helper returns the error and leaves *strength unchanged.
+ * Read the vendor signal-quality percentage for channel zero. The Windows
+ * BDA quality property first checks EE:32, then reads EE:20..22, EE:D8 and
+ * EE:D9. On transport
+ * failure this helper returns the error and leaves *quality unchanged.
  */
 static inline int
-ub320i_transport_frontend_read_strength(
+ub320i_transport_frontend_read_quality(
         const struct ub320i_transport_io *io,
         ub320i_frontend_u8 channel,
-        ub320i_frontend_u8 *strength)
+        ub320i_frontend_u8 *quality)
 {
         ub320i_frontend_u8 status[3];
         ub320i_frontend_u8 high;
@@ -146,11 +147,11 @@ ub320i_transport_frontend_read_strength(
         int ret;
         unsigned int i;
 
-        if (!io || !io->control_in || !strength)
+        if (!io || !io->control_in || !quality)
                 return -EINVAL;
 
         if (channel != 0) {
-                *strength = 0;
+                *quality = 0;
                 return 0;
         }
 
@@ -158,7 +159,7 @@ ub320i_transport_frontend_read_strength(
         if (ret)
                 return ret;
         if (!locked) {
-                *strength = 0;
+                *quality = 0;
                 return 0;
         }
 
@@ -166,7 +167,7 @@ ub320i_transport_frontend_read_strength(
                 ret = ub320i_transport_i2c_read_retry(
                         io, UB320I_FRONTEND_STATUS_ADDRESS,
                         (ub320i_frontend_u8)(
-                                UB320I_FRONTEND_STATUS_STRENGTH_FIRST_REGISTER +
+                                UB320I_FRONTEND_STATUS_QUALITY_FIRST_REGISTER +
                                 i),
                         0, &status[i], 1);
                 if (ret)
@@ -175,21 +176,21 @@ ub320i_transport_frontend_read_strength(
 
         ret = ub320i_transport_i2c_read_retry(
                 io, UB320I_FRONTEND_STATUS_ADDRESS,
-                UB320I_FRONTEND_STATUS_STRENGTH_HIGH_REGISTER,
+                UB320I_FRONTEND_STATUS_QUALITY_HIGH_REGISTER,
                 0, &high, 1);
         if (ret)
                 return ret;
 
         ret = ub320i_transport_i2c_read_retry(
                 io, UB320I_FRONTEND_STATUS_ADDRESS,
-                UB320I_FRONTEND_STATUS_STRENGTH_LOW_REGISTER,
+                UB320I_FRONTEND_STATUS_QUALITY_LOW_REGISTER,
                 0, &low, 1);
         if (ret)
                 return ret;
 
         alternate_mode = !!(status[1] & 0x04u);
         raw = ((ub320i_frontend_u16)(high & 0x03u) << 8) | low;
-        *strength = ub320i_frontend_strength_from_raw(alternate_mode, raw);
+        *quality = ub320i_frontend_quality_from_raw(alternate_mode, raw);
         return 0;
 }
 
