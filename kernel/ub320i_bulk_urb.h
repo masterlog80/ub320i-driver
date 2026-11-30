@@ -309,3 +309,5 @@ ub320i_bulk_urb_destroy(struct ub320i_bulk_urb *stream)
 }
 
 #endif /* __KERNEL__ */
+
+#endif /* UB320I_BULK_URB_H */
