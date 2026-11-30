@@ -408,6 +408,28 @@ mode, range validation, and fail-fast behavior.
 owned by the Linux device state, and neither helper is called from probe,
 startup, PID-list programming, or stream setup.
 
+## BDA PID property dispatch and PID-list parser (static/pure; dormant)
+
+The archived Windows dispatcher at VA `0x15704` reads its internal selector
+from `[r13+0x10]` at VA `0x15784`:
+
+- Selector 1 accepts an even-length PID array, divides the byte length by two,
+  and calls VA `0x16C78` (call at `0x15894`). The handler requires a
+  non-NULL array, nonzero parent context state at `+0x680`, and at most 32
+  entries. It zero-fills the unused entries and writes all 32 PID slots.
+- Selector 2 requires exactly eight bytes and calls the single-PID handler
+  VA `0x17758` (call at `0x15849`).
+
+These are internal dispatcher selectors, not identified public property IDs
+or GUID values. `ub320i_pid_list_property_parse()` implements only the
+selector-1 payload decoding: even-length validation, up to 32 little-endian
+16-bit PIDs, preservation of all 16 bits, and zero-fill of unused slots.
+The separate parent-context precondition at `+0x680` is not part of this
+pure parser. It does not issue request `0x05`, program the filter table, or
+change reader/channel state. The existing
+`ub320i_single_pid_property_parse()` remains a separate exact-eight-byte
+parser for selector 2.
+
 ## 32-entry PID filter-table writer (mock-tested; dormant)
 
 `ub320i_transport_program_pid_filter_table()` implements the separate
