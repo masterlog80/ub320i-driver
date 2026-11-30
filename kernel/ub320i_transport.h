@@ -223,6 +223,58 @@ ub320i_transport_i2c_write_gated(const struct ub320i_transport_io *io,
 	return write_ret ? write_ret : close_ret;
 }
 
+#define UB320I_TUNER_INIT_REGISTER_COUNT 8u
+#define UB320I_TUNER_ENCODED_ADDRESS 0xc0u
+
+struct ub320i_tuner_init_register {
+	ub320i_transport_u8 reg;
+	ub320i_transport_u8 value;
+};
+
+/* Exact register/value sequence from Windows driver VA 0x1AD80. */
+static const struct ub320i_tuner_init_register ub320i_tuner_init_registers[
+		UB320I_TUNER_INIT_REGISTER_COUNT] = {
+	{ 0x00, 0x10 },
+	{ 0x01, 0xf1 },
+	{ 0x02, 0xd8 },
+	{ 0x03, 0x9d },
+	{ 0x04, 0x09 },
+	{ 0x05, 0x70 },
+	{ 0x06, 0x67 },
+	{ 0x07, 0xa0 },
+};
+
+/*
+ * One exact tuner initialization pass. Each byte is individually bracketed
+ * by the observed 0xEE:0x02 gate transaction. No probe/startup path calls
+ * this helper directly; the source-recovered secondary-startup helper below
+ * invokes it after its separate 0xEE register writes.
+ */
+static inline int
+ub320i_transport_tuner_initialize(const struct ub320i_transport_io *io)
+{
+	unsigned int i;
+
+	if (!io || !io->control_in)
+		return -EINVAL;
+
+	for (i = 0; i < UB320I_TUNER_INIT_REGISTER_COUNT; i++) {
+		const struct ub320i_tuner_init_register *entry =
+			&ub320i_tuner_init_registers[i];
+		ub320i_transport_u8 value = entry->value;
+		int ret;
+
+		ret = ub320i_transport_i2c_write_gated(
+			io, UB320I_TUNER_ENCODED_ADDRESS,
+			entry->reg, &value, 1);
+		if (ret)
+			return ret;
+	}
+
+	return 0;
+}
+
+
 
 /*
  * One invocation of the reconstructed secondary startup helper at VA
@@ -265,19 +317,6 @@ ub320i_transport_secondary_startup_helper(
 		{ 0x01, 0x02 },
 		{ 0x15, 0x00 },
 	};
-	static const struct {
-		ub320i_transport_u8 reg;
-		ub320i_transport_u8 value;
-	} c0_init[] = {
-		{ 0x00, 0x10 },
-		{ 0x01, 0xf1 },
-		{ 0x02, 0xd8 },
-		{ 0x03, 0x9d },
-		{ 0x04, 0x09 },
-		{ 0x05, 0x70 },
-		{ 0x06, 0x67 },
-		{ 0x07, 0xa0 },
-	};
 	unsigned int i;
 	int ret;
 
@@ -296,13 +335,9 @@ ub320i_transport_secondary_startup_helper(
 			io->delay_ms(io->context, 10);
 	}
 
-	for (i = 0; i < sizeof(c0_init) / sizeof(c0_init[0]); i++) {
-		ret = ub320i_transport_i2c_write_gated(io, 0xc0,
-						       c0_init[i].reg,
-						       &c0_init[i].value, 1);
-		if (ret)
-			return ret;
-	}
+	ret = ub320i_transport_tuner_initialize(io);
+	if (ret)
+		return ret;
 
 	return 0;
 }
