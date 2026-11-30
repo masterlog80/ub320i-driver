@@ -252,6 +252,7 @@ static int __init ub320i_crypto_kat_init(void)
 	struct crypto_aes_ctx *aes = NULL;
 	struct crypto_aes_ctx *packet_aes = NULL;
 	struct ub320i_crypto_session *session = NULL;
+	struct ub320i_crypto_session *random_session = NULL;
 	struct ub320i_crypto_pipeline *crypto_pipeline = NULL;
 	struct ub320i_crypto_pipeline_kat_context pipeline_kat = { };
 	u8 *pipeline_input = NULL;
@@ -331,7 +332,7 @@ static int __init ub320i_crypto_kat_init(void)
 	if (ret)
 		goto out_error;
 	ret = ub320i_crypto_session_derive_from_config(
-		session, test_ap_key, ub320i_pc_session_key,
+		session, normal_ap_key, ub320i_pc_session_key,
 		captured_device_config);
 	if (ret || memcmp(session->parameter_high, expected_ub320i_high,
 			  sizeof(expected_ub320i_high))) {
@@ -339,7 +340,7 @@ static int __init ub320i_crypto_kat_init(void)
 		goto out_error;
 	}
 	ret = ub320i_crypto_derive_mixed_seed(
-		test_ap_key, ub320i_pc_session_key,
+		normal_ap_key, ub320i_pc_session_key,
 		device_info, mixed_seed);
 	if (ret)
 		goto out_error;
@@ -434,6 +435,27 @@ static int __init ub320i_crypto_kat_init(void)
 	ub320i_crypto_session_destroy(session);
 
 	ub320i_crypto_session_destroy(session);
+	kfree_sensitive(session);
+	session = NULL;
+
+	/*
+	 * Exercise the explicitly opt-in CSPRNG path using only the captured
+	 * configuration block. No USB request is made and no key is logged.
+	 */
+	random_session = kzalloc(sizeof(*random_session), GFP_KERNEL);
+	if (!random_session) {
+		ret = -ENOMEM;
+		goto out_error;
+	}
+	ret = ub320i_crypto_session_derive_random_from_config(
+		random_session, captured_device_config);
+	if (ret || !random_session->initialized) {
+		ret = -EINVAL;
+		goto out_error;
+	}
+	ub320i_crypto_session_destroy(random_session);
+	kfree_sensitive(random_session);
+	random_session = NULL;
 
 	/*
 	 * End-to-end synthetic session-input vector: AP key + session key +
@@ -494,6 +516,9 @@ out_error:
 	ub320i_crypto_session_destroy(session);
 	if (session)
 		kfree_sensitive(session);
+	ub320i_crypto_session_destroy(random_session);
+	if (random_session)
+		kfree_sensitive(random_session);
 	memzero_explicit(device_info, sizeof(device_info));
 	memzero_explicit(session_ciphertext, sizeof(session_ciphertext));
 	memzero_explicit(round10, sizeof(round10));
