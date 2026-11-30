@@ -349,6 +349,62 @@ Linux session value remains a static-code-flow-based design proposal, not a
 hardware-validated equivalent of the Windows viewer key.
 Keep `enable_startup=false` and the URB reader dormant.
 
+## Session-derived `0x13` transport bridge (mock-tested; not connected to probe)
+
+`ub320i_crypto_session_transport.h` joins an initialized private crypto
+session to the existing captured `0x13` parameter-write helper. It obtains
+the 16 high bytes and repeated final high byte from the session accessors,
+then delegates the exact 16-entry plus four-repeat sequence to
+`ub320i_transport_parameter_initialize()`. The temporary high-byte array is
+explicitly wiped when the helper returns.
+
+The CPU-only KAT exercises this bridge with an injected mock I/O callback. It
+checks all 20 request values and setup fields, the initial 30 ms delay, and
+that a failed parameter exhausts the existing retry count and aborts the
+remaining sequence. No USB control transfer is made by the KAT.
+
+**The bridge is not called from probe, startup, stream setup, or disconnect.**
+It is a compile-tested and mock-tested building block only; it does not show
+that a random Linux session is accepted by the physical tuner. Keep
+`enable_startup=false` and the URB reader dormant until the operational path
+has been reviewed and hardware validation is explicitly scheduled.
+
+## Stream activation lifecycle coordinator (mock-tested; dormant)
+
+`ub320i_stream_lifecycle.h` coordinates the reconstructed activation order
+through injected callbacks. This is only the reader/channel/run-bit portion
+of the full device initialization. Before calling it, the owner must already
+have completed the separately reconstructed startup sequence, channel-filter
+reset, PID/filter-word configuration and TS-input enable (register `0x40`
+bits 0–1). Those prerequisites are not bundled here because the complete
+ordering and board-specific filter setup are not yet validated.
+
+1. Initialize the session-derived `0x13` parameter sequence.
+2. Start the host bulk reader.
+3. Start channel zero with request `0x06`.
+4. Set filter register `0x40` run bit 3.
+
+On shutdown it sends the channel stop operation (`0x07`) before stopping and
+freeing the host reader. On activation failures, it unwinds only operations
+whose callbacks reported success. It preserves ownership flags when cleanup
+fails so a later stop can retry, and refuses a new start while cleanup remains
+incomplete. The reader-start callback is required to roll back all partial
+resources when it reports failure.
+
+The host regression test injects mock callbacks and checks the exact success
+order, parameter/reader/channel/filter failure branches, reverse cleanup,
+and retry after a failed channel stop. It does not instantiate URBs or issue
+USB requests. Filter-run disable is intentionally not added to shutdown
+because its teardown semantics are not established by the capture. The
+separate shutdown `0x13` requests with value `0x00FF` are also omitted; their
+role is still unknown.
+
+**This coordinator has no production call site.** The real bulk reader,
+channel commands and filter operations remain disconnected from probe,
+startup and disconnect. It is a software lifecycle model, not evidence that
+the proposed random session is accepted or that the resulting records form
+valid MPEG-TS. Keep `enable_startup=false` and the URB reader dormant.
+
 ## Type-0x11 framed decrypt pipeline (target-VM CPU KAT passed; not connected to USB)
 
 `ub320i_crypto_pipeline.h` composes the existing incremental record framer,

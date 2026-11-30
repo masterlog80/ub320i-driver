@@ -1,0 +1,275 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#include <assert.h>
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "../kernel/ub320i_stream_lifecycle.h"
+
+#define MOCK_EVENT_CAPACITY 32u
+
+enum mock_event {
+	MOCK_PARAMETERS = 1,
+	MOCK_READER_START,
+	MOCK_CHANNEL_START,
+	MOCK_FILTER_RUN_ENABLE,
+	MOCK_CHANNEL_STOP,
+	MOCK_READER_STOP,
+};
+
+struct lifecycle_mock {
+	int events[MOCK_EVENT_CAPACITY];
+	unsigned int event_count;
+	int fail_event;
+	unsigned int fail_remaining;
+	int fail_error;
+};
+
+static int mock_record(struct lifecycle_mock *mock, int event)
+{
+	assert(mock != NULL);
+	assert(mock->event_count < MOCK_EVENT_CAPACITY);
+	mock->events[mock->event_count++] = event;
+
+	if (mock->fail_event == event && mock->fail_remaining) {
+		mock->fail_remaining--;
+		return mock->fail_error;
+	}
+	return 0;
+}
+
+static int mock_parameters(void *context)
+{
+	return mock_record(context, MOCK_PARAMETERS);
+}
+
+static int mock_reader_start(void *context)
+{
+	return mock_record(context, MOCK_READER_START);
+}
+
+static int mock_channel_start(void *context)
+{
+	return mock_record(context, MOCK_CHANNEL_START);
+}
+
+static int mock_filter_run(void *context, bool enabled)
+{
+	assert(enabled);
+	return mock_record(context, MOCK_FILTER_RUN_ENABLE);
+}
+
+static int mock_channel_stop(void *context)
+{
+	return mock_record(context, MOCK_CHANNEL_STOP);
+}
+
+static int mock_reader_stop(void *context)
+{
+	return mock_record(context, MOCK_READER_STOP);
+}
+
+static const struct ub320i_stream_lifecycle_ops mock_ops = {
+	.initialize_parameters = mock_parameters,
+	.start_reader = mock_reader_start,
+	.start_channel = mock_channel_start,
+	.enable_filter_run = mock_filter_run,
+	.stop_channel = mock_channel_stop,
+	.stop_reader = mock_reader_stop,
+};
+
+static void assert_events(const struct lifecycle_mock *mock,
+			  const int *expected, unsigned int count)
+{
+	unsigned int i;
+
+	assert(mock->event_count == count);
+	for (i = 0; i < count; i++)
+		assert(mock->events[i] == expected[i]);
+}
+
+static void test_successful_start_and_stop_order(void)
+{
+	static const int expected[] = {
+		MOCK_PARAMETERS,
+		MOCK_READER_START,
+		MOCK_CHANNEL_START,
+		MOCK_FILTER_RUN_ENABLE,
+		MOCK_CHANNEL_STOP,
+		MOCK_READER_STOP,
+	};
+	struct lifecycle_mock mock = { 0 };
+	struct ub320i_stream_lifecycle lifecycle;
+
+	assert(ub320i_stream_lifecycle_init(&lifecycle, &mock_ops, &mock) == 0);
+	assert(ub320i_stream_lifecycle_start(&lifecycle) == 0);
+	assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_RUNNING);
+	assert(lifecycle.reader_started);
+	assert(lifecycle.channel_started);
+	assert(ub320i_stream_lifecycle_start(&lifecycle) == -EBUSY);
+	assert(ub320i_stream_lifecycle_stop(&lifecycle) == 0);
+	assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_STOPPED);
+	assert(!lifecycle.reader_started);
+	assert(!lifecycle.channel_started);
+	assert_events(&mock, expected, sizeof(expected) / sizeof(expected[0]));
+}
+
+static void test_parameter_failure_has_no_reader_side_effect(void)
+{
+	static const int expected[] = { MOCK_PARAMETERS };
+	struct lifecycle_mock mock = {
+		.fail_event = MOCK_PARAMETERS,
+		.fail_remaining = 1,
+		.fail_error = -EIO,
+	};
+	struct ub320i_stream_lifecycle lifecycle;
+
+	assert(ub320i_stream_lifecycle_init(&lifecycle, &mock_ops, &mock) == 0);
+	assert(ub320i_stream_lifecycle_start(&lifecycle) == -EIO);
+	assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_STOPPED);
+	assert(!lifecycle.reader_started && !lifecycle.channel_started);
+	assert_events(&mock, expected, (sizeof(expected) / sizeof(expected[0])));
+}
+
+static void test_reader_start_failure_is_all_or_nothing(void)
+{
+	static const int expected[] = { MOCK_PARAMETERS, MOCK_READER_START };
+	struct lifecycle_mock mock = {
+		.fail_event = MOCK_READER_START,
+		.fail_remaining = 1,
+		.fail_error = -ENOMEM,
+	};
+	struct ub320i_stream_lifecycle lifecycle;
+
+	assert(ub320i_stream_lifecycle_init(&lifecycle, &mock_ops, &mock) == 0);
+	assert(ub320i_stream_lifecycle_start(&lifecycle) == -ENOMEM);
+	assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_STOPPED);
+	assert(!lifecycle.reader_started && !lifecycle.channel_started);
+	assert_events(&mock, expected, (sizeof(expected) / sizeof(expected[0])));
+}
+
+static void test_channel_start_failure_stops_reader(void)
+{
+	static const int expected[] = {
+		MOCK_PARAMETERS, MOCK_READER_START, MOCK_CHANNEL_START,
+		MOCK_READER_STOP,
+	};
+	struct lifecycle_mock mock = {
+		.fail_event = MOCK_CHANNEL_START,
+		.fail_remaining = 1,
+		.fail_error = -EREMOTEIO,
+	};
+	struct ub320i_stream_lifecycle lifecycle;
+
+	assert(ub320i_stream_lifecycle_init(&lifecycle, &mock_ops, &mock) == 0);
+	assert(ub320i_stream_lifecycle_start(&lifecycle) == -EREMOTEIO);
+	assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_STOPPED);
+	assert(!lifecycle.reader_started && !lifecycle.channel_started);
+	assert_events(&mock, expected, (sizeof(expected) / sizeof(expected[0])));
+}
+
+static void test_filter_run_failure_stops_channel_then_reader(void)
+{
+	static const int expected[] = {
+		MOCK_PARAMETERS, MOCK_READER_START, MOCK_CHANNEL_START,
+		MOCK_FILTER_RUN_ENABLE, MOCK_CHANNEL_STOP, MOCK_READER_STOP,
+	};
+	struct lifecycle_mock mock = {
+		.fail_event = MOCK_FILTER_RUN_ENABLE,
+		.fail_remaining = 1,
+		.fail_error = -EIO,
+	};
+	struct ub320i_stream_lifecycle lifecycle;
+
+	assert(ub320i_stream_lifecycle_init(&lifecycle, &mock_ops, &mock) == 0);
+	assert(ub320i_stream_lifecycle_start(&lifecycle) == -EIO);
+	assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_STOPPED);
+	assert(!lifecycle.reader_started && !lifecycle.channel_started);
+	assert_events(&mock, expected, (sizeof(expected) / sizeof(expected[0])));
+}
+
+static void test_stop_attempts_reader_even_if_channel_stop_fails(void)
+{
+	static const int expected[] = {
+		MOCK_PARAMETERS, MOCK_READER_START, MOCK_CHANNEL_START,
+		MOCK_FILTER_RUN_ENABLE, MOCK_CHANNEL_STOP, MOCK_READER_STOP,
+		MOCK_CHANNEL_STOP,
+	};
+	struct lifecycle_mock mock = { 0 };
+	struct ub320i_stream_lifecycle lifecycle;
+
+	assert(ub320i_stream_lifecycle_init(&lifecycle, &mock_ops, &mock) == 0);
+	assert(ub320i_stream_lifecycle_start(&lifecycle) == 0);
+
+	mock.fail_event = MOCK_CHANNEL_STOP;
+	mock.fail_remaining = 1;
+	mock.fail_error = -ETIMEDOUT;
+	assert(ub320i_stream_lifecycle_stop(&lifecycle) == -ETIMEDOUT);
+	assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_FAILED);
+	assert(lifecycle.channel_started);
+	assert(!lifecycle.reader_started);
+
+	/* A later stop retries the still-owned channel cleanup. */
+	assert(ub320i_stream_lifecycle_start(&lifecycle) == -EBUSY);
+	assert(ub320i_stream_lifecycle_stop(&lifecycle) == 0);
+	assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_STOPPED);
+	assert(!lifecycle.channel_started && !lifecycle.reader_started);
+	assert_events(&mock, expected, (sizeof(expected) / sizeof(expected[0])));
+}
+
+
+static void test_reader_stop_failure_is_retryable(void)
+{
+	static const int expected[] = {
+		MOCK_PARAMETERS, MOCK_READER_START, MOCK_CHANNEL_START,
+		MOCK_FILTER_RUN_ENABLE, MOCK_CHANNEL_STOP, MOCK_READER_STOP,
+		MOCK_READER_STOP,
+	};
+	struct lifecycle_mock mock = { 0 };
+	struct ub320i_stream_lifecycle lifecycle;
+
+	assert(ub320i_stream_lifecycle_init(&lifecycle, &mock_ops, &mock) == 0);
+	assert(ub320i_stream_lifecycle_start(&lifecycle) == 0);
+
+	mock.fail_event = MOCK_READER_STOP;
+	mock.fail_remaining = 1;
+	mock.fail_error = -ETIMEDOUT;
+	assert(ub320i_stream_lifecycle_stop(&lifecycle) == -ETIMEDOUT);
+	assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_FAILED);
+	assert(!lifecycle.channel_started);
+	assert(lifecycle.reader_started);
+
+	assert(ub320i_stream_lifecycle_start(&lifecycle) == -EBUSY);
+	assert(ub320i_stream_lifecycle_stop(&lifecycle) == 0);
+	assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_STOPPED);
+	assert(!lifecycle.channel_started && !lifecycle.reader_started);
+	assert_events(&mock, expected, sizeof(expected) / sizeof(expected[0]));
+}
+
+static void test_init_rejects_incomplete_operations(void)
+{
+	struct lifecycle_mock mock = { 0 };
+	struct ub320i_stream_lifecycle lifecycle;
+	struct ub320i_stream_lifecycle_ops incomplete = mock_ops;
+
+	incomplete.stop_reader = NULL;
+	assert(ub320i_stream_lifecycle_init(&lifecycle, NULL, &mock) == -EINVAL);
+	assert(ub320i_stream_lifecycle_init(&lifecycle, &incomplete,
+					    &mock) == -EINVAL);
+	assert(ub320i_stream_lifecycle_init(&lifecycle, &mock_ops, NULL) == 0);
+}
+
+int main(void)
+{
+	test_successful_start_and_stop_order();
+	test_parameter_failure_has_no_reader_side_effect();
+	test_reader_start_failure_is_all_or_nothing();
+	test_channel_start_failure_stops_reader();
+	test_filter_run_failure_stops_channel_then_reader();
+	test_stop_attempts_reader_even_if_channel_stop_fails();
+	test_reader_stop_failure_is_retryable();
+	test_init_rejects_incomplete_operations();
+
+	printf("UB320-i stream lifecycle tests: PASS\n");
+	return 0;
+}
