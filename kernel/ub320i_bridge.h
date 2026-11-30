@@ -1,0 +1,293 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef UB320I_BRIDGE_H
+#define UB320I_BRIDGE_H
+
+/*
+ * Host-testable bridge/filter/stream control helpers.
+ *
+ * The field encodings are reconstructed from the KWorld x64 driver and the
+ * supplied USBPcap capture. These helpers deliberately have no probe-time
+ * caller: they are not permission to activate the bridge or stream path.
+ */
+#ifdef __KERNEL__
+#include <linux/errno.h>
+#include <linux/string.h>
+#include <linux/types.h>
+#else
+#include <errno.h>
+#include <stdint.h>
+#include <string.h>
+#endif
+
+#include "ub320i_transport.h"
+
+#define UB320I_BRIDGE_REQ_READ          0x04u
+#define UB320I_BRIDGE_REQ_WRITE         0x05u
+#define UB320I_BRIDGE_REQ_STREAM_START  0x06u
+#define UB320I_BRIDGE_REQ_STREAM_STOP   0x07u
+#define UB320I_BRIDGE_REQ_FILTER_RESET  0x09u
+
+#define UB320I_BRIDGE_MAX_DATA_BYTES    3u
+#define UB320I_FILTER_CONTROL_REGISTER  0x40u
+#define UB320I_FILTER_CONTROL_INPUT_MASK 0x03u
+#define UB320I_FILTER_CONTROL_RESET_BIT 0x04u
+#define UB320I_FILTER_CONTROL_RUN_BIT   0x08u
+#define UB320I_FILTER_CONTROL_KNOWN_MASK 0x0fu
+
+/*
+ * Request 0x04 reads bridge registers. The returned control-IN buffer starts
+ * with status 0x01, followed by data. The observed register-0x40 operation
+ * reads one byte; this bounded helper also permits up to three data bytes.
+ */
+static inline int
+ub320i_bridge_build_read_request(struct ub320i_control_request *request,
+                                 ub320i_transport_u8 reg,
+                                 ub320i_transport_u8 data_length)
+{
+        if (!request || data_length == 0 ||
+            data_length > UB320I_BRIDGE_MAX_DATA_BYTES)
+                return -EINVAL;
+
+        ub320i_build_request(request, UB320I_BRIDGE_REQ_READ, reg, 0,
+                             (ub320i_transport_u16)data_length + 1u);
+        return 0;
+}
+
+/*
+ * Request 0x05 writes one to three bytes. The first data byte occupies the
+ * high byte of wValue; subsequent bytes occupy wIndex low byte first.
+ * For example, 0x41 <- 1F FF serializes as wValue=0x1F41,wIndex=0x00FF.
+ */
+static inline int
+ub320i_bridge_build_write_request(struct ub320i_control_request *request,
+                                  ub320i_transport_u8 reg,
+                                  const ub320i_transport_u8 *data,
+                                  ub320i_transport_u8 data_length)
+{
+        ub320i_transport_u16 value;
+        ub320i_transport_u16 index = 0;
+
+        if (!request || !data || data_length == 0 ||
+            data_length > UB320I_BRIDGE_MAX_DATA_BYTES)
+                return -EINVAL;
+
+        value = (ub320i_transport_u16)reg |
+                ((ub320i_transport_u16)data[0] << 8);
+        if (data_length > 1)
+                index = data[1];
+        if (data_length > 2)
+                index |= (ub320i_transport_u16)data[2] << 8;
+
+        ub320i_build_request(request, UB320I_BRIDGE_REQ_WRITE, value, index,
+                             (ub320i_transport_u16)data_length + 1u);
+        return 0;
+}
+
+static inline int
+ub320i_bridge_build_channel_request(struct ub320i_control_request *request,
+                                    ub320i_transport_u8 request_id,
+                                    ub320i_transport_u8 channel)
+{
+        if (!request ||
+            (request_id != UB320I_BRIDGE_REQ_STREAM_START &&
+             request_id != UB320I_BRIDGE_REQ_STREAM_STOP))
+                return -EINVAL;
+
+        ub320i_build_request(request, request_id, channel, 0, 1);
+        return 0;
+}
+
+static inline int
+ub320i_bridge_build_filter_reset_request(
+                struct ub320i_control_request *request,
+                ub320i_transport_u8 channel,
+                ub320i_transport_u8 mode)
+{
+        if (!request)
+                return -EINVAL;
+
+        ub320i_build_request(request, UB320I_BRIDGE_REQ_FILTER_RESET,
+                             ((ub320i_transport_u16)mode << 8) | channel,
+                             0, 1);
+        return 0;
+}
+
+/* Execute a status-prefixed 0x04 read and copy only the returned register data. */
+static inline int
+ub320i_transport_bridge_read(const struct ub320i_transport_io *io,
+                             ub320i_transport_u8 reg,
+                             ub320i_transport_u8 *data,
+                             ub320i_transport_u8 data_length)
+{
+        struct ub320i_control_request request;
+        ub320i_transport_u8 response[UB320I_BRIDGE_MAX_DATA_BYTES + 1u];
+        int ret;
+
+        if (!io || !io->control_in || !data)
+                return -EINVAL;
+        ret = ub320i_bridge_build_read_request(&request, reg, data_length);
+        if (ret)
+                return ret;
+
+        ret = io->control_in(io->context, &request, response,
+                             sizeof(response));
+        if (ret < 0)
+                return ret;
+        if (ret != request.length ||
+            response[0] != UB320I_I2C_STATUS_OK)
+                return -EREMOTEIO;
+
+        memcpy(data, response + 1, data_length);
+        return 0;
+}
+
+/* Execute a status-prefixed 0x05 register write; no retries are invented here. */
+static inline int
+ub320i_transport_bridge_write(const struct ub320i_transport_io *io,
+                              ub320i_transport_u8 reg,
+                              const ub320i_transport_u8 *data,
+                              ub320i_transport_u8 data_length)
+{
+        struct ub320i_control_request request;
+        ub320i_transport_u8 response[UB320I_BRIDGE_MAX_DATA_BYTES + 1u];
+        int ret;
+
+        if (!io || !io->control_in)
+                return -EINVAL;
+        ret = ub320i_bridge_build_write_request(&request, reg, data,
+                                                data_length);
+        if (ret)
+                return ret;
+
+        ret = io->control_in(io->context, &request, response,
+                             sizeof(response));
+        if (ret < 0)
+                return ret;
+        if (ret != request.length ||
+            response[0] != UB320I_I2C_STATUS_OK)
+                return -EREMOTEIO;
+
+        return 0;
+}
+
+/*
+ * Execute a one-byte channel command. The capture records 0x01 for the
+ * observed start/stop operations; this helper validates only that captured
+ * success response and intentionally does not retry.
+ */
+static inline int
+ub320i_transport_channel_command(const struct ub320i_transport_io *io,
+                                 ub320i_transport_u8 request_id,
+                                 ub320i_transport_u8 channel)
+{
+        struct ub320i_control_request request;
+        ub320i_transport_u8 response[1];
+        int ret;
+
+        if (!io || !io->control_in)
+                return -EINVAL;
+        ret = ub320i_bridge_build_channel_request(&request, request_id,
+                                                  channel);
+        if (ret)
+                return ret;
+
+        ret = io->control_in(io->context, &request, response,
+                             sizeof(response));
+        if (ret < 0)
+                return ret;
+        if (ret != request.length || response[0] != UB320I_I2C_STATUS_OK)
+                return -EREMOTEIO;
+        return 0;
+}
+
+/* Request 0x09: channel in low wValue byte, mode in high byte. */
+static inline int
+ub320i_transport_filter_reset(const struct ub320i_transport_io *io,
+                              ub320i_transport_u8 channel,
+                              ub320i_transport_u8 mode)
+{
+        struct ub320i_control_request request;
+        ub320i_transport_u8 response[1];
+        int ret;
+
+        if (!io || !io->control_in)
+                return -EINVAL;
+        ret = ub320i_bridge_build_filter_reset_request(&request, channel,
+                                                       mode);
+        if (ret)
+                return ret;
+
+        ret = io->control_in(io->context, &request, response,
+                             sizeof(response));
+        if (ret < 0)
+                return ret;
+        if (ret != request.length || response[0] != UB320I_I2C_STATUS_OK)
+                return -EREMOTEIO;
+        return 0;
+}
+
+/*
+ * Update only the independently corroborated bits in filter control register
+ * 0x40. Bits 0-1 control TS input; bit 3 is the run bit. Other bits are
+ * preserved. No stream command is sent and no setup ordering is assumed here.
+ */
+static inline int
+ub320i_transport_filter_update_control(
+                const struct ub320i_transport_io *io,
+                ub320i_transport_u8 mask,
+                ub320i_transport_u8 value,
+                ub320i_transport_u8 *updated_value)
+{
+        ub320i_transport_u8 current;
+        ub320i_transport_u8 next;
+        int ret;
+
+        if (!io || !io->control_in ||
+            (mask & (ub320i_transport_u8)~UB320I_FILTER_CONTROL_KNOWN_MASK) ||
+            (value & (ub320i_transport_u8)~mask))
+                return -EINVAL;
+
+        ret = ub320i_transport_bridge_read(io,
+                                           UB320I_FILTER_CONTROL_REGISTER,
+                                           &current, 1);
+        if (ret)
+                return ret;
+
+        next = (current & (ub320i_transport_u8)~mask) | value;
+        if (next != current) {
+                ret = ub320i_transport_bridge_write(
+                        io, UB320I_FILTER_CONTROL_REGISTER, &next, 1);
+                if (ret)
+                        return ret;
+        }
+
+        if (updated_value)
+                *updated_value = next;
+        return 0;
+}
+
+static inline int
+ub320i_transport_filter_set_ts_input(
+                const struct ub320i_transport_io *io,
+                int enabled,
+                ub320i_transport_u8 *updated_value)
+{
+        return ub320i_transport_filter_update_control(
+                io, UB320I_FILTER_CONTROL_INPUT_MASK,
+                enabled ? UB320I_FILTER_CONTROL_INPUT_MASK : 0,
+                updated_value);
+}
+
+static inline int
+ub320i_transport_filter_set_run(
+                const struct ub320i_transport_io *io,
+                int enabled,
+                ub320i_transport_u8 *updated_value)
+{
+        return ub320i_transport_filter_update_control(
+                io, UB320I_FILTER_CONTROL_RUN_BIT,
+                enabled ? UB320I_FILTER_CONTROL_RUN_BIT : 0,
+                updated_value);
+}
+
+#endif /* UB320I_BRIDGE_H */
