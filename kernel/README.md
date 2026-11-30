@@ -498,9 +498,11 @@ handling. The predicate's meaning is unknown.
 `ub320i_callback_recovery.h` models those branch decisions only. It also
 computes the state-1 returned length from bytes `+0x40B/+0x40C`, including the
 three-byte addition and `0xB7`/caller-length caps, and evaluates the channel-zero
-predicate from a successful read plus mask `0x0A`. These are pure helpers; the
-predicate's bit meanings remain unknown and the ten-attempt USB retry wrapper
-is not implemented here.
+predicate from a successful read plus mask `0x0A`. These are pure helpers; the predicate's bit meanings remain unknown. The
+transport-backed `ub320i_transport_callback_predicate()` now performs the
+channel-zero request-`0x02` read at encoded address `0xEE`, register `0x32`,
+using the ten-attempt/10-ms retry helper, then applies the pure mask test.
+It returns false for nonzero channels and has no production caller.
 `ub320i_callback_executor.h` now models the subsequent active-channel
 recovery sequence through injected synchronous callbacks:
 
