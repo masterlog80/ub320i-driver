@@ -2,10 +2,10 @@
 /*
  * KWorld UB320-i / AsicEN ASV5211: verified cold-boot firmware loader.
  *
- * This implements the captured cold-device firmware upload and one
- * read-only warm-device chip-ID request. Dormant, mockable GPIO/I2C transport
- * and one secondary startup-helper implementation are also present, but no
- * operational helper is called from probe and no DVB frontend is registered.
+ * This implements the captured cold-device firmware upload and a read-only
+ * warm-device chip-ID request. The reconstructed GPIO/capability/secondary-
+ * helper startup segment is strictly opt-in via enable_startup=false by
+ * default. No DVB frontend is registered.
  */
 #include <linux/delay.h>
 #include <linux/firmware.h>
@@ -49,9 +49,10 @@ struct ub320i_fw_segment {
 /*
  * Operational transport adapter.
  *
- * These functions are intentionally not called from probe. They are the
- * DMA-safe USB boundary for the subsequently staged startup implementation.
- * Every request is vendor IN; the 0x03/0x14 write data remains in setup wIndex.
+ * These functions are used only after the explicit enable_startup parameter
+ * has opted the warm-device probe into the captured startup sequence. They
+ * provide a DMA-safe USB boundary; all requests are vendor IN and the
+ * 0x03/0x14 write data remains in setup wIndex.
  */
 static int ub320i_usb_control_in(void *context,
 				 const struct ub320i_control_request *request,
