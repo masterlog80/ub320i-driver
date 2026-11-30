@@ -264,6 +264,22 @@ static void test_validation_and_restart_after_stop(void)
         assert(ub320i_stream_queue_stop(&queue) == 0);
 }
 
+
+static void test_bulk_transfer_size_rounding(void)
+{
+        /* 4000 bytes rounded to the captured 512-byte endpoint maxpacket. */
+        assert(UB320I_STREAM_TRANSFER_SIZE == 0x0fa0u);
+        assert(ub320i_stream_transfer_size_round_up(
+                       UB320I_STREAM_TRANSFER_SIZE, 512) == 4096);
+
+        /* Other packet sizes use the same generic rounding rule. */
+        assert(ub320i_stream_transfer_size_round_up(4000, 64) == 4032);
+        assert(ub320i_stream_transfer_size_round_up(4096, 512) == 4096);
+
+        assert(ub320i_stream_transfer_size_round_up(0, 512) == 0);
+        assert(ub320i_stream_transfer_size_round_up(4000, 0) == 0);
+}
+
 int main(void)
 {
         test_captured_queue_shape_and_start_order();
@@ -271,6 +287,7 @@ int main(void)
         test_initial_submit_failure_cancels_and_frees_all();
         test_completion_resubmit_failure_requires_stop();
         test_validation_and_restart_after_stop();
+        test_bulk_transfer_size_rounding();
 
         puts("UB320-i bulk queue lifecycle tests: PASS");
         return 0;
