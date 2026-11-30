@@ -35,7 +35,7 @@ The test AP key is:
 
 `EB E9 8C 50 46 32 4C 1B B5 12 9D 7A 92 D6 36 BC`
 
-The DLL initializes the profile filename to the literal `NsDEV.ini` and calls `GetPrivateProfileIntA("Test", "DisableEncryption", 0, "NsDEV.ini")`. This is a relative filename, so Windows resolves it against HPVR's process current working directory (commonly the application's launch/Start-in directory; it is not proven from the binary to be the DLL directory). A nonzero setting selects the test-key branch; zero or a missing key uses the normal/default branch. The uploaded executable-module bundle did not include `NsDEV.ini`, so the effective installed value is not yet known.
+The DLL initializes the profile filename to the literal `NsDEV.ini` and calls `GetPrivateProfileIntA("Test", "DisableEncryption", 0, "NsDEV.ini")`. This is a relative filename, so Windows resolves it against HPVR's process current working directory; the binary does not establish that it is resolved relative to the DLL directory. The user-provided `NsDEV.INI` reports `DisableEncryption=0`, which selects the normal/default branch when that is the file actually read. The process working directory has not been confirmed, so the reported file is strong configuration evidence but not definitive proof of the effective value.
 
 The driver's embedded 64-entry AP candidate tables and validator match both AP-key branches. For each branch, candidate zero XOR the driver's fixed 16-byte mask equals the corresponding application AP key. The property ID 13 challenge is used to validate the first property block; once the AP branch is known, the raw AP key for packet-context derivation is known without retrieving or sharing the transient challenge.
 
@@ -45,13 +45,13 @@ The routine at HPVR VA `0x4FBE10` builds the 16-byte PC key as four 32-bit value
 
 1. Windows system-volume serial number, obtained by resolving the Windows directory and calling `GetVolumeInformationA`.
 2. A CPU-derived word:
-   `6474 * (wProcessorArchitecture + 1) * (wProcessorLevel + 1) * (wProcessorRevision + 1)`, modulo 32 bits, from `GetSystemInfo`.
+   `6474 * (wProcessorArchitecture + 1) * (wProcessorLevel + 1) * (wProcessorRevision + 1)`, modulo 32 bits, from `GetSystemInfo`. The architecture input is the low 16-bit word of the first `SYSTEM_INFO` union field.
 3. `atoi(ProductId.Left(5)) * atoi(ProductId.Right(5))`, modulo 32 bits.
-4. `_ftol(atof(ProductId.Mid(7, 10)))`, converted to a 32-bit word.
+4. `_ftol(atof(ProductId.Mid(10, 7)))`, converted to a 32-bit word. The `Mid` arguments are zero-based start offset 10 and length 7.
 
 The ProductId is read from the Windows NT CurrentVersion registry key. The generated 16 bytes are stored in the HPVR object at offset `+0x13C` and passed to `NSDEV2_SetPCKey`. The analysis does not require the user to disclose the system-volume serial, ProductId, generated PC key, or any other raw identifier. A local-only helper can calculate this value in memory.
 
-These inputs are Windows-specific. Recovering the formula does not establish that Linux `/etc/machine-id`, DMI data, filesystem UUIDs, or other Linux identifiers are equivalent inputs. A native Linux driver must not substitute them without evidence; it needs a validated way to obtain or provision the same PC-key material, or a separately validated alternative.
+These inputs are Windows-specific. There is no evidence that Linux `/etc/machine-id`, DMI data, filesystem UUIDs, or other Linux identifiers are equivalent. However, the kernel's property-ID-9 path does not validate the second 16-byte block against an allow-list: it uses that block as an AES input. A fresh random 16-byte value per initialized device session is therefore a plausible Linux alternative, provided the driver consistently derives both the device's dynamic `0x13` parameters and the host packet contexts from the same value. This remains a hypothesis until host-side vectors and real stream validation confirm it; see [the PC-key and Linux session-key analysis](PC-KEY-DERIVATION-AND-LINUX-SESSION-DESIGN-2026-11-30.md).
 
 ## Driver-side packet-context derivation
 
@@ -82,9 +82,9 @@ The packet operation preserves bytes 0–6, then processes twelve 16-byte AES bl
 
 The property-ID-9 protocol, AP-key branches, PC-key generation formula, device-specific base block, round-key mixing, and packet transform selection are now statically traced.
 
-Only one user-specific configuration fact is still needed to select the AP key branch: the effective `[Test] DisableEncryption` value from `NsDEV.ini` beside `NsDev2.dll`. Do not send the file or any machine identifiers. The value alone (or confirmation that the file/key is absent) is sufficient.
+The user-provided `NsDEV.INI` reports `[Test] DisableEncryption=0`; this points to the normal/default AP-key branch, subject to the process-current-directory caveat above. No machine identifiers or generated key need to be shared.
 
-The PC key can be calculated locally by a helper that does not print or transmit it. The resulting stream must still be tested against MPEG-TS structure before it can be claimed as a valid transport stream.
+The Windows PC key can be calculated locally without printing or transmitting it. For Linux, a per-session random key is a plausible alternative because the driver consumes the second block as a derivation input rather than validating it. That alternative has not been tested on hardware. The resulting stream must pass MPEG-TS structural checks before it can be claimed as valid.
 
 ## Safety
 
