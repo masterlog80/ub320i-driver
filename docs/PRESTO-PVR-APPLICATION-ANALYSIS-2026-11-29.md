@@ -27,7 +27,7 @@ The application therefore supplies a 32-byte property buffer, but its second hal
 
 ## AP key selection
 
-The normal/default AP key in `NsDev2.dll` is:
+The normal/default AP key in `NsDev2.dll` (selected by the supplied `NsDEV.INI` value `DisableEncryption=0`, subject to the documented working-directory caveat) is:
 
 `07 44 B8 6E BF 99 46 72 BD CB 76 38 D9 86 F0 98`
 
