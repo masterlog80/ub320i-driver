@@ -73,6 +73,14 @@ The x64 startup flow recovered from VA `0x164DC` and helper VA `0x162C8` is as f
 
 The secondary startup helper is now reconstructed in [the startup-helper and power-callback note](STARTUP-HELPER-AND-POWER-CALLBACK-RECONSTRUCTION-2026-11-30.md): it performs two ordered programming groups against encoded address bytes `0xEE` and `0xC0`, and the main startup routine invokes it twice around additional GPIO phases. Individual vendor operations use up to 10 attempts with 10 ms intervals; a failed operation aborts its current group. The `0xFBxx` helper at VA `0x13240` is separately identified as the AVStream SetPower callback and must not be interpreted as a normal-startup step.
 
+## Capture corroboration of startup and power-control paths
+
+The original 2026-11-29 USBPcap capture confirms the secondary startup helper programming groups twice. The full 19-write sequence to encoded address byte 0xEE appears in order at 17:54:07.818–07.865 JST and again at 17:54:10.075–10.122 JST. The eight writes to encoded address byte 0xC0 appear immediately after each group at 17:54:07.867–07.888 and 17:54:10.124–10.144 JST. All these completed 0x03 operations returned leading status byte 0x01.
+
+The same capture contains a separate 0xFB07 GPIO request at 17:53:31.908 JST with raw reply 0x07. Static registration in the KSDEVICE_DISPATCH SetPower slot identifies this as the Windows power callback path; it is not another item in the normal startup list.
+
+The capture confirms the USB request sequence and responses. It still does not reveal GPIO pin names, electrical polarity, physical reset role, or the Linux runtime-power-management equivalent.
+
 ## What this does and does not establish
 
 Established or strongly corroborated:
