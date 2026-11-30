@@ -96,6 +96,7 @@ The user-provided `NsDEV.INI` reports `[Test] DisableEncryption=0`, which select
 
 - The application call chain and the four-word PC-key formula are statically reconstructed.
 - The driver-side distinction between first-half validation and second-half AES input is statically reconstructed.
-- No host-side crypto implementation or random-key experiment has yet validated the proposed Linux replacement.
+- A kernel helper now implements AP/session/device round-key mixing and mode-0 AES context expansion using the caller-supplied session key; its target build and CPU-only KAT still require validation.
+- No random-key experiment or hardware stream test has validated the proposed Linux replacement.
 - No hardware test has been performed for this path.
 - Keep `enable_startup=false`. The existing startup opt-in includes GPIO operations whose physical roles, polarity, and reset function remain unresolved.
