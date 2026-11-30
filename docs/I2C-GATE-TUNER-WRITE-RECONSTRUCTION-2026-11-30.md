@@ -58,7 +58,7 @@ There are exactly 22 complete open/write/close triplets. Every triplet has this 
 | Phase | USB request | `wValue` | `wIndex` | `wLength` | Status-prefixed response |
 |---|---:|---:|---:|---:|---|
 | Open gate-like control | `0x14` | `0x02EE` | `0x0001` | 2 | `01 02` |
-| Write tuner register | `0x03` | `(register << 8) | 0xC0` | data byte | 2 | `01 register` |
+| Write tuner register | `0x03` | `0xC0 + (register << 8)` | data byte | 2 | `01 register` |
 | Close gate-like control | `0x03` | `0x02EE` | `0x0000` | 2 | `01 02` |
 
 All 22 USB completions have successful transport status and the device response starts with `0x01`. The open/write and write/close gaps are approximately 0.8–1.2 ms. This exact, repeated bracket corroborates the static caller logic.
