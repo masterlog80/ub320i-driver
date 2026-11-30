@@ -133,7 +133,7 @@ ub320i_frontend_quality_to_snr(ub320i_frontend_u8 quality)
         if (quality > 100u)
                 quality = 100u;
         return (ub320i_frontend_u16)(
-                ((ub320i_frontend_u32)quality * 65535u) / 100u);
+                ((unsigned int)quality * 65535u) / 100u);
 }
 
 /*
