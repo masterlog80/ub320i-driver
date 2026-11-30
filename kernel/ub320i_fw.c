@@ -28,6 +28,7 @@
 #include "ub320i_stream_lifecycle.h"
 #include "ub320i_pid_property.h"
 #include "ub320i_callback_recovery.h"
+#include "ub320i_callback_executor.h"
 
 #define UB320I_VENDOR_ID          0x1738
 #define UB320I_BOOTLOADER_PRODUCT 0x5211
