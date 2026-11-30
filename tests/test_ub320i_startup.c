@@ -60,7 +60,7 @@ static int mock_control_in(void *context,
 			response[0] = 0x0b;
 			break;
 		default:
-			assert(!"unexpected GPIO request value");
+			assert(0 && "unexpected GPIO request value");
 			return -EINVAL;
 		}
 		return 1;
@@ -103,7 +103,7 @@ static int mock_control_in(void *context,
 		return 1;
 
 	default:
-		assert(!"unexpected USB request");
+		assert(0 && "unexpected USB request");
 		return -EINVAL;
 	}
 }
