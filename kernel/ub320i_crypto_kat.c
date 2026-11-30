@@ -10,6 +10,7 @@
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
+#include <linux/slab.h>
 #include <linux/string.h>
 
 #include "ub320i_crypto.h"
@@ -73,13 +74,24 @@ static int __init ub320i_crypto_kat_init(void)
 	};
 	static u8 test_record[UB320I_STREAM_RECORD_SIZE];
 	static u8 transformed_record[UB320I_STREAM_RECORD_SIZE];
-	struct crypto_aes_ctx aes = { 0 };
+	struct crypto_aes_ctx *aes = NULL;
+	struct crypto_aes_ctx *packet_aes = NULL;
 	u8 round10[UB320I_CRYPTO_AES128_KEY_SIZE];
 	u8 ciphertext[UB320I_CRYPTO_AES128_KEY_SIZE];
 	u8 mixed_seed[UB320I_CRYPTO_AES128_KEY_SIZE];
 	u8 high[UB320I_CRYPTO_PARAMETER_COUNT];
 	unsigned int i;
 	int ret;
+
+	/* Keep the module-init stack frame below the kernel 1 KiB threshold. */
+	aes = kzalloc(sizeof(*aes), GFP_KERNEL);
+	if (!aes)
+		return -ENOMEM;
+	packet_aes = kzalloc(sizeof(*packet_aes), GFP_KERNEL);
+	if (!packet_aes) {
+		ret = -ENOMEM;
+		goto out_error;
+	}
 
 	ret = ub320i_crypto_aes128_round10_key(aes_key, round10);
 	if (ret)
@@ -89,11 +101,11 @@ static int __init ub320i_crypto_kat_init(void)
 		goto out_error;
 	}
 
-	ret = aes_expandkey(&aes, aes_key, AES_KEYSIZE_128);
+	ret = aes_expandkey(aes, aes_key, AES_KEYSIZE_128);
 	if (ret)
 		goto out_error;
-	aes_encrypt(&aes, ciphertext, plaintext);
-	memzero_explicit(&aes, sizeof(aes));
+	aes_encrypt(aes, ciphertext, plaintext);
+	memzero_explicit(aes, sizeof(*aes));
 	if (memcmp(ciphertext, expected_ciphertext, sizeof(expected_ciphertext))) {
 		ret = -EINVAL;
 		goto out_error;
@@ -123,15 +135,24 @@ static int __init ub320i_crypto_kat_init(void)
 		}
 	}
 
-	/* Standard AES-ECB reference vector for the vendor packet layout. */
-	ret = aes_expandkey(&aes, mixed_seed, AES_KEYSIZE_128);
+	/*
+	 * End-to-end synthetic session-input vector: AP key + session key +
+	 * device-information block -> mixed seed -> mode-0 packet AES context.
+	 */
+	ret = ub320i_crypto_init_type11_packet_aes(
+		ap_key, pc_key, device_key, packet_aes, high);
 	if (ret)
 		goto out_error;
+	if (memcmp(high, expected_high, sizeof(expected_high))) {
+		ret = -EINVAL;
+		goto out_error;
+	}
+
 	for (i = 0; i < UB320I_STREAM_RECORD_SIZE; i++)
 		test_record[i] = (u8)i;
 	ret = ub320i_stream_transform_type11_aes(
-		&aes, test_record, transformed_record, 1);
-	memzero_explicit(&aes, sizeof(aes));
+		packet_aes, test_record, transformed_record, 1);
+	memzero_explicit(packet_aes, sizeof(*packet_aes));
 	if (ret)
 		goto out_error;
 	if (memcmp(transformed_record, expected_record,
@@ -146,11 +167,16 @@ static int __init ub320i_crypto_kat_init(void)
 	memzero_explicit(ciphertext, sizeof(ciphertext));
 	memzero_explicit(mixed_seed, sizeof(mixed_seed));
 	memzero_explicit(high, sizeof(high));
+	kfree_sensitive(aes);
+	kfree_sensitive(packet_aes);
 	pr_info("UB320-i crypto KAT: PASS (AES-128, round-10, seed, 0x13 and 188-byte record transform)\n");
 	return 0;
 
 out_error:
-	memzero_explicit(&aes, sizeof(aes));
+	if (aes)
+		kfree_sensitive(aes);
+	if (packet_aes)
+		kfree_sensitive(packet_aes);
 	memzero_explicit(round10, sizeof(round10));
 	memzero_explicit(ciphertext, sizeof(ciphertext));
 	memzero_explicit(mixed_seed, sizeof(mixed_seed));
