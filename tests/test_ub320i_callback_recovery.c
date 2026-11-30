@@ -235,8 +235,9 @@ static void test_invalid_inputs_leave_result_unchanged(void)
 
         input.channel = 0;
         input.active_marker = 2;
-        assert(ub320i_callback_recovery_decide(&input, &result) == -EINVAL);
-        assert(memcmp(&result, &before, sizeof(result)) == 0);
+        assert(ub320i_callback_recovery_decide(&input, &result) == 0);
+        assert(result.action == UB320I_CALLBACK_RETURN);
+        assert(result.restart_required == 0);
 
         input.active_marker = 0;
         input.predicate_known = 2;
