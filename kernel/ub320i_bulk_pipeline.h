@@ -25,6 +25,7 @@ typedef u8 ub320i_pipeline_u8;
 #include <errno.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdbool.h>
 #include <string.h>
 typedef uint8_t ub320i_pipeline_u8;
 #endif
