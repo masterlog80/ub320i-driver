@@ -113,6 +113,38 @@ Run `make -C tests clean test` for request-encoding, status handling,
 read/modify/write preservation and stream-command mock tests. All tests use
 an injected mock I/O function and do not open USB devices.
 
+## Tuner frequency selection (offline only)
+
+The recovered x86/x64 KWorld frequency table is implemented as a pure helper
+in `ub320i_tuner.h`. It contains 56 entries for ISDB-T channels 13–68
+(473000–803000 kHz). The vendor's matching tolerance is reproduced exactly:
+a requested frequency must be within ±1000 kHz of a table center; values
+outside that range are rejected rather than rounded or clamped.
+
+The mockable `ub320i_transport_tuner_set_frequency()` helper performs the
+captured channel-zero sequence:
+
+1. Encoded tuner selector `0xC0:05 = 0x70`.
+2. Encoded tuner selector `0xC0:06 =` the table's first channel byte.
+3. Encoded tuner selector `0xC0:07 =` the table's second channel byte.
+
+Each byte is sent through the reconstructed `0xEE:02` gate-open,
+`0xC0` write, and `0xEE:02` gate-close sequence. It waits 30 ms after
+all three writes, matching the vendor frequency routine. The code retains
+vendor-encoded bytes `0xEE` and `0xC0`; it does not claim physical 7-bit
+I²C addresses or measured electrical bus behavior.
+
+The header is included by the kernel module so the target kernel compiler
+checks it, but **the warm-device probe and startup path do not call it**.
+No tuner command is sent by ordinary module binding. Successful mocked
+register writes prove neither tuner lock nor reception.
+
+Run `make -C tests clean test` to check all 56 table entries, the exact
+±1000 kHz acceptance boundary, rejection outside the supported range,
+the channel-22 register values and the three gate-wrapped write triplets.
+Failure tests confirm that a failed target write still attempts gate closure,
+and that a failed gate-open does not continue to the target write.
+
 ## Captured startup state machine (opt-in)
 
 `ub320i_transport_run_startup()` models the known index-zero portion of
