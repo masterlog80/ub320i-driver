@@ -11,11 +11,34 @@ from collections import Counter
 
 RECORD_SIZE = 188
 RECORD_MARKER = 0xC7
-CAPTURED_MIXED_SEED = bytes.fromhex(
-    "61 8d 09 01 34 ba be 02 5e 2a 47 49 5e 8c dc 9c"
+CAPTURED_PARAMETER_WORDS = (
+    0x8600, 0xB110, 0x9008, 0x8018,
+    0x2C04, 0x5D14, 0x7D0C, 0x401C,
+    0x7A02, 0x5412, 0xE20A, 0x921A,
+    0x7A06, 0x3116, 0x3B0E, 0x391E,
+    0x391E, 0x391E, 0x391E, 0x391E,
 )
 EXPECTED_RECORDS = 18856
 MPEG2_CRC_POLY = 0x04C11DB7
+
+
+def _reverse_bits8(value):
+    result = 0
+    for bit in range(8):
+        result = (result << 1) | ((value >> bit) & 1)
+    return result
+
+
+CAPTURED_MIXED_SEED = bytes(
+    _reverse_bits8(parameter >> 8)
+    for parameter in CAPTURED_PARAMETER_WORDS[:16]
+)
+if CAPTURED_PARAMETER_WORDS[16:] != (0x391E,) * 4:
+    raise AssertionError("captured 0x13 final-parameter repetitions changed")
+if CAPTURED_MIXED_SEED != bytes.fromhex(
+    "61 8d 09 01 34 ba be 02 5e 2a 47 49 5e 8c dc 9c"
+):
+    raise AssertionError("captured 0x13 parameters do not reproduce mixed AES key")
 
 
 def _xtime(value):
