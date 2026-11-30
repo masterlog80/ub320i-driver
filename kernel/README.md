@@ -448,6 +448,23 @@ board-specific functional purpose is still unknown.
 tune the tuner, start the channel or enable filter-run.
 Do not interpret the `0x0A` reply as readiness or tuner lock.
 
+## Single-PID property payload parser (host-tested; not connected)
+
+`ub320i_pid_property.h` parses the exact 8-byte BDA property payload used by
+the archived handler at VA `0x17758`. It preserves the opaque byte at offset
+2 and the unused byte at offset 3, masks the little-endian PID to 13 bits,
+and reproduces the observed arithmetic on the little-endian dword at offset
+4: ceiling division by five, clamp to 40, and substitute one for zero.
+
+The parser calls the derived dword result only `bounded_value`; its actual
+downstream semantic role remains unknown. The host tests cover byte order,
+PID masking, all rounding boundaries, zero/max clamping, and invalid lengths.
+The firmware-loader translation unit includes the header for kernel compiler
+coverage.
+
+**Pure parsing only:** the parser is not called from probe or a BDA property
+handler. It does not issue any bridge request or change device state.
+
 ## Stream activation lifecycle coordinator (mock-tested; dormant)
 
 `ub320i_stream_lifecycle.h` coordinates the captured parameter/filter/reader
