@@ -12,9 +12,11 @@ explicit, disabled-by-default `enable_startup` module parameter. It is
 The module matches the cold bootloader USB ID `1738:5211` and the warm
 firmware-loaded ID `1b80:b320`. On the cold device it requests `ub320i.fw`
 through the Linux firmware loader and sends the four confirmed vendor
-control-OUT transfers. On the warm device it performs one read-only register-2
+control-OUT transfers. On the warm device, the default behavior is one read-only register-2
 identification request (`bRequest=0x17`, vendor IN, `wValue=0x0002`,
-`wIndex=0`, `wLength=3`) and logs the status byte and two returned ID bytes.
+`wIndex=0`, `wLength=3`) with the status byte and two returned ID bytes logged.
+The separate `enable_startup=1` module parameter opts into the reconstructed
+GPIO/capability/secondary-helper segment after successful identification.
 
 | Request | Firmware offset (`wValue`) | Length | `wIndex` |
 |---|---:|---:|---:|
@@ -142,11 +144,12 @@ make
 
 The request-builder, operational-transport and secondary-helper revisions
 passed clean `W=1` out-of-tree builds against the Ubuntu 24.04.5 target kernel
-`6.8.0-151-generic`. Their `vermagic` matches the running kernel exactly.
-All three existing host suites passed with
-`-std=c11 -Wall -Wextra -Werror -pedantic`. This complete-state-machine
-revision adds capability-read, main-flow and dynamic-parameter tests; its new
-test/build results are pending validation on the target VM. GCC emitted only
+`6.8.0-151-generic`; their `vermagic` matched the running kernel. The three
+host test targets also passed on that earlier revision. This complete
+state-machine revision expands the protocol and startup tests to cover the
+capability read, both main-flow branches, retry chronology and dynamic
+parameter vector. Its new test/build results are pending validation on the
+target VM. GCC emitted only
 a compiler executable-name warning (`gcc-13` versus
 `x86_64-linux-gnu-gcc-13`; both report GCC 13.3.0). BTF generation was
 skipped because `vmlinux` is unavailable; this did not fail the module
