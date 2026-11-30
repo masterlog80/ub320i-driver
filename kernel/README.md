@@ -907,11 +907,14 @@ tree, and its generic completion callback executes in URB completion context.
 
 `ub320i_dvb_frontend.h` now provides a compile-checked `SYS_ISDBT`
 frontend-operations table using the public DVB-core headers. It advertises the
-recovered 473–803 MHz channel grid, uses the complete tuner tune sequence,
-reports only `FE_HAS_LOCK` from the known combined predicate, and converts
-the vendor 0–100 signal value to the DVB 16-bit relative scale. It deliberately
-does not claim unverified FEC/modulation capabilities or infer
-`FE_HAS_SIGNAL`, `FE_HAS_CARRIER`, `FE_HAS_VITERBI`, or `FE_HAS_SYNC`.
+recovered 473–803 MHz channel grid and uses the complete tuner tune sequence.
+The Windows BDA SignalPresent and SignalLocked properties both use the
+`EE:32 & 0x0A` predicate, so Linux reports `FE_HAS_SIGNAL | FE_HAS_LOCK`
+when it is true. The calibrated 0–100 value is BDA SignalQuality, exposed
+through `read_snr` on DVB's 16-bit relative scale. The Windows BDA
+SignalStrength property returns zero, so Linux leaves `read_signal_strength`
+unset. The frontend does not claim unverified FEC/modulation capabilities or
+infer `FE_HAS_CARRIER`, `FE_HAS_VITERBI`, or `FE_HAS_SYNC`.
 
 The registration helper is not called from probe. Registration itself sends
 no USB I/O, but subsequent userspace tune/status operations invoke tuner
