@@ -416,7 +416,8 @@ static int __init ub320i_crypto_kat_init(void)
 	}
 	pipeline_kat.expected_record = transformed_record;
 	ret = ub320i_crypto_pipeline_init(
-		crypto_pipeline, session, ub320i_crypto_pipeline_kat_record,
+		crypto_pipeline, UB320I_STREAM_TRANSFORM_TYPE11_AES, session,
+		ub320i_crypto_pipeline_kat_record,
 		&pipeline_kat);
 	if (ret)
 		goto out_error;
