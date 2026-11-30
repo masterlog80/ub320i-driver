@@ -20,14 +20,17 @@ static void test_buffered_result_length_formula_and_caps(void)
 {
         assert(ub320i_callback_buffered_result_length(0x00, 0x00, 1000) == 3);
         assert(ub320i_callback_buffered_result_length(0x00, 0x01, 1000) == 4);
-        assert(ub320i_callback_buffered_result_length(0x00, 0xff, 1000) == 258);
-        assert(ub320i_callback_buffered_result_length(0x01, 0x00, 1000) == 259);
+        assert(ub320i_callback_buffered_result_length(0x00, 0x64, 1000) == 103);
+        assert(ub320i_callback_buffered_result_length(0x00, 0xff, 1000) ==
+               UB320I_CALLBACK_BUFFERED_RESULT_MAX);
+        assert(ub320i_callback_buffered_result_length(0x01, 0x00, 1000) ==
+               UB320I_CALLBACK_BUFFERED_RESULT_MAX);
         assert(ub320i_callback_buffered_result_length(0x0f, 0xff, 1000) ==
                UB320I_CALLBACK_BUFFERED_RESULT_MAX);
         /* Only the low nibble of the high byte contributes. */
-        assert(ub320i_callback_buffered_result_length(0xf1, 0x00, 1000) == 259);
+        assert(ub320i_callback_buffered_result_length(0xf0, 0x01, 1000) == 4);
         /* The caller's requested length is an independent upper bound. */
-        assert(ub320i_callback_buffered_result_length(0x00, 0xff, 7) == 7);
+        assert(ub320i_callback_buffered_result_length(0x00, 0x64, 7) == 7);
         assert(ub320i_callback_buffered_result_length(0x00, 0xff, 0) == 0);
 }
 
