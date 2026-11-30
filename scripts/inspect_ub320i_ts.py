@@ -156,7 +156,9 @@ def inspect_transport_stream(data: bytes, normalize_c7: bool = False):
         if afc in (2, 3):
             adaptation_length = packet[4]
             maximum = 183 if afc == 2 else 182
-            if adaptation_length > maximum or 5 + adaptation_length > PACKET_SIZE:
+            if (adaptation_length > maximum or
+                    5 + adaptation_length > PACKET_SIZE or
+                    (afc == 2 and adaptation_length != 183)):
                 adaptation_errors.append((index, pid, f"adaptation length {adaptation_length}"))
                 continue
             if adaptation_length:
@@ -186,6 +188,8 @@ def inspect_transport_stream(data: bytes, normalize_c7: bool = False):
         if pusi and payload.startswith(b"\x00\x00\x01"):
             pes_starts[pid] += 1
 
+        if pid != 0 and pid not in pat_programs.values() and pid not in psi_buffers:
+            continue
         for section in _psi_payload(pid, payload, pusi, psi_buffers):
             if not section:
                 continue
