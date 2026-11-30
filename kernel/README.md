@@ -213,17 +213,20 @@ submitting the URBs.
 
 The adapter provides explicit init, start-reader, stop-reader and destroy
 operations. It allocates every URB and coherent buffer before submitting the
-initial set, anchors submitted URBs, re-submits successful completions with
-`GFP_ATOMIC`, records terminal transfer/resubmit errors without inventing
-retries, and uses a stopping flag plus per-URB `usb_kill_urb()` calls. Killing
-each URB synchronously waits for its completion callback to finish before
-its coherent buffer and URB are released. Allocation or
-initial-submit failure rolls back all resources.
+initial set, anchors submitted URBs, and assigns a monotonically increasing
+sequence to each submission. Completion callbacks stage their bytes and
+schedule one shared drain worker; that worker consumes only the next expected
+sequence, retaining empty completions as ordering positions. This prevents
+concurrent completion callbacks from reordering chunks before the framer.
+After the consumer has finished with a staged buffer, the corresponding URB is
+re-submitted with `GFP_ATOMIC`. Terminal transfer/consumer/resubmit errors are
+recorded without inventing retries. Stop prevents re-arming, synchronously
+kills submitted URBs and cancels the drain worker before buffers are released.
+Allocation or initial-submit failure rolls back all resources.
 
-The data callback runs in URB completion/atomic context. It must not sleep or
-retain the supplied transfer buffer after returning; any expensive framing,
-AES or DVB work must be handed to a separately managed worker. The callback
-must not synchronously stop/destroy the reader.
+The data callback runs in process/workqueue context and may sleep, but it must
+not retain the supplied staging buffer after returning or synchronously
+stop/destroy the reader.
 
 **This is transport infrastructure only.** The adapter is included by the
 kernel module for target compiler checking but is not instantiated or called
