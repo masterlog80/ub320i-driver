@@ -489,8 +489,17 @@ attempts. It returns true only when the read succeeds and
 `(value & 0x0A) == 0x0A`. The bit predicate has no established meaning and
 must not be called tuner lock, signal strength or readiness.
 
-This callback/state/counter recovery is not implemented. The saved snapshot
-remains per-channel runtime state rather than a fixed configuration.
+`ub320i_callback_recovery.h` now implements the branch decision only, with no
+side effects. It preserves the state-1 buffered-delivery decision, the
+state-2 counter comparison, the channel-zero predicate handoff, the state-4
+transition on a false predicate, and the common active-marker restart
+decision. Host tests cover each branch and invalid input. The firmware-loader
+translation unit includes the header for target-kernel compile coverage.
+
+The recovery executor is still not implemented: no stop, snapshot restore,
+filter reset, reader allocation, or request `0x06` is issued by this helper.
+The saved snapshot remains per-channel runtime state rather than a fixed
+configuration.
 
 ## Stream activation lifecycle coordinator (mock-tested; dormant)
 
