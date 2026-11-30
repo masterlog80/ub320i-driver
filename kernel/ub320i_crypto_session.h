@@ -28,18 +28,6 @@ struct ub320i_crypto_session {
 };
 
 /*
- * Normal/default AP key recovered from NsDev2.dll. The supplied NsDEV.INI
- * selects DisableEncryption=0, which selects this branch if that relative
- * profile path resolves to the supplied file. The process working-directory
- * caveat is documented in docs/PRESTO-PVR-APPLICATION-ANALYSIS-2026-11-29.md.
- */
-static const ub320i_crypto_u8 ub320i_crypto_default_ap_key[
-		UB320I_CRYPTO_AES128_KEY_SIZE] = {
-	0x07, 0x44, 0xb8, 0x6e, 0xbf, 0x99, 0x46, 0x72,
-	0xbd, 0xcb, 0x76, 0x38, 0xd9, 0x86, 0xf0, 0x98,
-};
-
-/*
  * Deterministic initializer used by the CPU-only KAT. pc_session_key is
  * borrowed for this call only; it is not copied into the session object.
  */
