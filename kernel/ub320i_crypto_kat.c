@@ -57,7 +57,7 @@ static int __init ub320i_crypto_kat_init(void)
 		0x00, 0x10, 0x08, 0x18, 0x04, 0x14, 0x0c, 0x1c,
 		0x02, 0x12, 0x0a, 0x1a, 0x06, 0x16, 0x0e, 0x1e,
 	};
-	static const u8 expected_packet[UB320I_TS_PACKET_SIZE] = {
+	static const u8 expected_record[UB320I_STREAM_RECORD_SIZE] = {
 		0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x46, 0x34, 0x9d, 0x1f, 0xe2, 0x70, 0x52, 0xc8, 0xfb,
 		0xa7, 0x6f, 0x44, 0x94, 0x7f, 0x5a, 0x90, 0xdb, 0xc3, 0x87, 0x88, 0x9c, 0x38, 0x35, 0x95, 0xc1,
 		0x05, 0xf3, 0xde, 0xfc, 0x4c, 0xa0, 0xa5, 0xd3, 0x27, 0x87, 0x54, 0x10, 0xbf, 0x28, 0xb8, 0x0f,
@@ -71,8 +71,8 @@ static int __init ub320i_crypto_kat_init(void)
 		0xc1, 0xba, 0x4b, 0xdb, 0x31, 0x94, 0xe9, 0xed, 0x30, 0x77, 0x65, 0xdd, 0x1c, 0x53, 0x7e, 0x17,
 		0x65, 0x6a, 0xb1, 0xec, 0x7d, 0xdc, 0xab, 0x2b, 0xed, 0x1f, 0xd6, 0x01,
 	};
-	static u8 test_packet[UB320I_TS_PACKET_SIZE];
-	static u8 transformed_packet[UB320I_TS_PACKET_SIZE];
+	static u8 test_record[UB320I_STREAM_RECORD_SIZE];
+	static u8 transformed_record[UB320I_STREAM_RECORD_SIZE];
 	struct crypto_aes_ctx aes = { 0 };
 	u8 round10[UB320I_CRYPTO_AES128_KEY_SIZE];
 	u8 ciphertext[UB320I_CRYPTO_AES128_KEY_SIZE];
@@ -127,26 +127,26 @@ static int __init ub320i_crypto_kat_init(void)
 	ret = aes_expandkey(&aes, mixed_seed, AES_KEYSIZE_128);
 	if (ret)
 		goto out_error;
-	for (i = 0; i < UB320I_TS_PACKET_SIZE; i++)
-		test_packet[i] = (u8)i;
+	for (i = 0; i < UB320I_STREAM_RECORD_SIZE; i++)
+		test_record[i] = (u8)i;
 	ret = ub320i_stream_transform_type11_aes(
-		&aes, test_packet, transformed_packet, 1);
+		&aes, test_record, transformed_record, 1);
 	memzero_explicit(&aes, sizeof(aes));
 	if (ret)
 		goto out_error;
-	if (memcmp(transformed_packet, expected_packet,
-		   sizeof(expected_packet))) {
+	if (memcmp(transformed_record, expected_record,
+		   sizeof(expected_record))) {
 		ret = -EINVAL;
 		goto out_error;
 	}
 
-	memzero_explicit(test_packet, sizeof(test_packet));
-	memzero_explicit(transformed_packet, sizeof(transformed_packet));
+	memzero_explicit(test_record, sizeof(test_record));
+	memzero_explicit(transformed_record, sizeof(transformed_record));
 	memzero_explicit(round10, sizeof(round10));
 	memzero_explicit(ciphertext, sizeof(ciphertext));
 	memzero_explicit(mixed_seed, sizeof(mixed_seed));
 	memzero_explicit(high, sizeof(high));
-	pr_info("UB320-i crypto KAT: PASS (AES-128, round-10, seed, 0x13 and TS packet transform)\n");
+	pr_info("UB320-i crypto KAT: PASS (AES-128, round-10, seed, 0x13 and TS device-record transform)\n");
 	return 0;
 
 out_error:
