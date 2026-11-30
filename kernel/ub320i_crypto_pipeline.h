@@ -30,7 +30,6 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
-typedef uint8_t ub320i_crypto_pipeline_u8;
 #endif
 
 #ifdef __KERNEL__
@@ -45,7 +44,6 @@ struct ub320i_crypto_pipeline {
 	void *record_context;
 	ub320i_stream_u8 transformed[UB320I_STREAM_RECORD_SIZE];
 	size_t records_emitted;
-	size_t records_dropped;
 	int last_error;
 	bool initialized;
 };
