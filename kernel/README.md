@@ -500,7 +500,10 @@ when changed, calls helper `0x1AEDC`. A true predicate returns state 2; a
 false predicate changes state to 4. Other states enter common active-channel
 handling. The predicate's meaning is unknown.
 
-`ub320i_callback_recovery.h` models those branch decisions only. It also
+`ub320i_callback_recovery.h` models those branch decisions only. Its state
+field is kept as a 32-bit value, matching the recovered dword at channel
+record offset `+0x04`; unknown high-bit states are not truncated into known
+state-1/state-2 cases. It also
 computes the state-1 returned length from bytes `+0x40B/+0x40C`, including the
 three-byte addition and `0xB7`/caller-length caps, and evaluates the channel-zero
 predicate from a successful read plus mask `0x0A`. These are pure helpers; the predicate's bit meanings remain unknown. The
