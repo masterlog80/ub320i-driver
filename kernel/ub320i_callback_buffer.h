@@ -30,8 +30,8 @@
  * callback writes these four overlay bytes even when the copied slice is
  * shorter than five bytes, so destination_capacity must always be >= 5.
  *
- * Source and destination must not overlap. On validation failure, neither
- * destination nor copied_length is modified.
+ * Source and destination may overlap; memmove() preserves the source slice.
+ * On validation failure, neither destination nor copied_length is modified.
  */
 static inline int
 ub320i_callback_buffered_result_copy(
@@ -61,7 +61,7 @@ ub320i_callback_buffered_result_copy(
                 return -EMSGSIZE;
 
         if (length)
-                memcpy(destination, source, length);
+                memmove(destination, source, length);
 
         destination[1] = length_low;
         destination[2] = length_high;
