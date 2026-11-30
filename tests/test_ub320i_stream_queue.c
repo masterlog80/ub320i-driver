@@ -226,12 +226,14 @@ static void test_completion_resubmit_failure_requires_stop(void)
         assert(ub320i_stream_queue_stop(&queue) == 0);
         assert(queue.state == UB320I_STREAM_QUEUE_STOPPED);
 
-        /* Only slots still in flight are killed; all resources are released. */
-        assert_event(&mock, mock.event_count - 8u, EVENT_KILL, 3);
-        assert_event(&mock, mock.event_count - 7u, EVENT_KILL, 0);
+        /* Slot 2 failed its re-submit; slot 1 completed while failed.
+         * Only slots 3 and 0 remain in flight and are killed.
+         */
+        assert(mock.event_count == 15);
+        assert_event(&mock, 9, EVENT_KILL, 3);
+        assert_event(&mock, 10, EVENT_KILL, 0);
         for (i = 0; i < 4; i++)
-                assert_event(&mock, mock.event_count - 4u + i,
-                             EVENT_RELEASE, 3u - i);
+                assert_event(&mock, 11u + i, EVENT_RELEASE, 3u - i);
 }
 
 static void test_validation_and_restart_after_stop(void)
