@@ -12,6 +12,7 @@
  */
 #ifdef __KERNEL__
 #include <linux/errno.h>
+#include <linux/jiffies.h>
 #include <linux/string.h>
 #include <linux/types.h>
 #include <media/dvb_frontend.h>
@@ -64,10 +65,7 @@ ub320i_dvb_read_status(struct dvb_frontend *fe, enum fe_status *status)
         if (ret)
                 return ret;
 
-        /*
-         * The Windows driver exposes only this combined predicate. Do not
-         * infer FE_HAS_SIGNAL/CARRIER/VITERBI/SYNC from unnamed status bits.
-         */
+        /* The source exposes only this combined predicate. */
         if (locked)
                 *status = FE_HAS_LOCK;
 
@@ -102,7 +100,7 @@ ub320i_dvb_tune(struct dvb_frontend *fe, bool re_tune,
         int ret;
 
         if (delay)
-                *delay = 100;
+                *delay = msecs_to_jiffies(100);
 
         if (re_tune) {
                 ret = ub320i_dvb_set_frontend(fe);
@@ -130,7 +128,6 @@ static const struct dvb_frontend_ops ub320i_dvb_frontend_ops = {
                 .frequency_max_hz = 803000000u,
                 .frequency_stepsize_hz = 6000000u,
                 .frequency_tolerance_hz = 1000000u,
-                /* Do not advertise unverified FEC/modulation capabilities. */
                 .caps = 0,
         },
         .delsys = { SYS_ISDBT },
@@ -141,10 +138,7 @@ static const struct dvb_frontend_ops ub320i_dvb_frontend_ops = {
         .get_frontend_algo = ub320i_dvb_get_frontend_algo,
 };
 
-/*
- * Register one ISDB-T frontend on an already registered DVB adapter.
- * Startup is a caller precondition; this function itself sends no USB I/O.
- */
+/* Startup is a caller precondition; this function itself sends no USB I/O. */
 static inline int
 ub320i_dvb_frontend_register(struct ub320i_dvb_frontend *state,
                              struct dvb_adapter *adapter,
@@ -171,10 +165,7 @@ ub320i_dvb_frontend_register(struct ub320i_dvb_frontend *state,
         return 0;
 }
 
-/*
- * Unregister and detach the frontend before the transport context or state is
- * freed. The state object itself is caller-owned and is not freed here.
- */
+/* Caller-owned state; unregister before freeing its transport context. */
 static inline int
 ub320i_dvb_frontend_unregister(struct ub320i_dvb_frontend *state)
 {
