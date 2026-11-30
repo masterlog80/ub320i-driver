@@ -26,6 +26,10 @@ struct mock_transport {
 	unsigned int config_short_response;
 	unsigned int parameter_fail_at;
 	unsigned int parameter_short_at;
+	ub320i_transport_u8 transform_state_responses[UB320I_RETRY_MAX_ATTEMPTS];
+	unsigned int transform_state_response_count;
+	unsigned int transform_state_response_index;
+	unsigned int transform_state_short_at;
 };
 
 static int mock_control_in(void *context,
@@ -55,6 +59,18 @@ static int mock_control_in(void *context,
 		if (mock->config_short_response)
 			return UB320I_DEVICE_CONFIG_SIZE - 1u;
 		return UB320I_DEVICE_CONFIG_SIZE;
+	}
+
+	if (request->request == UB320I_REQ_TRANSFORM_STATE_READ) {
+		unsigned int index = mock->transform_state_response_index++;
+
+		if (index < mock->transform_state_response_count)
+			response[0] = mock->transform_state_responses[index];
+		else
+			response[0] = 0x01;
+		if (mock->transform_state_short_at == mock->request_count)
+			return 0;
+		return 1;
 	}
 
 	if (request->request == UB320I_REQ_GPIO_UPDATE) {
@@ -141,6 +157,60 @@ static void test_secondary_startup_reuses_tuner_init_sequence(void)
 		assert(mock.requests[base + 2u].value == 0x02ee);
 		assert(mock.requests[base + 2u].index == 0x0000);
 	}
+}
+
+static void test_host_transform_bypass_state(void)
+{
+	struct mock_transport mock = {
+		.transform_state_responses = { 0x00, 0x01 },
+		.transform_state_response_count = 2,
+	};
+	struct ub320i_transport_io io = mock_io(&mock);
+	ub320i_transport_u8 bypass = 0xaa;
+	unsigned int i;
+
+	assert(ub320i_transport_read_host_transform_bypass(&io, &bypass) == 0);
+	assert(bypass == 1);
+	assert(mock.request_count == 2);
+	assert(mock.delay_count == 1);
+	assert(mock.delay_total_ms == UB320I_RETRY_DELAY_MS);
+	for (i = 0; i < mock.request_count; i++) {
+		assert(mock.requests[i].request == UB320I_REQ_TRANSFORM_STATE_READ);
+		assert(mock.requests[i].value == UB320I_TRANSFORM_STATE_VALUE);
+		assert(mock.requests[i].index == 0);
+		assert(mock.requests[i].length == UB320I_TRANSFORM_STATE_LENGTH);
+	}
+
+	memset(&mock, 0, sizeof(mock));
+	io = mock_io(&mock);
+	mock.transform_state_response_count = UB320I_RETRY_MAX_ATTEMPTS;
+	for (i = 0; i < UB320I_RETRY_MAX_ATTEMPTS; i++)
+		mock.transform_state_responses[i] = 0;
+	bypass = 0xaa;
+	assert(ub320i_transport_read_host_transform_bypass(&io, &bypass) == 0);
+	assert(bypass == 0);
+	assert(mock.request_count == UB320I_RETRY_MAX_ATTEMPTS);
+	assert(mock.delay_count == UB320I_RETRY_MAX_ATTEMPTS - 1u);
+	assert(mock.delay_total_ms ==
+	       (UB320I_RETRY_MAX_ATTEMPTS - 1u) * UB320I_RETRY_DELAY_MS);
+
+	memset(&mock, 0, sizeof(mock));
+	io = mock_io(&mock);
+	mock.transform_state_responses[0] = 0x02;
+	mock.transform_state_response_count = UB320I_RETRY_MAX_ATTEMPTS;
+	bypass = 0xaa;
+	assert(ub320i_transport_read_host_transform_bypass(&io, &bypass) == 0);
+	assert(bypass == 1);
+	assert(mock.request_count == UB320I_RETRY_MAX_ATTEMPTS);
+
+	memset(&mock, 0, sizeof(mock));
+	io = mock_io(&mock);
+	mock.transform_state_short_at = 1;
+	bypass = 0xaa;
+	assert(ub320i_transport_read_host_transform_bypass(&io, &bypass) ==
+	       -EREMOTEIO);
+	assert(bypass == 0xaa);
+	assert(mock.request_count == 1);
 }
 
 static void test_device_config_read(void)
@@ -534,6 +604,7 @@ int main(void)
 	test_gpio_raw_readback();
 	test_parameter_initialize_matches_capture();
 	test_device_config_read();
+	test_host_transform_bypass_state();
 	test_i2c_retry_success_on_fifth_attempt();
 	test_i2c_retry_exhaustion();
 	test_gated_write_sequence();
