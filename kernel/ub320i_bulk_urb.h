@@ -130,7 +130,8 @@ ub320i_bulk_urb_submit_locked(struct ub320i_bulk_urb *stream,
         if (stream->stopping || stream->failed)
                 return -ESHUTDOWN;
 
-        ub320i_stream_order_assign(&stream->order,\n                                   &stream->order_slots[slot->index]);
+        ub320i_stream_order_assign(&stream->order,
+                                   &stream->order_slots[slot->index]);
         usb_anchor_urb(slot->urb, &stream->submitted);
         ret = usb_submit_urb(slot->urb, flags);
         if (ret) {
@@ -177,7 +178,6 @@ static inline void ub320i_bulk_urb_drain_worker(struct work_struct *work)
                 if (length && stream->data)
                         ret = stream->data(stream->data_context,
                                            slot->work_buffer, length);
-                slot->work_length = 0;
 
                 spin_lock_irqsave(&stream->state_lock, flags);
                 if (ret) {
@@ -238,12 +238,12 @@ static inline void ub320i_bulk_urb_complete(struct urb *urb)
         if (urb->actual_length)
                 memcpy(slot->work_buffer, urb->transfer_buffer,
                        urb->actual_length);
-        slot->work_length = urb->actual_length;
 
         spin_lock_irqsave(&stream->state_lock, flags);
         if (!stream->stopping && !stream->failed) {
                 ret = ub320i_stream_order_complete(
-                        &stream->order, &stream->order_slots[slot->index],\n                        urb->actual_length);
+                        &stream->order, &stream->order_slots[slot->index],
+                        urb->actual_length);
                 if (ret < 0) {
                         stream->failed = true;
                         stream->last_status = ret;
@@ -366,7 +366,6 @@ ub320i_bulk_urb_start_reader(struct ub320i_bulk_urb *stream)
                         ret = -ENOMEM;
                         goto rollback;
                 }
-                slot->work_length = 0;
 
                 usb_fill_bulk_urb(slot->urb, stream->udev,
                                   usb_rcvbulkpipe(stream->udev,
