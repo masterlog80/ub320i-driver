@@ -16,7 +16,30 @@
 
 #include "ub320i_crypto.h"
 #include "ub320i_crypto_session.h"
+#include "ub320i_crypto_pipeline.h"
 #include "ub320i_stream.h"
+
+struct ub320i_crypto_pipeline_kat_context {
+	const u8 *expected_record;
+	unsigned int records;
+	bool failed;
+};
+
+static void ub320i_crypto_pipeline_kat_record(
+		void *context,
+		const ub320i_stream_u8 record[UB320I_STREAM_RECORD_SIZE])
+{
+	struct ub320i_crypto_pipeline_kat_context *kat = context;
+	unsigned int i;
+
+	for (i = 0; i < UB320I_STREAM_RECORD_SIZE; i++) {
+		u8 expected = i == 0 ? 0x47 : kat->expected_record[i];
+
+		if (record[i] != expected)
+			kat->failed = true;
+	}
+	kat->records++;
+}
 
 static int __init ub320i_crypto_kat_init(void)
 {
@@ -104,6 +127,9 @@ static int __init ub320i_crypto_kat_init(void)
 	struct crypto_aes_ctx *aes = NULL;
 	struct crypto_aes_ctx *packet_aes = NULL;
 	struct ub320i_crypto_session *session = NULL;
+	struct ub320i_crypto_pipeline *crypto_pipeline = NULL;
+	struct ub320i_crypto_pipeline_kat_context pipeline_kat = { };
+	u8 *pipeline_input = NULL;
 	ub320i_crypto_u8 device_info[UB320I_CRYPTO_AES128_KEY_SIZE];
 	u8 session_ciphertext[UB320I_CRYPTO_AES128_KEY_SIZE];
 	u16 first_parameter, final_parameter, repeat_parameter;
@@ -235,6 +261,49 @@ static int __init ub320i_crypto_kat_init(void)
 		ret = -EINVAL;
 		goto out_error;
 	}
+
+	/*
+	 * Verify three captured-format 0xC7 records can be framed across a
+	 * chunk boundary, normalized to 0x47 and passed through the same AES
+	 * transform before reaching a synchronous record consumer.
+	 */
+	crypto_pipeline = kzalloc(sizeof(*crypto_pipeline), GFP_KERNEL);
+	pipeline_input = kmalloc(3u * UB320I_STREAM_RECORD_SIZE, GFP_KERNEL);
+	if (!crypto_pipeline || !pipeline_input) {
+		ret = -ENOMEM;
+		goto out_error;
+	}
+	for (i = 0; i < 3; i++) {
+		unsigned int j;
+
+		for (j = 0; j < UB320I_STREAM_RECORD_SIZE; j++)
+			pipeline_input[i * UB320I_STREAM_RECORD_SIZE + j] = (u8)j;
+		pipeline_input[i * UB320I_STREAM_RECORD_SIZE] =
+			UB320I_BULK_RECORD_SYNC;
+	}
+	pipeline_kat.expected_record = expected_record;
+	ret = ub320i_crypto_pipeline_init(
+		crypto_pipeline, session, ub320i_crypto_pipeline_kat_record,
+		&pipeline_kat);
+	if (ret)
+		goto out_error;
+	ret = ub320i_crypto_pipeline_push(
+		crypto_pipeline, pipeline_input, 2u * UB320I_STREAM_RECORD_SIZE + 1u);
+	if (ret)
+		goto out_error;
+	ret = ub320i_crypto_pipeline_push(
+		crypto_pipeline, pipeline_input + 2u * UB320I_STREAM_RECORD_SIZE + 1u,
+		UB320I_STREAM_RECORD_SIZE - 1u);
+	if (ret || pipeline_kat.failed || pipeline_kat.records != 3 ||
+	    ub320i_crypto_pipeline_finish(crypto_pipeline) != 0) {
+		ret = -EINVAL;
+		goto out_error;
+	}
+	ub320i_crypto_pipeline_destroy(crypto_pipeline);
+	kfree_sensitive(crypto_pipeline);
+	crypto_pipeline = NULL;
+	kfree_sensitive(pipeline_input);
+	pipeline_input = NULL;
 	ub320i_crypto_session_destroy(session);
 
 	/*
@@ -307,9 +376,14 @@ static int __init ub320i_crypto_kat_init(void)
 	memzero_explicit(session_ciphertext, sizeof(session_ciphertext));
 	ub320i_crypto_session_destroy(session);
 	kfree_sensitive(session);
+	if (crypto_pipeline) {
+		ub320i_crypto_pipeline_destroy(crypto_pipeline);
+		kfree_sensitive(crypto_pipeline);
+	}
+	kfree_sensitive(pipeline_input);
 	kfree_sensitive(aes);
 	kfree_sensitive(packet_aes);
-	pr_info("UB320-i crypto KAT: PASS (AES-128, round-10, seed, UB320-i session, 0x13 and 188-byte record transform)\n");
+	pr_info("UB320-i crypto KAT: PASS (AES-128, round-10, seed, session, framer, sync and 188-byte record transform)\n");
 	return 0;
 
 out_error:
@@ -320,6 +394,11 @@ out_error:
 	ub320i_crypto_session_destroy(session);
 	if (session)
 		kfree_sensitive(session);
+	if (crypto_pipeline) {
+		ub320i_crypto_pipeline_destroy(crypto_pipeline);
+		kfree_sensitive(crypto_pipeline);
+	}
+	kfree_sensitive(pipeline_input);
 	memzero_explicit(device_info, sizeof(device_info));
 	memzero_explicit(session_ciphertext, sizeof(session_ciphertext));
 	memzero_explicit(round10, sizeof(round10));
