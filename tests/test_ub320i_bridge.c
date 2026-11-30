@@ -417,6 +417,7 @@ static void test_filter_preparation_stops_on_first_error(void)
         memset(&mock, 0, sizeof(mock));
         mock.response_status = 0x01;
         mock.channel_status = 0x01;
+        mock.registers[0x40] = 0x04;
         mock.fail_write = 1;
         io = mock_io(&mock);
         assert(ub320i_transport_prepare_channel0_filter(&io, &opaque) ==
