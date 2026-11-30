@@ -17,6 +17,16 @@ The exact fold is:
 `state_value = (transfer_status != 0) || (response_byte != 0)`.
 Thus the fields are set to `1` if the control transfer reports an error **or** the received byte is nonzero; they are set to `0` only when the transfer succeeds and the byte is zero. This describes the assignment logic only; it does not establish what either field means.
 
+### Downstream uses of the two initialization fields
+
+The two fields assigned by the initialization call are not write-only:
+
+- The byte at device-context offset `+0x6D0` is checked in the asynchronous transfer-error path at VA `0x11F86`, specifically when a lower helper returns `STATUS_INVALID_PARAMETER` (`0xC000000D`). If the field equals `1`, the code follows the ordinary error-state path. If it is not `1`, the code changes the transfer context's length field to `0x1000` (4096) before continuing the error handling. The field is initially set to `1` earlier in initialization, then assigned the request-`0x0A` fold result.
+- The dword at device-context offset `+0x684` is read by the PID-list property handler at VA `0x16CCA`. When it equals `1`, that handler returns without calling the 32-entry PID-table writer at VA `0x15B50`; when it is not `1`, the handler constructs the 32-entry table and writes it. The same dword selects a buffer-search start offset in the state-2 callback at VA `0x17C6E`: it chooses `0x200` when the field equals `1`, otherwise the state-derived offset (`0x40` in state 2).
+- The per-channel context allocator initializes `+0x684` to `1` at VA `0x12E5F`; the type-`0x11` initialization call at VA `0x16939` subsequently overwrites it using the request-`0x0A` fold.
+
+These are concrete data-flow effects, not semantic names. In particular, the disassembly does not justify calling either field “tuner lock”, “ready”, “filter enabled”, or “reception state”. The `+0x6D0` transfer-size/error behavior and the `+0x684` PID/buffer-scan behavior should be kept separate until the wider driver state machine is reconstructed.
+
 The capture contains two `0x0A` submissions. Both use `bmRequestType=0xC0`, `wValue=0`, `wIndex=0`, `wLength=1`, and receive byte `01` with successful control transfers. At this initialization call site, that combination sets both fields to `1`.
 
 What can be stated:
