@@ -76,6 +76,30 @@ The capture consists of four clusters:
 
 The first two clusters are identical eight-register initialization blocks. The last two clusters are separate three-register frequency selections.
 
+## Eight-register tuner initialization
+
+The routine at VA `0x1AD80` writes the following bytes to the same encoded
+address `0xC0`, registers `0x00..0x07`, in order:
+
+| Register | Value |
+|---:|---:|
+| `00` | `10` |
+| `01` | `F1` |
+| `02` | `D8` |
+| `03` | `9D` |
+| `04` | `09` |
+| `05` | `70` |
+| `06` | `67` |
+| `07` | `A0` |
+
+Each byte uses the same gate-open / target-write / gate-close wrapper as the
+frequency selector. The USB capture contains two identical eight-write
+clusters, each matching this table. The Linux helper
+`ub320i_transport_tuner_initialize()` models one invocation; it does not
+repeat the block automatically. The original caller path checks a separate
+device-register read sequence before invoking this routine. The identity and
+semantics of the device behind `0xC0` remain unconfirmed.
+
 ## Correlation with the 56-entry channel table
 
 The frequency routine at VA `0x1A78C` scans the 56-record table, accepts a requested frequency within ±1 MHz of a center frequency, and loads the two channel-specific bytes. It calls the wrapper at VA `0x1A8E8` for selectors 5, 6 and 7:
