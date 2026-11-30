@@ -174,7 +174,7 @@ static void test_invalid_frequency_sends_no_requests(void)
         ub320i_tuner_u8 selected_channel = 0xa5;
 
         assert(ub320i_transport_tuner_set_frequency(
-                       &io, 472001u, &selected_channel) == -ERANGE);
+                       &io, 471999u, &selected_channel) == -ERANGE);
         assert(mock.request_count == 0);
         assert(mock.delay_calls == 0);
         assert(selected_channel == 0xa5);
