@@ -10,10 +10,12 @@
  * the eight setup bytes can be checked before any operational request is sent.
  */
 #ifdef __KERNEL__
+#include <linux/errno.h>
 #include <linux/types.h>
 typedef u8 ub320i_u8;
 typedef u16 ub320i_u16;
 #else
+#include <errno.h>
 #include <stdint.h>
 typedef uint8_t ub320i_u8;
 typedef uint16_t ub320i_u16;
@@ -181,6 +183,30 @@ ub320i_i2c_read_response_ok(const ub320i_u8 *response,
 		return 0;
 
 	return response[0] == UB320I_I2C_STATUS_OK;
+}
+
+/*
+ * Parse the three-byte register-2 response used to identify ASV5211 variants.
+ * A valid device ID is not accepted unless the leading status byte is 0x01.
+ */
+static inline int
+ub320i_parse_chip_id_response(const ub320i_u8 *response,
+                              ub320i_u16 response_length,
+                              ub320i_u8 *device_type)
+{
+        if (!response || !device_type || response_length != 3u)
+                return -EINVAL;
+
+        *device_type = 0;
+        if (response[0] != UB320I_I2C_STATUS_OK)
+                return -EREMOTEIO;
+
+        if (response[2] != 0x52u ||
+            (response[1] != 0x11u && response[1] != 0x16u))
+                return -ENODEV;
+
+        *device_type = response[1];
+        return 0;
 }
 
 /* Unlike I2C helpers, the 0x08 GPIO reply is raw readback, not status=1. */
