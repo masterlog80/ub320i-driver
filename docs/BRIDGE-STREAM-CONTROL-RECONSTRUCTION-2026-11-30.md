@@ -49,21 +49,13 @@ The multi-register helper at VA `0x15BD8` divides larger writes into chunks of a
 
 ### Recovered PID-list write path (separate BDA property operation)
 
-The Windows driver's property dispatcher has a separate PID-list operation
-that is not represented in the supplied successful USBPcap session. Its
-handler at VA `0x16C78` accepts a non-null array of up to 32 16-bit PID values.
-It copies the supplied entries to a 32-entry local table, zero-fills the
-remaining entries, and calls VA `0x15B50` to write **all 32** table slots.
-The helper writes each PID as two bytes, high byte first, at bridge register
-pairs `0x00/0x01`, `0x02/0x03`, …, `0x3E/0x3F`, through request `0x05`.
-It stops at the first failed write; no retry is performed by this helper.
+The top-level Windows property dispatcher starts at VA `0x15704` and selects an operation from the internal selector at `[r13+0x10]`:
+- **Selector 1** accepts an even byte length, converts it to a 16-bit PID count, and calls the handler at VA `0x16C78` (call at `0x15894`). The handler accepts up to 32 PIDs, zero-fills unused slots, and writes all 32 through VA `0x15B50`.
+- **Selector 2** requires exactly eight bytes and calls the single-PID handler at VA `0x17758` (call at `0x15849`).
 
-The channel index is passed to the common write helper. For channel zero the
-register selector is used directly. For channel one the original helper sets
-bit 7 of the register selector. The new Linux helper
-`ub320i_transport_program_pid_filter_table()` reproduces this bounded
-32-slot write operation through injected I/O and is covered by host tests.
-It does not mask or reinterpret the caller's 16-bit values.
+The selector numbers are internal dispatcher cases, not identified here as public property IDs or GUID values. The selector-1 handler at VA `0x16C78` accepts a non-null array of up to 32 16-bit PID values. The handler requires a nonzero per-device context state at object offset `+0x680`, and no more than 32 entries. It copies the supplied entries to a 32-entry local table, zero-fills the remaining entries, and calls VA `0x15B50` to write **all 32** table slots. The helper writes each PID as two bytes, high byte first, at bridge register pairs `0x00/0x01`, `0x02/0x03`, …, `0x3E/0x3F`, through request `0x05`. It stops at the first failed write; no retry is performed by this helper.
+
+The channel index is passed to the common write helper. For channel zero the register selector is used directly. For channel one the original helper sets bit 7 of the register selector. The Linux helper `ub320i_transport_program_pid_filter_table()` reproduces this bounded 32-slot write operation through injected I/O and is covered by host tests. It does not mask or reinterpret the caller's 16-bit values.
 
 A distinct single-PID property operation reaches VA `0x17758` with an
 8-byte payload. That path masks its PID to 13 bits, snapshots 65 bytes
