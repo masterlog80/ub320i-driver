@@ -154,6 +154,37 @@ ub320i_stream_runtime_init_random(
 }
 
 /*
+ * Convenience initializer for the normal/default application AP-key branch.
+ * It performs only the captured read-only 0x0C configuration request, derives
+ * a fresh random PC/session input, and prepares the host-side software chain.
+ * It does not send 0x13, initialize GPIO, submit URBs, or start the channel.
+ */
+static inline int
+ub320i_stream_runtime_init_default_from_device(
+                           struct ub320i_stream_runtime *runtime,
+                           struct usb_interface *intf,
+                           const struct ub320i_transport_io *transport,
+                           ub320i_ts_sink_record_fn consume,
+                           void *consume_context)
+{
+        ub320i_crypto_u8 device_config[UB320I_CRYPTO_DEVICE_CONFIG_SIZE];
+        int ret;
+
+        if (!runtime || !intf || !transport || !transport->control_in ||
+            !consume)
+                return -EINVAL;
+
+        ret = ub320i_transport_read_device_config(transport, device_config);
+        if (!ret)
+                ret = ub320i_stream_runtime_init_random(
+                        runtime, intf, ub320i_crypto_default_ap_key,
+                        device_config, consume, consume_context);
+
+        memzero_explicit(device_config, sizeof(device_config));
+        return ret;
+}
+
+/*
  * Send the session-derived 0x13 parameter sequence using the captured
  * initial delay and retry policy. This is an explicit state-changing
  * operation and is intentionally not called by init, probe, or disconnect.
