@@ -184,6 +184,36 @@ Run `make -C tests clean test` to exercise the captured eight-slot /
 failed-queue shutdown, reverse-order cancellation/release and restart after
 stop.
 
+## Real USB bulk-URB adapter (dormant; not hardware-enabled)
+
+The kernel-compiled adapter in `ub320i_bulk_urb.h` now owns a real usbcore
+bulk-IN reader implementation for the captured endpoint `0x81`: eight URBs,
+each backed by a DMA-coherent `0x0FA0`-byte buffer. It validates that endpoint
+`0x81` is present as bulk-IN in the current interface alternate setting.
+
+The adapter provides explicit init, start-reader, stop-reader and destroy
+operations. It allocates every URB and coherent buffer before submitting the
+initial set, anchors submitted URBs, re-submits successful completions with
+`GFP_ATOMIC`, records terminal transfer/resubmit errors without inventing
+retries, and uses a stopping flag plus per-URB `usb_kill_urb()` calls. Killing
+each URB synchronously waits for its completion callback to finish before
+its coherent buffer and URB are released. Allocation or
+initial-submit failure rolls back all resources.
+
+The data callback runs in URB completion/atomic context. It must not sleep or
+retain the supplied transfer buffer after returning; any expensive framing,
+AES or DVB work must be handed to a separately managed worker. The callback
+must not synchronously stop/destroy the reader.
+
+**This is transport infrastructure only.** The adapter is included by the
+kernel module for target compiler checking but is not instantiated or called
+from probe, startup or disconnect. It does not send request `0x06` or `0x07`,
+does not change filter register `0x40`, and does not connect the framer,
+decryption or DVB layer. The next integration must arrange the captured order:
+prepare the reader, send `0x06`, then set filter-run bit 3. Teardown must send
+`0x07` before stopping/freeing the reader. No physical streaming test is
+claimed by this change.
+
 ## Captured startup state machine (opt-in)
 
 `ub320i_transport_run_startup()` models the known index-zero portion of
