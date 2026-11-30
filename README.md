@@ -24,10 +24,10 @@ USB identifiers and descriptors are useful for identifying the device. They do n
 | USB identity | Cold ID `1738:5211` and warm ID `1b80:b320` both observed on Ubuntu; Proxmox physical-port passthrough (`host=1-6`) follows the product-ID change | Repeat enumeration after a clean power-cycle |
 | Firmware upload | Verified 16 KiB image; DMA-safe upload path completed all four captured OUT transfers (10,240 bytes) and the tuner re-enumerated as `1b80:b320` | Repeat the complete cold-to-warm test with the final disconnect-callback revision |
 | Warm chip identification | Final source built against Ubuntu 6.8.0-151-generic and its read-only register-2 probe returned status `01`, ID `11 52` | No further identification operation; operational startup is not enabled |
-| Operational commands | Several request IDs and broad roles observed on hardware | Full setup-packet fields, payloads, return values and ordering |
-| Startup | Register-2 chip identification and vendor GPIO timing sequence recovered statically | Exact GPIO operation semantics, pin mapping/polarity, physical reset edge and retry policy |
-| Tuning | 56-entry channels 13–68 table recovered; routine selects within ±1 MHz and supplies values for selectors 5/6/7 | Reconcile the I²C-gate command sequence, USB request direction and capture fields |
-| Streaming | Capture confirms 188-byte `0xC7` sync framing, 16-byte discontinuity and failed capability probe selecting the AES path | Recover the dynamic AES context inputs, decrypt packets and validate PAT/PMT/PES/adaptation fields |
+| Operational commands | Setup fields and call paths reconstructed for GPIO, I²C, channel-filter registers and stream start/stop; cross-checked against independent ASV5211 code | No operational commands are enabled in Linux; validate the complete KWorld startup state machine before implementing any |
+| Startup | Register-2 chip identification and GPIO masked-update sequence/replies recovered; filter reset mode is corroborated by request `0x09` and register `0x40` | GPIO pin-to-function mapping, polarity, physical reset edge, `0xFBxx` path and retry policy |
+| Tuning | 56-entry channels 13–68 table; three-register selector sequence; 22 captured I²C gate-open/write/close triplets | Device identities behind encoded address bytes `EE`/`C0`, electrical I²C behavior, demodulator lock checks and Linux hardware validation |
+| Streaming | Channel-0 filter semantics cross-checked (`0x40`: TS input bits, reset mode, filter-run bit); request `0x06`/`0x07` and endpoint `0x81` mapped | Dynamic AES context, decrypt packets, understand bridge filter words and validate PAT/PMT/PES/adaptation fields |
 | Linux DVB | Ubuntu 24.04.5 VM reports DVB core, DVB-USB v1/v2 and matching 6.8.0-151-generic headers | Verify the framework API/exported symbols against the target build tree, then integrate only after the operational path is validated |
 
 A first Windows USBPcap session was collected on 2026-11-29. It confirms the four firmware OUT transfers, warm-device enumeration, vendor control traffic and sustained reads from endpoint `0x81`. The user confirmed that the official KWorld application displayed actual live, moving TV video during this capture. This is now the successful end-to-end reference session. The capture confirms the driver's alternate `0xC7` marker at 188-byte spacing, except for one 16-byte discontinuity. The `bRequest=0x02` capability probe returned `00 11` on all 20 index-0 attempts; because the driver expects a leading `01`, its alternate AES transform path is selected. The AES context is dynamically derived from two 16-byte blocks supplied through Kernel Streaming property ID 9 (a 32-byte property payload), plus device-state bytes. USBPcap does not contain that upper-layer property payload, so packet decryption and full TS validation remain outstanding. Details and unresolved fields are in [the capture analysis](docs/USBPCAP-ANALYSIS-2026-11-29.md). See [the Windows capture guide](docs/WINDOWS-USBCAP-CAPTURE.md) for repeat captures.
@@ -40,13 +40,13 @@ The x64 vendor BDA driver now provides additional static details for several req
 
 | Request | Observed role |
 |---|---|
-| `0x17` | Register-read helper; one-byte selector in `wValue`, status-prefixed response |
-| `0x03`, `0x02` | I²C-related request family; exact write semantics remain unresolved |
-| `0x08` | I/O pin operation and one-byte readback |
-| `0x04`, `0x05` | Bridge-register family |
-| `0x06`, `0x07` | Pipe start/stop, one-byte response |
+| `0x17` | Register-2 read; warm chip ID `11 52` identifies ASV5211 type `0x11` |
+| `0x02`, `0x03`, `0x14` | Vendor-IN I²C read, write and write-without-STOP; tuner writes use the `EE:02` gate-like open/write/close wrapper around address byte `C0` |
+| `0x08` | Masked GPIO update; low byte is value, high byte is mask (cross-model ASV5211 corroboration), one-byte raw readback |
+| `0x04`, `0x05` | Per-channel filter-register read/write; `0x40` is filter control and `0x41+` includes filter words (cross-model ASV5211 corroboration) |
+| `0x06`, `0x07` | Per-channel firmware stream start/stop; channel 0 maps to bulk endpoint `0x81` in the capture |
+| `0x09` | Per-channel filter reset; captured `wValue=0x0100` is channel 0, mode 1 (cross-model ASV5211 corroboration) |
 | `0x13` | Initialization parameter operation; captured 16-entry sequence and four repeated `391E` calls exactly match the vendor's dynamic runtime array |
-| `0x14` | Generic vendor IN operation; mode-4 builder copies caller byte `0x01` into `wIndex`, matching the captured `wIndex=1` |
 
 Other commands exist and have not been fully catalogued. The captured `0x13` runtime initialization array matches the vendor's dynamic sequence. The `0x14` setup fields are now explained: its mode-4 builder initially clears `wIndex` but then copies one caller byte (`0x01`) into the low index byte, producing captured `wIndex=1`. Hardware-side semantics and ordering still need to be established before implementation.
 
@@ -60,21 +60,19 @@ See [protocol status](docs/PROTOCOL-STATUS.md) for the evidence boundary and unr
 
 Tuning is not a 32-bit frequency write to a guessed bridge register.
 
-The observed tuner programming path invokes three register-indexed operations through the demodulator's I²C gate. Their values are selected from a 56-entry table in the reference driver; the exact on-wire write serialization remains under investigation.
+The tuner path is now reconstructed from the KWorld x64 caller and the USBPcap capture. For device index zero, every register write is bracketed by `0x14` (encoded address byte `EE`, register `02`, data `01`), a `0x03` write to encoded address byte `C0`, then `0x03` clearing `EE:02` to `00`. The capture contains 22 complete triplets. The vendor control transfers are USB IN; downstream I²C write bytes are encoded in setup `wIndex`, not sent as a USB OUT payload.
 
-The recovered 56-record table is documented in [TUNER-CHANNEL-TABLE-2026-11-29.md](docs/TUNER-CHANNEL-TABLE-2026-11-29.md). It maps channels 13–68 to 473000–803000 kHz and provides two channel-specific bytes. The frequency routine selects a record within ±1000 kHz and invokes helper operations with selectors 5, 6 and 7; selector 5 uses constant `0x70`.
-
-The precise demodulator-gate protocol and on-wire tuner data serialization are still unresolved. In particular, the shared x64 control helper marks these vendor requests as IN, so do not treat prefilled receive buffers as proven OUT payloads.
+The recovered 56-record table is documented in [TUNER-CHANNEL-TABLE-2026-11-29.md](docs/TUNER-CHANNEL-TABLE-2026-11-29.md). It maps channels 13–68 to 473000–803000 kHz and supplies tuner-register values for selectors 5/6/7. Captured values match channels 13, 22 and 24 exactly. The encoded address bytes `EE` and `C0` have not been converted into claimed physical 7-bit addresses, and the electrical I²C waveform has not been measured.
 
 ## Startup and device identification
 
-The x64 driver now exposes a GPIO initialization sequence using `bRequest=0x08`: `wValue=0x0C00` (80 ms), `0xF4F4` (100 ms), followed by device-index-dependent values (`0xFFFF/0xFF00/0xFFFF` or `0x80FF/0x8000/0x80FF`) with 50 ms waits. It later issues `0x0400`/`0xF000` and, for index zero, `0x0808` with a 200 ms wait. Register-2 response `16 52` selects type `0x16`; an alternate response such as the capture's `11 52` selects type `0x11`. The exact GPIO pin mapping, polarity and physical reset edge remain unknown.
+The x64 driver uses vendor-IN GPIO request `0x08` as a masked update: the low byte of `wValue` is the GPIO value and the high byte is the mask (corroborated by another ASV5211 implementation). For the captured type-`0x11`, device-index-zero path the pulse group is `0x10FF/0x1000/0x10FF` with 50 ms waits; raw replies are `F7/E7/F7`. The surrounding `0x0C00`, `0xF4F4`, `0x0400`, `0xF000` and `0x0808` operations and replies are documented in [the GPIO reconstruction](docs/GPIO-STARTUP-RECONSTRUCTION-2026-11-30.md). Register-2 response `11 52` identifies the warm device as ASV5211 type `0x11`. GPIO pin-to-function mapping, polarity, physical reset edge and the separate `0xFBxx` helper remain unresolved.
 
 The old prototype's writes labelled “hardware reset” were sent through an unverified register interface. They are not a substitute for the actual hardware startup sequence.
 
 ## USB endpoints and streaming
 
-The warm device has two bulk IN endpoints, `0x81` and `0x82`. In the 2026-11-29 session, the application used only `0x81`; no transfer on `0x82` was observed. A `bRequest=0x06` call preceded endpoint `0x81` reads and `bRequest=0x07` calls appeared during teardown, consistent with the reported pipe start/stop roles.
+The independent ASV5211 implementation maps stream channel 0 to bulk-IN endpoint `0x81` and channel 1 to `0x82`; it identifies requests `0x06`/`0x07` as per-channel firmware stream start/stop. The UB320-i capture uses channel 0 (`wValue=0`) and only endpoint `0x81`. Register `0x40` is corroborated as the channel-filter control register: bits 0–1 enable TS input, bit 2 carries reset mode, and bit 3 runs the filter. The capture's `0x04 → 0x07 → 0x0F` progression matches those meanings. Note the order differs from the inspected PLEX implementation: KWorld sends `0x06` and 155 μs later sets bit 3; the PLEX code sets bit 3 before `0x06`. Preserve the KWorld ordering for this device. The external implementation targets PLEX boards with different frontends, so only the bridge/filter semantics are cross-checked; no PLEX tuner, demodulator or rate-converter assumptions are carried over.
 
 The 3,545,088-byte endpoint `0x81` payload contains `0xC7` at successive 188-byte boundaries except for one 16-byte discontinuity. The 16-byte block begins at raw offset 2,369,928 inside a 4096-byte completion at local offset 392. Diagnostic removal of those 16 bytes yields 18,856 candidate packets plus 144 trailing bytes. The capture's 20 capability probes (`0x02`, `wValue=0x095A`, `wIndex=0`) all return `00 11`; the driver expects status byte `01`, so the type-0x11 AES path is active. Header checks show no TEI but also 85 adaptation-field violations, no PID0/PAT, and no PES start codes. The dynamic AES context comes from a 32-byte Kernel Streaming property-ID-9 payload (two 16-byte inputs) plus device-state fields; this upper-layer property is not present in USBPcap. This is not yet a validated TS stream. See [the capture analysis](docs/USBPCAP-ANALYSIS-2026-11-29.md) and [the static driver analysis](docs/WINDOWS-DRIVER-STATIC-ANALYSIS-2026-11-29.md).
 
