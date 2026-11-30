@@ -96,8 +96,8 @@ probe/startup/disconnect. No request `0x06`/`0x07`, filter-run change, live
 USB streaming or DVB registration is enabled by this code.
 
 The dormant `ub320i_stream_runtime.h` composes the ordered bulk-URB
-adapter with the type-0x11 framer/AES pipeline and validated TS sink:
-USB chunks -> ordered drain -> vendor-record framing -> AES transform ->
+adapter with the type-0x11 framer, mode-aware copy/AES pipeline and validated TS sink:
+USB chunks -> ordered drain -> vendor-record framing -> sync normalization -> selected copy/AES transform ->
 188-byte TS validation/accounting -> caller-owned consumer.
 
 Runtime initialization has three forms: a deterministic helper accepting
