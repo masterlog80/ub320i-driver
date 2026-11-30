@@ -144,3 +144,24 @@ For bulk transfers, record endpoint, direction, requested/actual length and payl
 ## Implementation rule
 
 Only implement an operation after its direction, setup fields, payload, response handling and position in the state machine are supported by evidence. Mock tests should cover the exact serialized transfer before physical-device testing. Never use blind vendor writes as a discovery method.
+
+
+## Linux type-0x11 stream-mode selection helper
+
+`kernel/ub320i_stream_mode.h` now models the Windows packet-path branch as a
+pure, host-testable decision:
+
+- Device type other than `0x11` is rejected as unsupported.
+- A successful capability probe selects byte-for-byte record copying.
+- A failed capability probe selects the type-0x11 `0xC7` sync normalization
+  and AES transform.
+- A nonzero separate stream-mode flag is rejected because its alternate
+  packet routine is not reconstructed.
+
+For the supplied capture, the capability probe returned `00 11` on every
+attempt, so the vendor driver selected the AES branch. This helper does not
+perform the probe and is not yet wired into the dormant crypto pipeline or
+runtime. In particular, it does not resolve the missing KS property-ID-9
+inputs needed to reproduce the Windows packet AES context. It is a guard
+against silently treating every type-0x11 session as AES-capable, not proof
+of decryption or Linux reception.
