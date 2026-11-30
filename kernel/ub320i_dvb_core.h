@@ -1,0 +1,230 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef UB320I_DVB_CORE_H
+#define UB320I_DVB_CORE_H
+
+/*
+ * Public DVB-core adapter/demux composition.
+ *
+ * Device-specific feed start/stop operations are injected by the caller.
+ * This layer owns DVB registration and the software path from the stream
+ * runtime to dvb_dmx_swfilter_packets(), but does not guess the hardware PID
+ * filter or device-side stream-control sequence.
+ */
+#ifdef __KERNEL__
+#include <linux/device.h>
+#include <linux/errno.h>
+#include <linux/module.h>
+#include <linux/mutex.h>
+#include <linux/string.h>
+#include <linux/usb.h>
+#include <linux/types.h>
+#include <media/dvb_demux.h>
+#include <media/dvbdev.h>
+#include <media/dmxdev.h>
+
+#include "ub320i_dvb_frontend.h"
+#include "ub320i_stream_runtime.h"
+
+typedef int (*ub320i_dvb_feed_operation_fn)(
+        void *context, struct dvb_demux_feed *feed);
+
+struct ub320i_dvb_core {
+        struct dvb_adapter adapter;
+        struct dvb_demux demux;
+        struct dmxdev dmxdev;
+        struct ub320i_dvb_frontend frontend;
+        struct ub320i_stream_runtime stream;
+        struct mutex feed_lock;
+        ub320i_dvb_feed_operation_fn feed_start;
+        ub320i_dvb_feed_operation_fn feed_stop;
+        void *feed_context;
+        bool adapter_registered;
+        bool demux_initialized;
+        bool dmxdev_initialized;
+        bool stream_initialized;
+        bool initialized;
+};
+
+static inline int
+ub320i_dvb_core_start_feed(struct dvb_demux_feed *feed)
+{
+        struct ub320i_dvb_core *core;
+        int ret;
+
+        if (!feed || !feed->demux)
+                return -EINVAL;
+
+        core = feed->demux->priv;
+        if (!core || !core->feed_start)
+                return -EOPNOTSUPP;
+
+        mutex_lock(&core->feed_lock);
+        ret = core->feed_start(core->feed_context, feed);
+        mutex_unlock(&core->feed_lock);
+        return ret;
+}
+
+static inline int
+ub320i_dvb_core_stop_feed(struct dvb_demux_feed *feed)
+{
+        struct ub320i_dvb_core *core;
+        int ret;
+
+        if (!feed || !feed->demux)
+                return -EINVAL;
+
+        core = feed->demux->priv;
+        if (!core || !core->feed_stop)
+                return -EOPNOTSUPP;
+
+        mutex_lock(&core->feed_lock);
+        ret = core->feed_stop(core->feed_context, feed);
+        mutex_unlock(&core->feed_lock);
+        return ret;
+}
+
+/* Called by the ordered stream worker, once per validated 188-byte TS packet. */
+static inline void
+ub320i_dvb_core_consume_ts(void *context,
+                           const ub320i_tssink_u8 packet[188])
+{
+        struct ub320i_dvb_core *core = context;
+
+        if (!core || !core->demux_initialized)
+                return;
+
+        dvb_dmx_swfilter_packets(&core->demux, packet, 1);
+}
+
+static inline void
+ub320i_dvb_core_cleanup(struct ub320i_dvb_core *core)
+{
+        /* Stop frontend polling/tuning before feed teardown can stop the RF path. */
+        if (core->frontend.registered)
+                ub320i_dvb_frontend_unregister(&core->frontend);
+
+        if (core->dmxdev_initialized) {
+                dvb_dmxdev_release(&core->dmxdev);
+                core->dmxdev_initialized = false;
+        } else if (core->demux_initialized && core->demux.users > 0) {
+                /*
+                 * Linux 6.8 dvb_dmxdev_init() opens the demux before
+                 * allocating/registering its devices. Its later failure
+                 * paths do not close that initial open.
+                 */
+                core->demux.dmx.close(&core->demux.dmx);
+        }
+
+        if (core->stream_initialized) {
+                ub320i_stream_runtime_destroy(&core->stream);
+                core->stream_initialized = false;
+        }
+
+        if (core->demux_initialized) {
+                dvb_dmx_release(&core->demux);
+                core->demux_initialized = false;
+        }
+
+        if (core->adapter_registered) {
+                dvb_unregister_adapter(&core->adapter);
+                core->adapter_registered = false;
+        }
+}
+
+/*
+ * Register adapter, demux, frontend and the dormant software stream chain.
+ * Feed operations are mandatory and are called only when userspace opens or
+ * closes a demux feed. They must implement the device-specific PID and
+ * stream-control protocol; this helper does not supply those operations.
+ */
+static inline int
+ub320i_dvb_core_register(struct ub320i_dvb_core *core,
+                         struct usb_interface *intf,
+                         struct device *parent,
+                         const struct ub320i_transport_io *transport,
+                         ub320i_dvb_feed_operation_fn feed_start,
+                         ub320i_dvb_feed_operation_fn feed_stop,
+                         void *feed_context)
+{
+        int ret;
+
+        if (!core || !intf || !parent || !transport ||
+            !transport->control_in || !transport->delay_ms ||
+            !feed_start || !feed_stop)
+                return -EINVAL;
+
+        memset(core, 0, sizeof(*core));
+        mutex_init(&core->feed_lock);
+        core->feed_start = feed_start;
+        core->feed_stop = feed_stop;
+        core->feed_context = feed_context;
+
+        ret = dvb_register_adapter(&core->adapter, "KWorld UB320-i",
+                                   THIS_MODULE, parent, NULL);
+        if (ret < 0)
+                goto err;
+        core->adapter_registered = true;
+        core->adapter.priv = core;
+
+        core->demux.dmx.capabilities =
+                DMX_TS_FILTERING | DMX_SECTION_FILTERING |
+                DMX_MEMORY_BASED_FILTERING;
+        core->demux.priv = core;
+        core->demux.filternum = 32;
+        core->demux.feednum = 32;
+        core->demux.start_feed = ub320i_dvb_core_start_feed;
+        core->demux.stop_feed = ub320i_dvb_core_stop_feed;
+
+        ret = dvb_dmx_init(&core->demux);
+        if (ret < 0)
+                goto err;
+        core->demux_initialized = true;
+
+        ret = ub320i_stream_runtime_init(&core->stream, intf,
+                                         ub320i_dvb_core_consume_ts, core);
+        if (ret)
+                goto err;
+        core->stream_initialized = true;
+
+        ret = ub320i_dvb_frontend_register(&core->frontend,
+                                           &core->adapter, transport);
+        if (ret)
+                goto err;
+
+        core->dmxdev.filternum = core->demux.filternum;
+        core->dmxdev.demux = &core->demux.dmx;
+        core->dmxdev.capabilities = 0;
+        ret = dvb_dmxdev_init(&core->dmxdev, &core->adapter);
+        if (ret < 0)
+                goto err;
+        core->dmxdev_initialized = true;
+
+        core->initialized = true;
+        return 0;
+
+err:
+        ub320i_dvb_core_cleanup(core);
+        mutex_destroy(&core->feed_lock);
+        memzero_explicit(core, sizeof(*core));
+        return ret;
+}
+
+/*
+ * Release DVB nodes before the stream runtime and demux storage. dmxdev
+ * teardown closes active feeds, allowing the injected stop_feed operation to
+ * stop the device before the host-side URBs/workqueue are destroyed.
+ */
+static inline void
+ub320i_dvb_core_unregister(struct ub320i_dvb_core *core)
+{
+        if (!core || !core->initialized)
+                return;
+
+        ub320i_dvb_core_cleanup(core);
+        mutex_destroy(&core->feed_lock);
+        memzero_explicit(core, sizeof(*core));
+}
+
+#endif /* __KERNEL__ */
+
+#endif /* UB320I_DVB_CORE_H */

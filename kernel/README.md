@@ -886,6 +886,29 @@ keep the transport context alive until `dvb_unregister_frontend()` and
 `dvb_frontend_detach()` have completed. DVB adapter/demux registration and
 feed start/stop integration remain outstanding.
 
+## DVB adapter and demux composition (not registered)
+
+`ub320i_dvb_core.h` composes the public DVB-core adapter, demux, dmxdev,
+frontend, and dormant stream runtime. The TS sink consumer forwards each
+validated 188-byte packet to `dvb_dmx_swfilter_packets()`. The demux exposes
+32 feeds and 32 filters, matching the Windows driver's confirmed maximum of
+32 PID-list entries.
+
+The demux's `start_feed` and `stop_feed` callbacks are injected by the
+caller. They are mandatory because the actual hardware feed lifecycle still
+needs to program the PID table, apply the bridge filter state, start the
+host-side reader in the recovered order, and issue the device-side stream
+commands. The helper serializes these callbacks but does not invent their
+hardware implementation.
+
+`ub320i_dvb_core_register()` is compile-checked but is not called from probe.
+It registers DVB nodes and initializes software state only; it does not send
+USB control requests or submit URBs. If eventually called, frontend tune/status
+operations and demux feed callbacks can cause hardware I/O, so the caller must
+complete and validate startup before registration. Teardown unregisters the
+frontend, closes demux feeds, destroys the stream runtime, releases the demux,
+and finally unregisters the adapter.
+
 ## MPEG-TS packet validation helper
 
 `ub320i_ts_packet.h` provides a kernel-compatible, side-effect-free parser for
