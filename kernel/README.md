@@ -468,16 +468,27 @@ handler. It does not issue any bridge request or change device state.
 ## Callback-driven PID snapshot recovery (analyzed; not implemented)
 
 The Windows callback/state branch at VA `0x17960` uses per-channel state
-`+0x3AC` and counters `+0x3BC`/`+0x3C0`. In state 2, after the counters
-change, it queries one byte through request `0x02` at encoded selector
-`0xEE`, register `0x32`; the helper checks mask `0x0A` but its semantic
-meaning is unknown. When the predicate is false and the channel is active,
-the callback stops the channel, releases the reader, resets the filter,
-restores the saved 65-byte image, and restarts the reader/channel path.
+`+0x3AC`, active marker `+0x3A8`, and counters `+0x3BC`/`+0x3C0`.
+State 1 returns a bounded buffered-data slice; state 2 compares the counters
+and, when they differ, calls helper `0x1AEDC`. If that helper returns true,
+the callback returns without reconfiguration. If false, state changes to 4.
+Other states also enter the common active-channel handling.
 
-This callback/state/counter recovery is not implemented. In particular,
-`0xEE:0x32` must not be described as a tuner-lock indication, and the saved
-snapshot remains per-channel runtime state rather than a fixed configuration.
+When the channel active marker is 1, common handling sends `0x07`, releases
+the reader, issues `0x09`, restores the saved 65-byte image through
+`0x15BD8` (three-byte chunks with zero-chunk elision), then calls
+`0x16268` to allocate a new reader and issue `0x06`. A successful restart
+clears active markers; cleanup/restart failure returns error code 5.
+
+Helper `0x1AEDC` returns false for a nonzero channel. For channel zero it
+reads one byte through request `0x02` at encoded address `0xEE`, register
+`0x32`. The wrapper retries up to 10 times, with 10 ms between failed
+attempts. It returns true only when the read succeeds and
+`(value & 0x0A) == 0x0A`. The bit predicate has no established meaning and
+must not be called tuner lock, signal strength or readiness.
+
+This callback/state/counter recovery is not implemented. The saved snapshot
+remains per-channel runtime state rather than a fixed configuration.
 
 ## Stream activation lifecycle coordinator (mock-tested; dormant)
 
