@@ -76,7 +76,7 @@ The packet transform itself is unusual: it preserves bytes 0–6 and processes t
 
 The property contract, application source of the PC key, and driver-side use of both halves are now statically traced. The second block is not a fixed authorization token; it is an AES input that changes the mixed seed, stream contexts, and dynamic `0x13` values.
 
-A random 16-byte per-device-session PC key is consequently a plausible Linux design, as long as the same value is used to derive both the `0x13` device parameters and the host packet contexts. This is not yet validated: no host-side crypto vectors have been added for the full chain and no hardware stream has been decoded with a replacement key. Keep `enable_startup=false` while GPIO roles and polarity remain unresolved. No additional Windows binaries or captures are needed for the current static-analysis stage.
+A random 16-byte per-device-session PC key is consequently a plausible Linux design, as long as the same value is used to derive both the `0x13` device parameters and the host packet contexts. The Linux runtime now has a CSPRNG-backed initializer that wipes the random input after deriving the session. This remains unvalidated against the physical device; no hardware stream has been decoded with a replacement key. Keep `enable_startup=false` while GPIO roles and polarity remain unresolved. No additional Windows binaries or captures are needed for the current static-analysis stage.
 
 ## Safety
 
