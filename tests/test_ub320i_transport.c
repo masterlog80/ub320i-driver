@@ -4,7 +4,7 @@
 #include <string.h>
 
 #include "../kernel/ub320i_transport.h"
-#include "../kernel/ub320i_crypto_transport.h"
+#include "../kernel/ub320i_startup.h"
 #include "../kernel/ub320i_tuner.h"
 #include "../kernel/ub320i_callback_predicate.h"
 
@@ -177,7 +177,7 @@ static void test_device_config_read(void)
         assert(mock.delay_count == 0);
 }
 
-static void test_crypto_parameter_programming(void)
+static void test_parameter_initialize_matches_capture(void)
 {
 	static const ub320i_crypto_u8 captured_mixed_seed[16] = {
 		0x61, 0x8d, 0x09, 0x01, 0x34, 0xba, 0xbe, 0x02,
@@ -190,19 +190,21 @@ static void test_crypto_parameter_programming(void)
 		0x7a06, 0x3116, 0x3b0e, 0x391e,
 		0x391e, 0x391e, 0x391e, 0x391e,
 	};
-	ub320i_crypto_u8 parameter_high[UB320I_CRYPTO_PARAMETER_COUNT];
+	ub320i_crypto_u8 high_bytes[UB320I_CRYPTO_PARAMETER_COUNT];
 	struct mock_transport mock = { 0 };
 	struct ub320i_transport_io io = mock_io(&mock);
 	unsigned int i;
 
 	for (i = 0; i < UB320I_CRYPTO_PARAMETER_COUNT; i++)
-		parameter_high[i] =
+		high_bytes[i] =
 			ub320i_crypto_parameter_high_byte(captured_mixed_seed[i]);
 
-	assert(ub320i_transport_program_crypto_parameters(&io,
-							   parameter_high) == 0);
+	assert(ub320i_transport_parameter_initialize(
+		       &io, high_bytes,
+		       high_bytes[UB320I_CRYPTO_PARAMETER_COUNT - 1u]) == 0);
 	assert(mock.request_count == 20);
-	assert(mock.delay_count == 0);
+	assert(mock.delay_count == 1);
+	assert(mock.delay_total_ms == 30);
 	for (i = 0; i < 20; i++) {
 		assert(mock.requests[i].request == UB320I_REQ_PARAMETER_WRITE);
 		assert(mock.requests[i].value == captured_values[i]);
@@ -210,26 +212,37 @@ static void test_crypto_parameter_programming(void)
 		assert(mock.requests[i].length == 1);
 	}
 
+	/* A transient status failure retries only that parameter. */
 	memset(&mock, 0, sizeof(mock));
 	io = mock_io(&mock);
 	mock.parameter_fail_at = 6;
-	assert(ub320i_transport_program_crypto_parameters(&io,
-							   parameter_high) ==
-	       -EIO);
-	assert(mock.request_count == 6);
+	assert(ub320i_transport_parameter_initialize(
+		       &io, high_bytes,
+		       high_bytes[UB320I_CRYPTO_PARAMETER_COUNT - 1u]) == 0);
+	assert(mock.request_count == 21);
+	assert(mock.requests[5].value == captured_values[5]);
+	assert(mock.requests[6].value == captured_values[5]);
+	assert(mock.requests[7].value == captured_values[6]);
+	assert(mock.delay_count == 2);
+	assert(mock.delay_total_ms == 40);
 
+	/* A permanently bad status stops after the configured retry budget. */
 	memset(&mock, 0, sizeof(mock));
 	io = mock_io(&mock);
-	mock.parameter_short_at = 6;
-	assert(ub320i_transport_program_crypto_parameters(&io,
-							   parameter_high) ==
+	mock.fail_all_status = 1;
+	assert(ub320i_transport_parameter_initialize(
+		       &io, high_bytes,
+		       high_bytes[UB320I_CRYPTO_PARAMETER_COUNT - 1u]) ==
 	       -EREMOTEIO);
-	assert(mock.request_count == 6);
+	assert(mock.request_count == UB320I_RETRY_MAX_ATTEMPTS);
+	assert(mock.delay_count == UB320I_RETRY_MAX_ATTEMPTS);
+	assert(mock.delay_total_ms ==
+	       30u + (UB320I_RETRY_MAX_ATTEMPTS - 1u) *
+	       UB320I_RETRY_DELAY_MS);
 
 	memset(&mock, 0, sizeof(mock));
 	io = mock_io(&mock);
-	assert(ub320i_transport_program_crypto_parameters(&io, NULL) ==
-	       -EINVAL);
+	assert(ub320i_transport_parameter_initialize(&io, NULL, 0) == -EINVAL);
 	assert(mock.request_count == 0);
 }
 
@@ -507,7 +520,7 @@ int main(void)
 	test_i2c_read_retries_short_response();
 	test_secondary_startup_reuses_tuner_init_sequence();
 	test_gpio_raw_readback();
-	test_crypto_parameter_programming();
+	test_parameter_initialize_matches_capture();
 	test_device_config_read();
 	test_i2c_retry_success_on_fifth_attempt();
 	test_i2c_retry_exhaustion();
