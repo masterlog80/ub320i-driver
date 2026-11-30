@@ -406,6 +406,85 @@ static void test_channel_index_bridge_write_encoding(void)
         assert(mock.request_count == 1);
 }
 
+
+static void test_bridge_block_chunking_and_zero_skip(void)
+{
+        struct mock_bridge mock = { .response_status = 0x01 };
+        struct ub320i_transport_io io = mock_io(&mock);
+        const ub320i_transport_u8 data[] = {
+                0x11, 0x22, 0x33, 0x00, 0x00, 0x00, 0x77
+        };
+
+        assert(ub320i_transport_bridge_write_block(
+                &io, 0, 0x10, data, sizeof(data), 1) == 0);
+        assert(mock.request_count == 2);
+
+        assert(mock.requests[0].request == UB320I_BRIDGE_REQ_WRITE);
+        assert(mock.requests[0].value == 0x1110);
+        assert(mock.requests[0].index == 0x3322);
+        assert(mock.requests[0].length == 4);
+
+        /* The all-zero middle chunk is skipped, but register offset advances. */
+        assert(mock.requests[1].request == UB320I_BRIDGE_REQ_WRITE);
+        assert(mock.requests[1].value == 0x7716);
+        assert(mock.requests[1].index == 0);
+        assert(mock.requests[1].length == 2);
+
+        assert(mock.registers[0x10] == 0x11);
+        assert(mock.registers[0x11] == 0x22);
+        assert(mock.registers[0x12] == 0x33);
+        assert(mock.registers[0x13] == 0);
+        assert(mock.registers[0x14] == 0);
+        assert(mock.registers[0x15] == 0);
+        assert(mock.registers[0x16] == 0x77);
+}
+
+static void test_bridge_block_without_zero_skip(void)
+{
+        struct mock_bridge mock = { .response_status = 0x01 };
+        struct ub320i_transport_io io = mock_io(&mock);
+        const ub320i_transport_u8 data[] = {
+                0x11, 0x22, 0x33, 0x00, 0x00, 0x00, 0x77
+        };
+
+        assert(ub320i_transport_bridge_write_block(
+                &io, 0, 0x10, data, sizeof(data), 0) == 0);
+        assert(mock.request_count == 3);
+        assert(mock.requests[0].value == 0x1110);
+        assert(mock.requests[0].index == 0x3322);
+        assert(mock.requests[0].length == 4);
+        assert(mock.requests[1].value == 0x0013);
+        assert(mock.requests[1].index == 0);
+        assert(mock.requests[1].length == 4);
+        assert(mock.requests[2].value == 0x7716);
+        assert(mock.requests[2].index == 0);
+        assert(mock.requests[2].length == 2);
+}
+
+static void test_bridge_block_failure_aborts_and_validates_range(void)
+{
+        struct mock_bridge mock = {
+                .response_status = 0x01,
+                .fail_write = 1,
+        };
+        struct ub320i_transport_io io = mock_io(&mock);
+        const ub320i_transport_u8 data[] = { 0x01, 0x02, 0x03, 0x04 };
+
+        assert(ub320i_transport_bridge_write_block(
+                &io, 0, 0x20, data, sizeof(data), 0) == -EREMOTEIO);
+        assert(mock.request_count == 1);
+
+        memset(&mock, 0, sizeof(mock));
+        io = mock_io(&mock);
+        assert(ub320i_transport_bridge_write_block(
+                &io, 0, 0x7f, data, 2, 0) == -EINVAL);
+        assert(ub320i_transport_bridge_write_block(
+                &io, 2, 0, data, 1, 0) == -EINVAL);
+        assert(ub320i_transport_bridge_write_block(
+                &io, 0, 0, NULL, 1, 0) == -EINVAL);
+        assert(mock.request_count == 0);
+}
+
 static void test_program_pid_filter_table(void)
 {
         struct mock_bridge mock = { .response_status = 0x01 };
@@ -538,6 +617,9 @@ int main(void)
         test_captured_filter_preparation_order();
         test_filter_preparation_stops_on_first_error();
         test_channel_index_bridge_write_encoding();
+        test_bridge_block_chunking_and_zero_skip();
+        test_bridge_block_without_zero_skip();
+        test_bridge_block_failure_aborts_and_validates_range();
         test_program_pid_filter_table();
         test_pid_filter_table_validation_and_failure();
 
