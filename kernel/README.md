@@ -395,13 +395,15 @@ three bytes, advances the register selector by each actual chunk length, and
 optionally skips an individual chunk only when every byte in that chunk is
 zero. It stops on the first failed control transaction without adding retries.
 
-The helper is suitable for the 65-byte channel snapshot (`0x00..0x40`)
-captured by the separate single-PID reconfiguration path. Tests check chunk
+The paired helper `ub320i_transport_read_pid_filter_snapshot()` reads the
+65-byte channel image (`0x00..0x40`) in one status-prefixed request-`0x04`
+transaction. Tests check the read length, payload copying, channel-one
+selector encoding, failure handling, and bounds. The writer tests check chunk
 packing, register advancement across skipped zero chunks, the non-skipping
 mode, range validation, and fail-fast behavior.
 
-**It remains an offline transport primitive.** No saved per-device table is
-available in the Linux driver, and this helper is not called from probe,
+**Both remain offline transport primitives.** No per-channel snapshot is
+owned by the Linux device state, and neither helper is called from probe,
 startup, PID-list programming, or stream setup.
 
 ## 32-entry PID filter-table writer (mock-tested; dormant)
