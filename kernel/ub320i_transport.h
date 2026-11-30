@@ -151,4 +151,88 @@ ub320i_transport_i2c_write_gated(const struct ub320i_transport_io *io,
 	return write_ret ? write_ret : close_ret;
 }
 
+
+/*
+ * One invocation of the reconstructed secondary startup helper at VA
+ * 0x1A6C4 for device index zero.
+ *
+ * The first group writes 19 registers directly to encoded address byte 0xEE.
+ * The second group writes eight registers to encoded address byte 0xC0 through
+ * the observed 0xEE:0x02 gate sequence.
+ *
+ * The KWorld main routine invokes this helper from more than one call site.
+ * This function represents exactly one invocation; it deliberately does not
+ * include the surrounding GPIO/capability flow or decide how many times the
+ * caller should invoke it.
+ */
+static inline int
+ub320i_transport_secondary_startup_helper(
+		const struct ub320i_transport_io *io)
+{
+	static const struct {
+		ub320i_transport_u8 reg;
+		ub320i_transport_u8 value;
+	} ee_init[] = {
+		{ 0x01, 0x01 },
+		{ 0x05, 0x01 },
+		{ 0x06, 0x70 },
+		{ 0x4d, 0x08 },
+		{ 0xa1, 0x40 },
+		{ 0xa5, 0x4c },
+		{ 0xac, 0x01 },
+		{ 0xad, 0x00 },
+		{ 0xae, 0x43 },
+		{ 0xaf, 0x03 },
+		{ 0xb9, 0xd9 },
+		{ 0xbd, 0xe9 },
+		{ 0xc0, 0x1c },
+		{ 0xc4, 0x20 },
+		{ 0xc5, 0x03 },
+		{ 0x08, 0x29 },
+		{ 0x09, 0x11 },
+		{ 0x01, 0x02 },
+		{ 0x15, 0x00 },
+	};
+	static const struct {
+		ub320i_transport_u8 reg;
+		ub320i_transport_u8 value;
+	} c0_init[] = {
+		{ 0x00, 0x10 },
+		{ 0x01, 0xf1 },
+		{ 0x02, 0xd8 },
+		{ 0x03, 0x9d },
+		{ 0x04, 0x09 },
+		{ 0x05, 0x70 },
+		{ 0x06, 0x67 },
+		{ 0x07, 0xa0 },
+	};
+	unsigned int i;
+	int ret;
+
+	if (!io || !io->control_in)
+		return -EINVAL;
+
+	for (i = 0; i < sizeof(ee_init) / sizeof(ee_init[0]); i++) {
+		ret = ub320i_transport_i2c_write(io, UB320I_REQ_I2C_WRITE,
+						 0xee, ee_init[i].reg,
+						 &ee_init[i].value, 1);
+		if (ret)
+			return ret;
+
+		/* The Windows helper sleeps after the first and eighteenth writes. */
+		if ((i == 0 || i == 17) && io->delay_ms)
+			io->delay_ms(io->context, 10);
+	}
+
+	for (i = 0; i < sizeof(c0_init) / sizeof(c0_init[0]); i++) {
+		ret = ub320i_transport_i2c_write_gated(io, 0xc0,
+						       c0_init[i].reg,
+						       &c0_init[i].value, 1);
+		if (ret)
+			return ret;
+	}
+
+	return 0;
+}
+
 #endif /* UB320I_TRANSPORT_H */
