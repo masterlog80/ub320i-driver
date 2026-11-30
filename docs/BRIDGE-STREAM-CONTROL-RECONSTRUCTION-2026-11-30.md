@@ -152,7 +152,7 @@ This property path:
 
 The callback/state routine at VA `0x17960` uses per-channel state
 `+0x3AC`, active marker `+0x3A8`, and counters `+0x3BC`/`+0x3C0`.
-State 1 copies a bounded slice from extension `+0x40A`, then overlays caller-buffer offsets `+1..+4` from extension bytes `+0x40C`, `+0x40B`, `+0x40E`, `+0x40D` in that order; the count is returned through a separate length pointer. This exact layout is modeled in the host-tested decision result, without implementing the actual copy. It then enters common
+State 1 copies a bounded slice from extension `+0x40A`, then overlays caller-buffer offsets `+1..+4` from extension bytes `+0x40C`, `+0x40B`, `+0x40E`, `+0x40D` in that order; the count is returned through a separate length pointer. This exact layout is modeled in the host-tested decision result and a separate bounds-checked copy helper. The copy helper has no live callback caller. It then enters common
 active-channel handling. State 2 compares the counters; when they differ it
 updates the stored counter and invokes helper `0x1AEDC`. A true result returns
 state 2 with no data; a false result changes state to 4 and enters common
