@@ -373,40 +373,39 @@ The expected log line is
 The module exits initialization with an error if any AES, seed or record
 vector fails.
 
-## Ephemeral type-0x11 crypto session (used by dormant stream runtime)
+## Explicit type-0x11 crypto-session inputs
 
-`ub320i_crypto_session.h` contains a private kernel helper for deriving the
-captured type-0x11 mode-0 packet context and the matching dynamic
-`0x13` parameter values. It uses the documented default AP-key branch,
-the captured warm-device information block, and a fresh 16-byte value from
-the kernel CSPRNG as a per-session PC-key substitute. The temporary random
-input is wiped immediately after derivation. The retained session state
-contains only the AES schedule and the 16 dynamic parameter high bytes;
-there are no logs, sysfs/debugfs attributes, persistent files, or userspace
-interfaces for the key material. On 2026-11-30, the expanded KAT built and
-ran successfully on the target Ubuntu 24.04 VM with kernel
-`6.8.0-151-generic`; it reported the session/framer/sync/188-byte transform
-PASS result. This is target-kernel CPU-only validation, not hardware
-acceptance or live decryption.
+`ub320i_crypto_session.h` contains the private derivation helper for the
+type-0x11 mode-0 packet context and matching dynamic `0x13` parameter values.
+The derivation accepts the AP key, PC/session-key input, and device-information
+block explicitly. The convenience path that fabricated a device-information
+block from zero bytes plus USB VID/PID, and the path that silently substituted
+a random PC/session key, have been removed.
 
-The helper rejects device IDs other than the captured warm UB320-i ID
-`1b80:b320`. Its deterministic derivation entry point supports the CPU-only
-known-answer test. The expanded `ub320i_crypto_kat.ko` now checks the
-captured device-information layout, an independently calculated synthetic
-seed/parameter vector, derived AES block output, and a smoke test of the
-CSPRNG initializer. The KAT never prints or retains the generated random
-value and requires no tuner to be attached.
+The Windows disassembly identifies the device-information block as three
+device-extension fields (8 bytes at `+0x611`, 2 bytes at `+0x5E3`, and 2
+bytes at `+0x5E5`) followed by `EF 00 EE FB`. The exact runtime values of
+those fields have not yet been recovered for Linux. The helper
+`ub320i_crypto_session_derive_from_extension()` therefore requires all three
+fields from its caller and builds the 16-byte block using the shared
+`ub320i_crypto_build_device_info_key()` routine. It does not infer them from
+USB descriptors or default them to zero.
 
-The dormant `ub320i_stream_runtime_init()` composes this session with
-the framer, AES pipeline and TS sink, but no probe/startup/stream path calls
-that runtime initializer. It does not send the `0x13` writes, start endpoint
-`0x81`, or decrypt live bulk records. The default AP key is based on the supplied
-`NsDEV.INI` value `DisableEncryption=0`; because the Windows application
-uses a relative INI path, the effective working-directory resolution remains
-a caveat. Although the CPU-only KAT now passes on the target kernel, a random
-Linux session value remains a static-code-flow-based design proposal, not a
-hardware-validated equivalent of the Windows viewer key.
-Keep `enable_startup=false` and the URB reader dormant.
+The PC/session input used by Windows is derived from host-specific Windows
+identifiers. A random Linux substitute remains a hypothesis, not a validated
+equivalent. The session API now requires the caller to provide that input
+explicitly; it does not generate or retain a replacement. The CPU-only KAT
+uses deterministic synthetic values solely to test AES/seed/parameter math.
+Those vectors are not captured device values and do not establish that the
+physical tuner will accept the resulting parameters or that decrypted output
+is MPEG-TS.
+
+The dormant `ub320i_stream_runtime_init()` now requires the AP key,
+PC/session input, and all three device-extension fields as explicit arguments.
+It still does not send the `0x13` writes, start endpoint `0x81`, or decrypt
+live bulk records. No probe/startup/stream path calls that runtime initializer.
+Keep `enable_startup=false` and the URB reader dormant until the missing
+session inputs and device-side behavior are validated.
 
 ## Session-derived `0x13` transport bridge (mock-tested; not connected to probe)
 
