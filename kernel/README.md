@@ -993,11 +993,14 @@ mixed-seed bytes. Windows then sends four additional copies of the final
 parameter word (captured value `0x391E` for this session). All 20 captured
 responses are one byte, `0x01`.
 
-`ub320i_crypto_transport.h` implements this exact 16+4 sequence, checks the
-one-byte success response, and aborts on the first transport, short-response,
-or status error. It adds no retry or artificial delay; each synchronous
-control transfer completes before the next request. Host tests compare all
-20 setup values with the capture and exercise mid-sequence failures.
+`ub320i_transport_parameter_initialize()` implements this exact 16+4
+sequence. The Windows call site applies an initial 30 ms delay; each
+parameter transfer is then synchronous, expects one-byte status `0x01`,
+and retries up to 10 times with 10 ms between failed attempts. The
+kernel-only `ub320i_crypto_session_initialize_parameters()` wrapper copies
+the derived high bytes to a temporary buffer, invokes this transport helper,
+and wipes the temporary bytes. Host tests compare all 20 setup values with
+the capture and exercise retry exhaustion.
 
 The runtime exposes an explicit wrapper for this operation, but neither the
 wrapper nor the transport helper is called by probe/startup. These requests
