@@ -44,9 +44,9 @@ test: all
 	./test_ub320i_stream
 	./test_ub320i_bulk_framer
 	./test_ub320i_bridge
-	./test_ub320i_tuner test_ub320i_stream_queue
+	./test_ub320i_tuner
 	./test_ub320i_stream_queue
 	$(PYTHON) test_ub320i_bulk_capture.py
 
 clean:
-	rm -f test_ub320i_protocol test_ub320i_transport test_ub320i_startup test_ub320i_crypto test_ub320i_stream test_ub320i_bulk_framer test_ub320i_bulk_framer_capture test_ub320i_bridge test_ub320i_tuner
+	rm -f test_ub320i_protocol test_ub320i_transport test_ub320i_startup test_ub320i_crypto test_ub320i_stream test_ub320i_bulk_framer test_ub320i_bulk_framer_capture test_ub320i_bridge test_ub320i_tuner test_ub320i_stream_queue
