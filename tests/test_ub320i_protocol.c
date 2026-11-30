@@ -37,6 +37,38 @@ static void test_register_id_read(void)
 	expect_request(&request, expected);
 }
 
+static void test_capability_i2c_read_request(void)
+{
+	struct ub320i_control_request request;
+	const ub320i_u8 expected[] = {
+		0xc0, 0x02, 0x5a, 0x09, 0x00, 0x00, 0x02, 0x00
+	};
+
+	ub320i_build_i2c_read_request(&request, 0x5a, 0x09, 0, 1);
+	expect_request(&request, expected);
+}
+
+static void test_parameter_write_request(void)
+{
+	struct ub320i_control_request request;
+	const ub320i_u8 expected[] = {
+		0xc0, 0x13, 0x00, 0x86, 0x00, 0x00, 0x01, 0x00
+	};
+
+	ub320i_build_parameter_write_request(&request, 0x8600);
+	expect_request(&request, expected);
+}
+
+static void test_i2c_read_status_prefix(void)
+{
+	const ub320i_u8 good[] = { 0x01, 0x11 };
+	const ub320i_u8 mismatch[] = { 0x00, 0x11 };
+
+	assert(ub320i_i2c_read_response_ok(good, sizeof(good), 1));
+	assert(!ub320i_i2c_read_response_ok(mismatch, sizeof(mismatch), 1));
+	assert(!ub320i_i2c_read_response_ok(good, 1, 1));
+}
+
 static void test_single_byte_i2c_write(void)
 {
 	struct ub320i_control_request request;
@@ -106,6 +138,9 @@ int main(void)
 {
 	test_gpio_encoding();
 	test_register_id_read();
+	test_capability_i2c_read_request();
+	test_parameter_write_request();
+	test_i2c_read_status_prefix();
 	test_single_byte_i2c_write();
 	test_two_byte_i2c_write_low_byte_first();
 	test_gate_open_no_stop_request();

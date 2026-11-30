@@ -1,8 +1,10 @@
 # UB320-i kernel bring-up: firmware loader
 
-This directory contains the first native Linux kernel component for the KWorld
+This directory contains the early native Linux kernel component for the KWorld
 UB320-i (AsicEN ASV5211). It performs the verified cold-boot firmware upload
-and a single read-only register-2 identification on the warm device. It is
+and a read-only register-2 identification on the warm device. A reconstructed
+GPIO/capability/secondary-helper startup segment is available only through the
+explicit, disabled-by-default `enable_startup` module parameter. It is
 **not yet a complete DVB driver** and does not register a DVB adapter or frontend.
 
 ## Scope
@@ -10,9 +12,11 @@ and a single read-only register-2 identification on the warm device. It is
 The module matches the cold bootloader USB ID `1738:5211` and the warm
 firmware-loaded ID `1b80:b320`. On the cold device it requests `ub320i.fw`
 through the Linux firmware loader and sends the four confirmed vendor
-control-OUT transfers. On the warm device it performs one read-only register-2
+control-OUT transfers. On the warm device, the default behavior is one read-only register-2
 identification request (`bRequest=0x17`, vendor IN, `wValue=0x0002`,
-`wIndex=0`, `wLength=3`) and logs the status byte and two returned ID bytes.
+`wIndex=0`, `wLength=3`) with the status byte and two returned ID bytes logged.
+The separate `enable_startup=1` module parameter opts into the reconstructed
+GPIO/capability/secondary-helper segment after successful identification.
 
 | Request | Firmware offset (`wValue`) | Length | `wIndex` |
 |---|---:|---:|---:|
@@ -25,22 +29,23 @@ The image must be exactly 16 KiB. Only 10 KiB are sent; the non-contiguous
 offsets are intentional and match the vendor loader and the successful
 2026-11-29 capture. Each transfer is checked for a complete byte count.
 
-The warm probe sends only the captured read-only `0x17` register-2 request.
-The source also contains dormant, mockable GPIO/I2C transport functions and
-one implementation of the secondary startup helper at VA `0x1A6C4`. These are
-not called from `.probe`. It does not execute GPIO writes, `0x13` initialization
-operations, tuner/I2C writes, bridge/pipe commands, tune channels, read bulk
-endpoints, decrypt packets, or register DVB devices. It recognizes the observed device-type
-responses `11 52` and `16 52`; any other two-byte response is rejected.
+By default, the warm probe sends only the captured read-only `0x17`
+register-2 request. It recognizes the observed device-type responses `11 52`
+and `16 52`; any other two-byte response is rejected. GPIO/I2C startup
+operations run only when the module is loaded with `enable_startup=1`.
+The default is `false`, and the module parameter is read-only after load.
+The opt-in path is still mock-only; it has not been tested against physical
+hardware. The module does not yet issue bridge/pipe initialization, tuning
+requests, bulk reads, packet decryption or DVB registration.
 
 ## Protocol request builders and host tests
 
 The shared pure builder in `ub320i_protocol.h` describes vendor-IN setup
-fields without performing USB I/O. The active chip-ID probe uses its
-`0x17` register-read builder. The dormant transport helpers call the shared
-builders for the captured `0x08` GPIO masked-update shape and reconstructed
-`0x03` / `0x14` I2C-write-shaped requests. None of the operational helpers is
-called by USB `.probe`.
+fields without performing USB I/O. The active chip-ID probe uses its `0x17` register-read builder. The
+`enable_startup=1` path additionally uses the shared builders for the captured
+`0x02` capability read, `0x08` GPIO masked update, and reconstructed `0x03`
+/ `0x14` I2C-write-shaped requests. With the default parameter value, none of
+those operational requests is sent.
 
 Run the host-side serialization tests from the repository root:
 
@@ -54,7 +59,7 @@ status-prefixed I2C responses, the retry limit, and the open/write/close
 sequence (including gate closure after a target-write failure). They do not
 open USB devices or send commands.
 
-## Dormant operational transport helpers
+## Operational transport helpers
 
 The module now also contains an injected-I/O transport layer for the captured
 GPIO and I2C request families. Its USB adapter uses a kmalloc-backed bounce
@@ -69,32 +74,52 @@ buffer for every control-IN response; the mock layer can run without USB.
   then `0x03` gate-close. Once gate-open succeeds it attempts gate-close even
   when the target write fails.
 
-These functions are deliberately not called from USB `.probe`. The warm
-probe remains read-only, and there is no automatic GPIO startup, tuner
-initialization, tuning, bulk streaming or DVB registration. This change
-provides mockable primitives only; the full startup ordering remains a separate
-implementation stage. Run the host test target before using these helpers in a
-hardware bring-up.
+The warm probe remains read-only unless `enable_startup=1` was supplied when
+the module was loaded. The transport layer is mockable, but no tuner lock,
+streaming or DVB functionality is implemented.
 
-## Secondary startup helper (dormant)
+## Captured startup state machine (opt-in)
 
-`ub320i_transport_secondary_startup_helper()` represents one invocation of
-the Windows helper at VA `0x1A6C4` for device index zero. It writes the 19
-captured register/value pairs to encoded address byte `0xEE`, with the
-recovered 10 ms waits after writes 1 and 18, then issues the eight captured
-register/value pairs to encoded address byte `0xC0` using the gate-wrapped
-transport. A failed operation aborts the current group; it does not replay the
-whole sequence.
+`ub320i_transport_run_startup()` models the known index-zero portion of
+the main Windows initialization routine at VA `0x164DC`:
 
-The helper is exposed through a dormant kernel adapter but is not called from
-probe and is not enabled by a module parameter. The main Windows startup path
-has multiple call sites around GPIO/capability phases; the exact mapping of
-those call sites to the duplicated capture sequence is still being reconciled.
-The captured `0x02 / wValue=0x095A` capability check is also not a successful
-initialization command: it returned `00 11` on all ten attempts in each of two
-observed clusters, while the Windows helper expects leading status `01`.
-That result selects the type-`0x11` AES packet path. Do not treat it as a
-fatal USB transport error or as proof of tuner readiness.
+1. Run GPIO mode-nonzero (`0x0C00`, 80 ms, `0xF4F4`, 100 ms).
+2. For type `0x11`, run `0x10FF/0x1000/0x10FF`, with 50 ms after each update.
+   Type `0x16` skips this pulse group.
+3. Run the ten-attempt `0x02 / wValue=0x095A` capability check. A response
+   with leading status byte `0x00` is a protocol-level unsupported result,
+   not a USB transfer failure. It is recorded in the report and does not abort
+   startup.
+4. Invoke the secondary helper at VA `0x1A6C4` once. If it succeeds, skip
+   recovery and continue to the later Windows initialization path.
+5. If it fails, run `0x0400` / 30 ms / `0xF000`, GPIO `0x0808`, wait
+   200 ms, run mode-nonzero again, and invoke the secondary helper a second
+   time.
+6. If the second invocation also fails, run mode zero again. The final
+   `0x0808` / 1-second operation is conditional on Windows state bits
+   `0x02` and `0x10`; the Linux caller currently passes zero because no
+   verified Linux source for that Windows extension byte exists.
+
+The capture shows three helper invocations across two top-level initialization
+runs: one aborts on its first operation after ten unsuccessful attempts; the
+recovery call in that run succeeds on attempt five; the next top-level run
+succeeds on attempt ten. The two complete runs each write all 19 `0xEE`
+registers and all eight gated `0xC0` registers. Every operation uses up to ten
+attempts with 10 ms intervals; a failed operation aborts its current group
+rather than replaying the whole group.
+
+The later `0x13` parameter initialization is exposed separately as
+`ub320i_transport_parameter_initialize()`. It requires the 16 per-device
+high bytes and repeated high byte as caller inputs. The capture's values are
+used only as host-test fixtures; they are not embedded as device constants
+because the Windows driver generates them dynamically. This function is not
+called by the main startup routine or USB probe yet.
+
+To keep the GPIO operations disabled, use the normal module load with no
+parameter. The optional parameter `enable_startup=1` executes the captured
+startup segment on the warm device and is intended only for a later deliberate
+hardware bring-up after physical GPIO/polarity review. **Do not enable it for
+the current build/test checkpoint.**
 
 Run the expanded host suite with:
 
@@ -102,8 +127,10 @@ Run the expanded host suite with:
 make -C tests clean test
 ```
 
-It includes exact startup-helper ordering and early-abort tests. This remains
-mock-only validation; no hardware test has been performed with the helper.
+It covers protocol setup serialization, transport retries and gate handling,
+the exact startup call branches, the capture-observed retry outcomes, and the
+dynamic `0x13` request vector. This remains mock-only validation; no hardware
+test has been performed with the opt-in startup sequence.
 
 ## Build
 
@@ -115,12 +142,14 @@ sudo apt install build-essential linux-headers-$(uname -r)
 make
 ```
 
-The request-builder and operational-transport revisions passed clean `W=1`
-out-of-tree builds against the Ubuntu 24.04.5 target kernel
-`6.8.0-151-generic`. Their `vermagic` matches the running kernel exactly.
-The protocol and transport host tests pass with
-`-std=c11 -Wall -Wextra -Werror -pedantic`. The newly added secondary-startup
-helper test is pending validation on the target VM. GCC emitted only
+The request-builder, operational-transport and secondary-helper revisions
+passed clean `W=1` out-of-tree builds against the Ubuntu 24.04.5 target kernel
+`6.8.0-151-generic`; their `vermagic` matched the running kernel. The three
+host test targets also passed on that earlier revision. This complete
+state-machine revision expands the protocol and startup tests to cover the
+capability read, both main-flow branches, retry chronology and dynamic
+parameter vector. Its new test/build results are pending validation on the
+target VM. GCC emitted only
 a compiler executable-name warning (`gcc-13` versus
 `x86_64-linux-gnu-gcc-13`; both report GCC 13.3.0). BTF generation was
 skipped because `vmlinux` is unavailable; this did not fail the module
@@ -179,12 +208,14 @@ ready to perform this test.
 5. Check the kernel log for the read-only register-2 response. For the
    captured UB320-i, the expected data bytes are `11 52` (preceded by status
    byte `01`). The driver also recognizes the documented alternate `16 52`
-   device type. No GPIO or tuner initialization is performed.
+   device type. With the default parameter value, no GPIO or tuner
+   initialization is performed.
 
 Do not run this test unless you are ready to upload firmware to the tuner.
 If a transfer fails part-way through, unplug/replug or power-cycle the tuner
 before retrying. This module does not attempt an undocumented recovery/reset
-command.
+command. Do not add `enable_startup=1` for this test; the startup path is a
+separate hardware operation and is not part of firmware-loader validation.
 
 For Proxmox USB passthrough, prefer the physical USB port rather than the
 vendor/product ID: the tuner changes from `1738:5211` to `1b80:b320` after the
@@ -193,18 +224,19 @@ matches your own host's USB topology.
 
 ## Next implementation stages
 
-1. Reconcile the main Windows startup call sites with both capability-probe
-   clusters and the two captured helper invocations; keep the helper dormant
-   until that ordering is fully represented and reviewed.
-2. Add the surrounding GPIO and capability-probe state machine behind an
-   explicit, disabled-by-default bring-up gate. Do not run it from probe
-   automatically.
-3. Validate the startup path and then the channel programming / tuner lock
-   sequence on hardware; encoded bytes `0xEE` and `0xC0` remain unnamed until
-   their physical devices are identified.
-4. Reconstruct and test the packet transform against the existing capture.
-5. Add the DVB-USB v2 adapter/frontend and bulk stream integration only after
-   the demodulator and packet path are validated.
+1. Validate this complete-state-machine revision with the host tests and a
+   `W=1` build against the target Ubuntu kernel. Keep `enable_startup` false.
+2. Before any hardware run, review GPIO pin mapping/electrical polarity and
+   prepare a controlled bring-up plan. Encoded bytes `0xEE` and `0xC0`
+   remain unnamed pending board-level evidence.
+3. Reconstruct the source of the dynamic `0x13` high-byte array; do not
+   substitute the values from one capture.
+4. Reconstruct bridge/pipe initialization, channel-filter programming and
+   tuner-lock checks using the captured call paths rather than assumptions.
+5. Reproduce the type-`0x11` AES context without exposing Windows identifiers.
+   The property-ID-9 runtime inputs and Linux provisioning strategy remain open.
+6. Validate the decrypted transport stream, then add DVB-USB v2 frontend and
+   bulk-stream integration.
 
 The current Linux host inventory established that Ubuntu 24.04.5 has DVB core,
 DVB-USB and DVB-USB v2 modules available. The eventual adapter can use the

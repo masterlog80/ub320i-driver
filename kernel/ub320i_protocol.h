@@ -21,7 +21,9 @@ typedef uint16_t ub320i_u16;
 
 #define UB320I_USB_VENDOR_IN_DEVICE  0xc0u
 
+#define UB320I_REQ_I2C_READ           0x02u
 #define UB320I_REQ_REGISTER_READ      0x17u
+#define UB320I_REQ_PARAMETER_WRITE    0x13u
 #define UB320I_REQ_I2C_WRITE          0x03u
 #define UB320I_REQ_GPIO_UPDATE        0x08u
 #define UB320I_REQ_I2C_WRITE_NO_STOP  0x14u
@@ -130,6 +132,42 @@ ub320i_build_i2c_write_no_stop_request(
 					      UB320I_REQ_I2C_WRITE_NO_STOP,
 					      address_byte, reg, data,
 					      data_length);
+}
+
+/*
+ * I2C-shaped vendor-IN read. The encoded address byte is the low wValue byte,
+ * register is the high byte, and the response begins with a status byte.
+ */
+static inline void
+ub320i_build_i2c_read_request(struct ub320i_control_request *request,
+			      ub320i_u8 address_byte, ub320i_u8 reg,
+			      ub320i_u16 index, ub320i_u8 data_length)
+{
+	ub320i_build_request(request, UB320I_REQ_I2C_READ,
+			     ((ub320i_u16)reg << 8) | address_byte,
+			     index, (ub320i_u16)data_length + 1u);
+}
+
+/* The 0x13 initialization request carries its parameter in wValue. */
+static inline void
+ub320i_build_parameter_write_request(struct ub320i_control_request *request,
+				     ub320i_u16 parameter)
+{
+	ub320i_build_request(request, UB320I_REQ_PARAMETER_WRITE,
+			     parameter, 0, 1);
+}
+
+/* I2C reads require a complete leading status byte of 0x01. */
+static inline int
+ub320i_i2c_read_response_ok(const ub320i_u8 *response,
+			    ub320i_u16 response_length,
+			    ub320i_u8 requested_data_length)
+{
+	if (!response || requested_data_length == 0 ||
+	    response_length != (ub320i_u16)requested_data_length + 1u)
+		return 0;
+
+	return response[0] == UB320I_I2C_STATUS_OK;
 }
 
 /* Unlike I2C helpers, the 0x08 GPIO reply is raw readback, not status=1. */
