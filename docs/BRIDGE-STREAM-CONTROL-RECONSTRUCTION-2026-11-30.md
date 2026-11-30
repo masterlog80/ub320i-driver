@@ -172,7 +172,7 @@ attempts. It returns true only if the read succeeds and
 evidence of tuner lock or reception. This callback/recovery path is separate
 from the normal main initialization order and the single-PID property handler.
 
-The pure branch-decision helper `ub320i_callback_recovery.h` now models the state-1, state-2 counter/predicate, state-4, and active-marker decisions. It is host-tested and has no USB or reader-lifecycle callbacks; the actual recovery executor remains unimplemented.
+The pure branch-decision helper `ub320i_callback_recovery.h` models the state-1, state-2 counter/predicate, state-4, and active-marker decisions. `ub320i_callback_executor.h` models the subsequent stop/release/reset/restore/reallocate/restart sequence using injected synchronous callbacks. Both are host-tested and have no USB or URB implementation or production caller. The executor uses conservative fail-stop handling for ambiguous error edges.
 
 This path's ordering differs from the successful main initialization path:
 the single-PID property handler sets TS-input and run bits together before
