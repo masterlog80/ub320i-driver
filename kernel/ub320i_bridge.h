@@ -32,7 +32,7 @@
 #define UB320I_FILTER_CONTROL_INPUT_MASK 0x03u
 #define UB320I_FILTER_CONTROL_RESET_BIT 0x04u
 #define UB320I_FILTER_CONTROL_RUN_BIT   0x08u
-#define UB320I_FILTER_CONTROL_KNOWN_MASK 0x0fu
+#define UB320I_FILTER_CONTROL_UPDATE_MASK 0x0bu
 
 /*
  * Request 0x04 reads bridge registers. The returned control-IN buffer starts
@@ -243,7 +243,7 @@ ub320i_transport_filter_update_control(
         int ret;
 
         if (!io || !io->control_in ||
-            (mask & (ub320i_transport_u8)~UB320I_FILTER_CONTROL_KNOWN_MASK) ||
+            (mask & (ub320i_transport_u8)~UB320I_FILTER_CONTROL_UPDATE_MASK) ||
             (value & (ub320i_transport_u8)~mask))
                 return -EINVAL;
 
