@@ -28,6 +28,44 @@ enum ub320i_callback_action {
         UB320I_CALLBACK_RESTART_CHANNEL,
 };
 
+/*
+ * State-1 buffered result length from per-channel bytes +0x40B/+0x40C.
+ * The high byte contributes only its low nibble. The vendor adds three
+ * framing/metadata bytes, then caps the result at 0xB7 and the caller's
+ * requested length. This computes a length only; it does not copy data.
+ */
+#define UB320I_CALLBACK_BUFFERED_RESULT_MAX 0x00b7u
+static inline ub320i_callback_u32
+ub320i_callback_buffered_result_length(ub320i_callback_u8 length_high,
+                                       ub320i_callback_u8 length_low,
+                                       ub320i_callback_u32 requested_length)
+{
+        ub320i_callback_u32 length =
+                (((ub320i_callback_u32)length_high & 0x0fu) << 8) |
+                (ub320i_callback_u32)length_low;
+
+        length += 3u;
+        if (length > UB320I_CALLBACK_BUFFERED_RESULT_MAX)
+                length = UB320I_CALLBACK_BUFFERED_RESULT_MAX;
+        if (length > requested_length)
+                length = requested_length;
+        return length;
+}
+
+/*
+ * Helper VA 0x1AEDC returns true only when its one-byte request-0x02 read
+ * succeeds and both masked bits are set. The bit meanings are unknown.
+ */
+#define UB320I_CALLBACK_PREDICATE_MASK 0x0au
+static inline ub320i_callback_u8
+ub320i_callback_predicate_from_read(int read_succeeded,
+                                     ub320i_callback_u8 raw_value)
+{
+        return read_succeeded &&
+               (raw_value & UB320I_CALLBACK_PREDICATE_MASK) ==
+               UB320I_CALLBACK_PREDICATE_MASK;
+}
+
 struct ub320i_callback_recovery_input {
         ub320i_callback_u8 state;
         ub320i_callback_u8 active_marker;
