@@ -1,0 +1,199 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef UB320I_DVB_FRONTEND_H
+#define UB320I_DVB_FRONTEND_H
+
+/*
+ * Public DVB-core frontend integration for the single-channel UB320-i.
+ *
+ * Registration is intentionally not called from USB probe. The caller must
+ * first complete the device-specific startup sequence and provide a live
+ * transport context. Tuning/status callbacks issue USB control transfers only
+ * when userspace asks the DVB frontend to tune or query status.
+ */
+#ifdef __KERNEL__
+#include <linux/errno.h>
+#include <linux/string.h>
+#include <linux/types.h>
+#include <media/dvb_frontend.h>
+#include <media/dvbdev.h>
+
+#include "ub320i_frontend_status.h"
+#include "ub320i_tuner.h"
+
+struct ub320i_dvb_frontend {
+        struct dvb_frontend frontend;
+        struct ub320i_transport_io transport;
+        bool registered;
+};
+
+static inline struct ub320i_dvb_frontend *
+ub320i_dvb_frontend_from_fe(struct dvb_frontend *fe)
+{
+        return fe ? fe->demodulator_priv : NULL;
+}
+
+static inline int
+ub320i_dvb_set_frontend(struct dvb_frontend *fe)
+{
+        struct ub320i_dvb_frontend *state =
+                ub320i_dvb_frontend_from_fe(fe);
+        ub320i_tuner_u32 frequency_khz;
+
+        if (!state)
+                return -EINVAL;
+
+        frequency_khz = fe->dtv_property_cache.frequency / 1000u;
+        return ub320i_transport_tuner_set_frequency(
+                &state->transport, frequency_khz, NULL);
+}
+
+static inline int
+ub320i_dvb_read_status(struct dvb_frontend *fe, enum fe_status *status)
+{
+        struct ub320i_dvb_frontend *state =
+                ub320i_dvb_frontend_from_fe(fe);
+        bool locked;
+        int ret;
+
+        if (!state || !status)
+                return -EINVAL;
+
+        *status = 0;
+        ret = ub320i_transport_frontend_lock_indicator(
+                &state->transport, 0, &locked);
+        if (ret)
+                return ret;
+
+        /*
+         * The Windows driver exposes only this combined predicate. Do not
+         * infer FE_HAS_SIGNAL/CARRIER/VITERBI/SYNC from unnamed status bits.
+         */
+        if (locked)
+                *status = FE_HAS_LOCK;
+
+        return 0;
+}
+
+static inline int
+ub320i_dvb_read_signal_strength(struct dvb_frontend *fe, u16 *strength)
+{
+        struct ub320i_dvb_frontend *state =
+                ub320i_dvb_frontend_from_fe(fe);
+        ub320i_frontend_u8 level;
+        int ret;
+
+        if (!state || !strength)
+                return -EINVAL;
+
+        ret = ub320i_transport_frontend_read_strength(
+                &state->transport, 0, &level);
+        if (ret)
+                return ret;
+
+        *strength = (u16)(((u32)level * 65535u) / 100u);
+        return 0;
+}
+
+static inline int
+ub320i_dvb_tune(struct dvb_frontend *fe, bool re_tune,
+                unsigned int mode_flags, unsigned int *delay,
+                enum fe_status *status)
+{
+        int ret;
+
+        if (delay)
+                *delay = 100;
+
+        if (re_tune) {
+                ret = ub320i_dvb_set_frontend(fe);
+                if (ret)
+                        return ret;
+        }
+
+        if (status && !(mode_flags & FE_TUNE_MODE_ONESHOT))
+                return ub320i_dvb_read_status(fe, status);
+
+        return 0;
+}
+
+static inline enum dvbfe_algo
+ub320i_dvb_get_frontend_algo(struct dvb_frontend *fe)
+{
+        (void)fe;
+        return DVBFE_ALGO_HW;
+}
+
+static const struct dvb_frontend_ops ub320i_dvb_frontend_ops = {
+        .info = {
+                .name = "KWorld UB320-i ISDB-T",
+                .frequency_min_hz = 473000000u,
+                .frequency_max_hz = 803000000u,
+                .frequency_stepsize_hz = 6000000u,
+                .frequency_tolerance_hz = 1000000u,
+                /* Do not advertise unverified FEC/modulation capabilities. */
+                .caps = 0,
+        },
+        .delsys = { SYS_ISDBT },
+        .set_frontend = ub320i_dvb_set_frontend,
+        .read_status = ub320i_dvb_read_status,
+        .read_signal_strength = ub320i_dvb_read_signal_strength,
+        .tune = ub320i_dvb_tune,
+        .get_frontend_algo = ub320i_dvb_get_frontend_algo,
+};
+
+/*
+ * Register one ISDB-T frontend on an already registered DVB adapter.
+ * Startup is a caller precondition; this function itself sends no USB I/O.
+ */
+static inline int
+ub320i_dvb_frontend_register(struct ub320i_dvb_frontend *state,
+                             struct dvb_adapter *adapter,
+                             const struct ub320i_transport_io *transport)
+{
+        int ret;
+
+        if (!state || !adapter || !transport || !transport->control_in ||
+            !transport->delay_ms)
+                return -EINVAL;
+
+        memset(state, 0, sizeof(*state));
+        state->transport = *transport;
+        state->frontend.ops = ub320i_dvb_frontend_ops;
+        state->frontend.demodulator_priv = state;
+
+        ret = dvb_register_frontend(adapter, &state->frontend);
+        if (ret) {
+                memzero_explicit(state, sizeof(*state));
+                return ret;
+        }
+
+        state->registered = true;
+        return 0;
+}
+
+/*
+ * Unregister and detach the frontend before the transport context or state is
+ * freed. The state object itself is caller-owned and is not freed here.
+ */
+static inline int
+ub320i_dvb_frontend_unregister(struct ub320i_dvb_frontend *state)
+{
+        int ret;
+
+        if (!state)
+                return -EINVAL;
+        if (!state->registered)
+                return 0;
+
+        ret = dvb_unregister_frontend(&state->frontend);
+        if (ret)
+                return ret;
+
+        dvb_frontend_detach(&state->frontend);
+        state->registered = false;
+        return 0;
+}
+
+#endif /* __KERNEL__ */
+
+#endif /* UB320I_DVB_FRONTEND_H */
