@@ -81,8 +81,10 @@ universal Linux startup table; the image is state captured from a particular
 device/channel before reconfiguration.
 
 These BDA property handlers have additional Windows object-state
-preconditions. The standalone Linux helper is therefore deliberately not
-called from probe, startup, or the stream lifecycle coordinator.
+preconditions, and the Linux driver does not currently acquire the original
+65-byte per-channel snapshot. The standalone Linux helpers are therefore
+deliberately not called from probe, startup, PID-list programming, or the
+stream lifecycle coordinator.
 
 ### Observed bridge-register writes
 
