@@ -26,9 +26,11 @@ offsets are intentional and match the vendor loader and the successful
 2026-11-29 capture. Each transfer is checked for a complete byte count.
 
 The warm probe sends only the captured read-only `0x17` register-2 request.
-It does not issue GPIO writes, `0x13` initialization operations, tuner/I2C
-writes, bridge/pipe commands, tune channels, read bulk endpoints, decrypt
-packets, or register DVB devices. It recognizes the observed device-type
+The source also contains dormant, mockable GPIO/I2C transport functions and
+one implementation of the secondary startup helper at VA `0x1A6C4`. These are
+not called from `.probe`. It does not execute GPIO writes, `0x13` initialization
+operations, tuner/I2C writes, bridge/pipe commands, tune channels, read bulk
+endpoints, decrypt packets, or register DVB devices. It recognizes the observed device-type
 responses `11 52` and `16 52`; any other two-byte response is rejected.
 
 ## Protocol request builders and host tests
@@ -73,6 +75,35 @@ initialization, tuning, bulk streaming or DVB registration. This change
 provides mockable primitives only; the full startup ordering remains a separate
 implementation stage. Run the host test target before using these helpers in a
 hardware bring-up.
+
+## Secondary startup helper (dormant)
+
+`ub320i_transport_secondary_startup_helper()` represents one invocation of
+the Windows helper at VA `0x1A6C4` for device index zero. It writes the 19
+captured register/value pairs to encoded address byte `0xEE`, with the
+recovered 10 ms waits after writes 1 and 18, then issues the eight captured
+register/value pairs to encoded address byte `0xC0` using the gate-wrapped
+transport. A failed operation aborts the current group; it does not replay the
+whole sequence.
+
+The helper is exposed through a dormant kernel adapter but is not called from
+probe and is not enabled by a module parameter. The main Windows startup path
+has multiple call sites around GPIO/capability phases; the exact mapping of
+those call sites to the duplicated capture sequence is still being reconciled.
+The captured `0x02 / wValue=0x095A` capability check is also not a successful
+initialization command: it returned `00 11` on all ten attempts in each of two
+observed clusters, while the Windows helper expects leading status `01`.
+That result selects the type-`0x11` AES packet path. Do not treat it as a
+fatal USB transport error or as proof of tuner readiness.
+
+Run the expanded host suite with:
+
+```bash
+make -C tests clean test
+```
+
+It includes exact startup-helper ordering and early-abort tests. This remains
+mock-only validation; no hardware test has been performed with the helper.
 
 ## Build
 
@@ -160,13 +191,12 @@ matches your own host's USB topology.
 
 ## Next implementation stages
 
-1. Resolve the UB320-i GPIO pin mapping, electrical polarity and the
-   physical effect of the captured masked-update transitions. Keep the
-   startup sequence disabled until those board-level details and failure
-   handling are reviewed.
-2. Integrate the reconstructed two-group startup helper behind an explicit,
-   disabled-by-default bring-up gate, using the tested request builders and
-   per-operation retry policy. Do not run it from probe automatically.
+1. Reconcile the main Windows startup call sites with both capability-probe
+   clusters and the two captured helper invocations; keep the helper dormant
+   until that ordering is fully represented and reviewed.
+2. Add the surrounding GPIO and capability-probe state machine behind an
+   explicit, disabled-by-default bring-up gate. Do not run it from probe
+   automatically.
 3. Validate the startup path and then the channel programming / tuner lock
    sequence on hardware; encoded bytes `0xEE` and `0xC0` remain unnamed until
    their physical devices are identified.
