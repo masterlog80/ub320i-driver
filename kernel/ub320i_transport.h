@@ -130,6 +130,10 @@ ub320i_transport_i2c_write_gated(const struct ub320i_transport_io *io,
 	int write_ret;
 	int close_ret;
 
+	if (!io || !io->control_in || !data || data_length == 0 ||
+	    data_length > UB320I_I2C_MAX_WRITE_BYTES)
+		return -EINVAL;
+
 	write_ret = ub320i_transport_i2c_write(io,
 					       UB320I_REQ_I2C_WRITE_NO_STOP,
 					       0xee, 0x02,
