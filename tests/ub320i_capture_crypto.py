@@ -206,7 +206,70 @@ def aes128_encrypt_block(key_words, block):
     )
 
 
-def transform_type11_record(record, key_words):
+_INV_SBOX = [0] * 256
+for _index, _value in enumerate(_SBOX):
+    _INV_SBOX[_value] = _index
+
+
+def aes128_decrypt_block(key_words, block):
+    if len(block) != 16:
+        raise ValueError("AES block must be 16 bytes")
+
+    state = bytearray(block)
+
+    def add_round_key(round_index):
+        key_bytes = b"".join(
+            word.to_bytes(4, "big")
+            for word in key_words[round_index * 4:round_index * 4 + 4]
+        )
+        for index in range(16):
+            state[index] ^= key_bytes[index]
+
+    def inv_shift_rows():
+        for row in range(1, 4):
+            values = [state[4 * column + row] for column in range(4)]
+            values = values[-row:] + values[:-row]
+            for column, value in enumerate(values):
+                state[4 * column + row] = value
+
+    def inv_sub_bytes():
+        for index, value in enumerate(state):
+            state[index] = _INV_SBOX[value]
+
+    def inv_mix_columns():
+        for column in range(4):
+            offset = column * 4
+            a0, a1, a2, a3 = state[offset:offset + 4]
+            state[offset] = (
+                _gf_mul(a0, 14) ^ _gf_mul(a1, 11)
+                ^ _gf_mul(a2, 13) ^ _gf_mul(a3, 9)
+            )
+            state[offset + 1] = (
+                _gf_mul(a0, 9) ^ _gf_mul(a1, 14)
+                ^ _gf_mul(a2, 11) ^ _gf_mul(a3, 13)
+            )
+            state[offset + 2] = (
+                _gf_mul(a0, 13) ^ _gf_mul(a1, 9)
+                ^ _gf_mul(a2, 14) ^ _gf_mul(a3, 11)
+            )
+            state[offset + 3] = (
+                _gf_mul(a0, 11) ^ _gf_mul(a1, 13)
+                ^ _gf_mul(a2, 9) ^ _gf_mul(a3, 14)
+            )
+
+    add_round_key(10)
+    for round_index in range(9, 0, -1):
+        inv_shift_rows()
+        inv_sub_bytes()
+        add_round_key(round_index)
+        inv_mix_columns()
+    inv_shift_rows()
+    inv_sub_bytes()
+    add_round_key(0)
+    return bytes(state)
+
+
+def transform_type11_record(record, key_words, decrypt=False):
     if len(record) != RECORD_SIZE or record[0] != RECORD_MARKER:
         raise ValueError("invalid type-0x11 record")
 
@@ -223,9 +286,10 @@ def transform_type11_record(record, key_words):
             aes_input = bytes([output[offset]]) + bytes(
                 record[offset + 1:offset + 16]
             )
-        output[offset:offset + 16] = aes128_encrypt_block(
-            key_words, aes_input
+        block_transform = (
+            aes128_decrypt_block if decrypt else aes128_encrypt_block
         )
+        output[offset:offset + 16] = block_transform(key_words, aes_input)
 
     return bytes(output)
 
@@ -490,8 +554,11 @@ def validate_decrypted_capture(raw):
     aes_test_key = bytes.fromhex("00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f")
     aes_test_plain = bytes.fromhex("00 11 22 33 44 55 66 77 88 99 aa bb cc dd ee ff")
     aes_test_expected = bytes.fromhex("69 c4 e0 d8 6a 7b 04 30 d8 cd b7 80 70 b4 c5 5a")
-    if aes128_encrypt_block(_expand_aes128_key(aes_test_key), aes_test_plain) != aes_test_expected:
-        raise AssertionError("AES-128 primitive self-test failed")
+    aes_test_words = _expand_aes128_key(aes_test_key)
+    if aes128_encrypt_block(aes_test_words, aes_test_plain) != aes_test_expected:
+        raise AssertionError("AES-128 encrypt self-test failed")
+    if aes128_decrypt_block(aes_test_words, aes_test_expected) != aes_test_plain:
+        raise AssertionError("AES-128 decrypt self-test failed")
 
     key_words = _expand_aes128_key(CAPTURED_MIXED_SEED)
     vendor_records = list(iter_vendor_records(raw))
