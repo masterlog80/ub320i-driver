@@ -95,8 +95,8 @@ Its protocol also defines an I²C read operation using request `0x02`. This exte
 - The exact 7-bit address conversion and which physical component sits at each vendor address byte are not established here.
 - The meaning of all `0x03` register writes and all `0x02` reads is not yet identified.
 - The initial failed `00 01` status responses are not explained.
-- The relationship of the `0xEE` and `0xC0` address-byte transactions to the GPIO reset sequence, bridge-gate setup and tuner initialization is not complete.
-- Selector 5/6/7 programming has not yet been mapped to a complete call-sequence and register-commit model.
+- The `0xEE:0x02` gate-like open/close wrapper and its relationship to writes to encoded address byte `0xC0` are now correlated directly in the KWorld disassembly and 22 captured triplets; see [I²C gate and tuner-write reconstruction](I2C-GATE-TUNER-WRITE-RECONSTRUCTION-2026-11-30.md).
+- Selector 5/6/7 are now mapped to the three-register channel-table programming sequence, including three exact capture-to-channel matches. The physical 7-bit address mapping and actual I²C electrical waveform remain unmeasured.
 
 ## Linux implementation gate
 
