@@ -11,12 +11,14 @@
  */
 #ifdef __KERNEL__
 #include <linux/errno.h>
+#include <linux/string.h>
 #include <linux/types.h>
 typedef u8 ub320i_transport_u8;
 typedef u16 ub320i_transport_u16;
 #else
 #include <errno.h>
 #include <stdint.h>
+#include <string.h>
 typedef uint8_t ub320i_transport_u8;
 typedef uint16_t ub320i_transport_u16;
 #endif
@@ -60,6 +62,58 @@ ub320i_transport_gpio_update(const struct ub320i_transport_io *io,
 
 	*readback = response[0];
 	return 0;
+}
+
+/*
+ * Execute one status-prefixed 0x02 I2C-shaped read. The recovered KWorld
+ * wrapper retries an individual read up to 10 times with 10 ms gaps and
+ * accepts only a complete response whose leading status byte is 0x01.
+ *
+ * The current reverse-engineered callers need one- and two-byte reads; keep
+ * the stack response bounded to those observed lengths. Data is copied only
+ * after a complete successful response, so caller output is unchanged on
+ * exhaustion or malformed/short replies.
+ */
+static inline int
+ub320i_transport_i2c_read(const struct ub320i_transport_io *io,
+                          ub320i_transport_u8 address_byte,
+                          ub320i_transport_u8 reg,
+                          ub320i_transport_u16 index,
+                          ub320i_transport_u8 *data,
+                          ub320i_transport_u8 data_length)
+{
+        struct ub320i_control_request request;
+        ub320i_transport_u8 response[UB320I_I2C_MAX_READ_BYTES + 1u];
+        unsigned int attempt;
+        int ret = -EREMOTEIO;
+
+        if (!io || !io->control_in || !data || data_length == 0 ||
+            data_length > UB320I_I2C_MAX_READ_BYTES)
+                return -EINVAL;
+
+        ub320i_build_i2c_read_request(&request, address_byte, reg, index,
+                                      data_length);
+
+        for (attempt = 0; attempt < UB320I_RETRY_MAX_ATTEMPTS; attempt++) {
+                ret = io->control_in(io->context, &request, response,
+                                     sizeof(response));
+                if (ret >= 0 &&
+                    ub320i_i2c_read_response_ok(response,
+                                                (ub320i_transport_u16)ret,
+                                                data_length)) {
+                        memcpy(data, response + 1, data_length);
+                        return 0;
+                }
+
+                if (ret >= 0)
+                        ret = -EREMOTEIO;
+
+                if (attempt + 1u < UB320I_RETRY_MAX_ATTEMPTS &&
+                    io->delay_ms)
+                        io->delay_ms(io->context, UB320I_RETRY_DELAY_MS);
+        }
+
+        return ret;
 }
 
 /*
