@@ -960,3 +960,17 @@ This is an integration seam, not evidence of real transport-stream output. The
 dormant runtime now supplies its session context and connects the sink to the
 ordered USB/URB and crypto pipeline. It is still not connected to a DVB demux,
 and no live tuner decryption test has been performed.
+
+
+## DVB control-transaction serialization
+
+The DVB core now shares one per-adapter mutex between demux feed start/stop
+callbacks and frontend tune/status/signal callbacks. Each callback holds the
+mutex for its complete high-level operation, so the multi-request tuner gate
+open/write/close sequence and the multi-register status read cannot be
+interleaved by another DVB operation.
+
+The injected feed callbacks are invoked with this mutex already held. They
+must not recursively acquire it. This serializes the DVB-originated control
+operations; it does not yet provide the missing hardware feed implementation
+or enable probe registration.
