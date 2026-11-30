@@ -425,9 +425,14 @@ reach the PID paths:
   the byte length by two and calls the PID-list handler at VA `0x16C78`
   (call at `0x15894`) with the 16-bit PID count. The handler requires a
   non-null array, a nonzero per-device context state at object offset
-  `+0x680`, and no more than 32 entries. It copies the supplied values into a
-  32-entry local array, zero-fills unused entries, and calls VA `0x15B50`
-  with a count of 32.
+  `+0x680`, and no more than 32 entries. It separately checks the device-
+  context dword at `+0x684`: value 1 bypasses the PID-table writer, while a
+  different value allows the table to be built and written. When writing is
+  allowed, it copies the supplied values into a 32-entry local array,
+  zero-fills unused entries, and calls VA `0x15B50` with a count of 32.
+  The allocator initially sets `+0x684` to 1 at VA `0x12E5F`; the request-
+  `0x0A` state fold can overwrite it. Neither `+0x680` nor `+0x684` has a
+  proven semantic name, and they are independent conditions.
 - **Selector 2:** requires exactly eight payload bytes and calls the
   single-PID handler at VA `0x17758` (call at `0x15849`), passing the PID,
   opaque byte 2, and dword at bytes 4–7 as separate arguments.
@@ -468,7 +473,7 @@ The handler also requires its parent device context and channel state. Its obser
 
 1. Send channel stop request `0x07`.
 2. Call the Windows stream-resource cleanup routine at VA `0x125F0`; a nonzero cleanup result aborts with failure.
-3. Read exactly 65 bridge bytes from registers `0x00..0x40` into a per-channel saved image at extension offset `+0x3C4`. This read result is not checked at this call site.
+3. Read exactly 65 bridge bytes from registers `0x00..0x40` into a per-channel saved image at extension offset `+0x3C4`. This read result is not checked at this call site. The reviewed references do not establish whether this storage is initialized before the first successful snapshot, so a failed read can leave the saved image stale or otherwise untrustworthy.
 4. Issue request `0x09`; its mode argument is derived from a separate context byte, not from the 8-byte payload.
 5. Write the masked PID to slot zero through VA `0x15B50` (register pair `0x00/0x01`). The caller does not branch on this helper's return value here.
 6. Read register `0x40`; on read success, OR bits 0 and 3 (`0x09`) into the existing value and write it back. The write result is not checked at this call site.
@@ -477,7 +482,7 @@ The handler also requires its parent device context and channel state. Its obser
 
 The preceding sequence is a separate BDA property/reconfiguration operation, not the normal `0x164DC` initialization path. In particular, this property path sets the TS-input and run bits together **before** invoking the reader/channel-start helper, whereas the captured main initialization path starts the reader/channel and then sets the run bit. Do not combine those different call orders into one Linux startup sequence.
 
-The 65-byte image is per-channel state, not a universal table constant. The callback/state branch at VA `0x17960` uses a state field at per-channel offset `+0x3AC`, an active marker at `+0x3A8`, and counters at `+0x3BC` and `+0x3C0`.
+The 65-byte image is per-channel state, not a universal table constant. The callback/state branch at VA `0x17960` uses a state field at per-channel offset `+0x3AC`, an active marker at `+0x3A8`, and counters at `+0x3BC` and `+0x3C0`. When that active marker is exactly 1, the common recovery path restores this saved image; no validity flag for the snapshot is checked in the reconstructed path. Because the initial snapshot-read status is ignored and prior initialization of the 65-byte storage is not established, Linux must track snapshot validity explicitly and must not restore after a failed or absent snapshot. This is a conservative Linux safety requirement, not a claim that the Windows driver implements such a guard.
 
 The per-channel extension record is `0x11C` bytes, indexed from extension `+0x3A8 + channel * 0x11C`. Its recovered fields are: active marker at `+0x00`; state dword at `+0x04`; producer and consumer counters at `+0x14` and `+0x18`; 65-byte saved bridge image at `+0x1C`; and 183-byte buffered result at `+0x62`. This places the channel-zero snapshot at extension `+0x3C4` and buffer at `+0x40A`, matching the direct field references. `ub320i_callback_channel.h` represents this layout with opaque reserved spans and host compile-time offset assertions.
 
