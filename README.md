@@ -99,9 +99,11 @@ The dormant `ub320i_stream_runtime.h` now composes the ordered bulk-URB
 adapter with the type-0x11 framer/AES pipeline and validated TS sink:
 USB chunks -> ordered drain -> vendor-record framing -> AES transform ->
 188-byte TS validation/accounting -> caller-owned consumer. Runtime
-initialization requires the caller to provide the AP key, PC/session input,
-and the three device-extension fields identified by the Windows disassembly;
-it does not infer them from USB descriptors or invent a random replacement.
+initialization requires the AP key, PC/session input, and the raw 58-byte
+device-configuration response read by the captured vendor-IN request 0x0C.
+The config parser extracts the three exact device-extension fields used by
+Windows; it does not infer them from USB descriptors or invent a random
+replacement.
 It allocates the host-side workqueue but sends no control requests and submits
 no URBs. Its reader-start method submits host URBs only; it does not issue the
 device-side start request. Neither method is called from probe or disconnect.
