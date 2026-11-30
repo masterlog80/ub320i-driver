@@ -275,6 +275,7 @@ static void test_bulk_transfer_size_rounding(void)
         /* Other packet sizes use the same generic rounding rule. */
         assert(ub320i_stream_transfer_size_round_up(4000, 64) == 4032);
         assert(ub320i_stream_transfer_size_round_up(4096, 512) == 4096);
+        assert(ub320i_stream_transfer_size_round_up((size_t)-1, 512) == 0);
 
         assert(ub320i_stream_transfer_size_round_up(0, 512) == 0);
         assert(ub320i_stream_transfer_size_round_up(4000, 0) == 0);
