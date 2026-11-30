@@ -143,9 +143,14 @@ static inline void ub320i_bulk_urb_worker(struct work_struct *work)
                 container_of(work, struct ub320i_bulk_urb_slot, work);
         struct ub320i_bulk_urb *stream = slot->owner;
         unsigned long flags;
+        bool process;
         int ret = 0;
 
-        if (slot->work_length && stream->data)
+        spin_lock_irqsave(&stream->state_lock, flags);
+        process = !stream->stopping && !stream->failed;
+        spin_unlock_irqrestore(&stream->state_lock, flags);
+
+        if (process && slot->work_length && stream->data)
                 ret = stream->data(stream->data_context, slot->work_buffer,
                                    slot->work_length);
         slot->work_length = 0;
