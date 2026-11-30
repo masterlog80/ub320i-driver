@@ -69,6 +69,7 @@ static void test_adaptation_only_does_not_advance_payload_counter(void)
 	p[2] = 0x20;
 	p[3] = 0x20 | 6;
 	p[4] = 183;
+	p[5] = 0x00; /* no optional adaptation fields */
 	assert(ub320i_ts_monitor_push(&m, p, 188, &event) == 0);
 	assert(event == 0);
 
