@@ -205,12 +205,6 @@ static int __init ub320i_crypto_kat_init(void)
 		0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
 		0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
 	};
-        if (memcmp(ub320i_crypto_default_ap_key, test_ap_key,
-                    sizeof(test_ap_key))) {
-                ret = -EINVAL;
-                goto out_error;
-        }
-
 	/* Exact 58-byte response captured for the warm UB320-i (0x0C IN). */
 	static const u8 captured_device_config[UB320I_CRYPTO_DEVICE_CONFIG_SIZE] = {
 		0x01, 0xae, 0x36, 0x1b, 0x80, 0xb3, 0x20, 0x4b,
@@ -283,6 +277,12 @@ static int __init ub320i_crypto_kat_init(void)
 	session = kzalloc(sizeof(*session), GFP_KERNEL);
 	if (!session) {
 		ret = -ENOMEM;
+		goto out_error;
+	}
+
+	if (memcmp(ub320i_crypto_default_ap_key, test_ap_key,
+		   sizeof(test_ap_key))) {
+		ret = -EINVAL;
 		goto out_error;
 	}
 
