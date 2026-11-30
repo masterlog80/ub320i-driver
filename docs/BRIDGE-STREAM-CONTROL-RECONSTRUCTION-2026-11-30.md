@@ -152,6 +152,8 @@ This property path:
 
 The two per-channel extension records use a `0x11C` stride from extension `+0x3A8`; `ub320i_callback_channel.h` records the active/state/counter/snapshot/buffer offsets with host layout assertions.
 
+The host-tested `ub320i_callback_handler.h` now orchestrates the state-1 copy and state-2 counter/predicate decisions with the mock recovery executor. It is lock-owner serialized and remains disconnected from production USB/URB callbacks.
+
 The callback/state routine at VA `0x17960` uses per-channel state
 `+0x3AC`, active marker `+0x3A8`, and counters `+0x3BC`/`+0x3C0`.
 State 1 copies a bounded slice from extension `+0x40A`, then overlays caller-buffer offsets `+1..+4` from extension bytes `+0x40C`, `+0x40B`, `+0x40E`, `+0x40D` in that order; the count is returned through a separate length pointer. This exact layout is modeled in the host-tested decision result and a separate bounds-checked copy helper. The copy helper has no live callback caller. It then enters common
