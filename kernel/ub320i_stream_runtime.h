@@ -8,9 +8,11 @@
  * bulk-IN URBs -> submission-ordered process-context drain -> type-0x11
  * framer/AES transform -> 188-byte TS validator/monitor -> caller consumer.
  *
- * This composes existing helpers only. It does not send request 0x06/0x07,
- * program PID filters, initialize GPIO, or start/stop the device-side stream.
- * The caller owns the consumer context and must keep it alive until destroy.
+ * The optional lifecycle adapter at the end composes the captured type-0x11
+ * activation order through injected transport callbacks. Neither runtime nor
+ * lifecycle is called from probe. PID-table programming, GPIO startup and
+ * tuner/demodulator initialization remain caller preconditions. The caller
+ * owns the consumer context and must keep it alive until destroy.
  */
 #ifdef __KERNEL__
 #include <linux/errno.h>
@@ -19,7 +21,9 @@
 #include <linux/string.h>
 
 #include "ub320i_bulk_urb.h"
+#include "ub320i_bridge.h"
 #include "ub320i_crypto_pipeline.h"
+#include "ub320i_stream_lifecycle.h"
 #include "ub320i_crypto_session.h"
 #include "ub320i_crypto_session_transport.h"
 #include "ub320i_ts_sink.h"
@@ -178,6 +182,144 @@ ub320i_stream_runtime_destroy(struct ub320i_stream_runtime *runtime)
         ub320i_crypto_session_destroy(&runtime->session);
         memzero_explicit(runtime, sizeof(*runtime));
         runtime->discarded_tail_bytes = discarded;
+}
+
+
+/*
+ * Concrete adapter for the already reconstructed channel-zero stream
+ * lifecycle. It binds the session, filter preparation, host URB reader and
+ * channel commands without making any probe-time call.
+ *
+ * Preconditions not implemented here: successful GPIO/secondary startup,
+ * tuner/demodulator initialization, and any required PID-table setup. The
+ * 0x0A response is retained as an opaque byte only. Stop sends 0x07 before
+ * quiescing the host reader; it deliberately does not guess whether the
+ * filter-run bit or 0x13 state needs a separate shutdown write.
+ */
+struct ub320i_stream_device {
+        struct ub320i_stream_lifecycle lifecycle;
+        struct ub320i_stream_runtime *runtime;
+        const struct ub320i_transport_io *transport;
+        ub320i_transport_u8 opaque_filter_state;
+};
+
+static inline int
+ub320i_stream_device_initialize_parameters(void *context)
+{
+        struct ub320i_stream_device *device = context;
+
+        return ub320i_stream_runtime_program_crypto_parameters(
+                device->runtime, device->transport);
+}
+
+static inline int
+ub320i_stream_device_prepare_filter(void *context)
+{
+        struct ub320i_stream_device *device = context;
+
+        return ub320i_transport_prepare_channel0_filter(
+                device->transport, &device->opaque_filter_state);
+}
+
+static inline int
+ub320i_stream_device_start_reader(void *context)
+{
+        struct ub320i_stream_device *device = context;
+
+        return ub320i_stream_runtime_start_reader(device->runtime);
+}
+
+static inline int
+ub320i_stream_device_start_channel(void *context)
+{
+        struct ub320i_stream_device *device = context;
+
+        return ub320i_transport_channel_command(
+                device->transport, UB320I_BRIDGE_REQ_STREAM_START, 0);
+}
+
+static inline int
+ub320i_stream_device_set_filter_run(void *context, bool enabled)
+{
+        struct ub320i_stream_device *device = context;
+        ub320i_transport_u8 value = 0;
+        int ret;
+
+        ret = ub320i_transport_filter_set_run(device->transport, enabled,
+                                              &value);
+        if (ret)
+                return ret;
+        if (!!(value & UB320I_FILTER_CONTROL_RUN_BIT) != !!enabled)
+                return -EREMOTEIO;
+        return 0;
+}
+
+static inline int
+ub320i_stream_device_stop_channel(void *context)
+{
+        struct ub320i_stream_device *device = context;
+
+        return ub320i_transport_channel_command(
+                device->transport, UB320I_BRIDGE_REQ_STREAM_STOP, 0);
+}
+
+static inline int
+ub320i_stream_device_stop_reader(void *context)
+{
+        struct ub320i_stream_device *device = context;
+
+        return ub320i_stream_runtime_stop_reader(device->runtime);
+}
+
+static const struct ub320i_stream_lifecycle_ops
+ub320i_stream_device_lifecycle_ops = {
+        .initialize_parameters = ub320i_stream_device_initialize_parameters,
+        .prepare_filter = ub320i_stream_device_prepare_filter,
+        .start_reader = ub320i_stream_device_start_reader,
+        .start_channel = ub320i_stream_device_start_channel,
+        .enable_filter_run = ub320i_stream_device_set_filter_run,
+        .stop_channel = ub320i_stream_device_stop_channel,
+        .stop_reader = ub320i_stream_device_stop_reader,
+};
+
+/* Bind a fully initialized runtime to transport; this sends no USB requests. */
+static inline int
+ub320i_stream_device_init(struct ub320i_stream_device *device,
+                          struct ub320i_stream_runtime *runtime,
+                          const struct ub320i_transport_io *transport)
+{
+        int ret;
+
+        if (!device || !runtime || !runtime->initialized || !transport ||
+            !transport->control_in || !transport->delay_ms)
+                return -EINVAL;
+
+        memset(device, 0, sizeof(*device));
+        device->runtime = runtime;
+        device->transport = transport;
+        ret = ub320i_stream_lifecycle_init(
+                &device->lifecycle, &ub320i_stream_device_lifecycle_ops,
+                device);
+        if (ret)
+                memzero_explicit(device, sizeof(*device));
+        return ret;
+}
+
+/* Caller must serialize start/stop against device teardown. */
+static inline int
+ub320i_stream_device_start(struct ub320i_stream_device *device)
+{
+        if (!device || !device->runtime || !device->transport)
+                return -EINVAL;
+        return ub320i_stream_lifecycle_start(&device->lifecycle);
+}
+
+static inline int
+ub320i_stream_device_stop(struct ub320i_stream_device *device)
+{
+        if (!device || !device->runtime || !device->transport)
+                return -EINVAL;
+        return ub320i_stream_lifecycle_stop(&device->lifecycle);
 }
 
 #endif /* __KERNEL__ */

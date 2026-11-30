@@ -653,9 +653,17 @@ programming is not represented because its full setup remains unresolved.
 4. Start channel zero with request `0x06`.
 5. Set filter register `0x40` run bit 3.
 
-The mock lifecycle callback for step 2 can call
-`ub320i_transport_prepare_channel0_filter()`; the helper returns the opaque
-`0x0A` byte to its owner without interpreting it.
+The kernel-only `ub320i_stream_device` adapter at the end of
+`ub320i_stream_runtime.h` now binds those callbacks to the existing concrete
+operations: `ub320i_crypto_session_initialize_parameters()`,
+`ub320i_transport_prepare_channel0_filter()`,
+`ub320i_stream_runtime_start_reader()`, request `0x06`, and the register
+`0x40` run-bit update. The opaque `0x0A` byte is retained without
+interpretation. Its `start()` and `stop()` methods are explicit caller
+operations; neither is invoked from probe, and the adapter does not provide
+the missing PID-table setup, GPIO startup or tuner/demodulator initialization.
+The caller must serialize lifecycle operations and keep the borrowed runtime
+and transport alive.
 
 On shutdown it sends the channel stop operation (`0x07`) before stopping and
 freeing the host reader. On activation failures, it unwinds only operations
