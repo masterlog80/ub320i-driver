@@ -282,7 +282,7 @@ The remaining work should be completed in evidence-backed kernel-driver stages:
 3. Resolve the demodulator-gate and tuner I²C transaction serialization for selectors 5/6/7, then implement channel tuning using the recovered 56-entry table.
 4. Determine bridge and pipe/PID configuration and preserve the observed endpoint framing and packet boundaries.
 5. Reproduce the type-0x11 AES context without exposing machine identifiers. The PC-key algorithm is known, but the Windows-derived input values, Linux key-provisioning strategy and `NsDEV.ini` AP-key selection remain open; do not use guessed replacements.
-6. Implement the hardware feed start/stop callbacks, then validate the packet transform against a live capture: TS adaptation fields, continuity counters, PAT/PMT and PES. Only then wire the existing public DVB-core adapter/demux composition into probe.
+6. Validate full-PID transport output and the decrypted packet transform against a live capture: TS adaptation fields, continuity counters, PAT/PMT and PES. An optional software-feed manager now starts the stream on the first feed and stops it on the last, but it is gated on explicit confirmation that the device emits all PIDs. Only then wire DVB registration into probe.
 
 A successful firmware upload, descriptor enumeration, frontend registration or mocked test is not proof of reception. The project is not a working DVB tuner until a valid transport stream has been captured and checked.
 
