@@ -6,9 +6,10 @@
  * Public DVB-core adapter/demux composition.
  *
  * Device-specific feed start/stop operations are injected by the caller.
- * This layer owns DVB registration and the software path from the stream
- * runtime to dvb_dmx_swfilter_packets(), but does not guess the hardware PID
- * filter or device-side stream-control sequence.
+ * A shared control mutex serializes each complete feed operation with
+ * frontend tuning/status transactions, preventing I2C gate sequences from
+ * being interleaved by concurrent DVB callbacks. The callbacks run with this
+ * mutex held and must not try to acquire it recursively.
  */
 #ifdef __KERNEL__
 #include <linux/device.h>
@@ -34,7 +35,7 @@ struct ub320i_dvb_core {
         struct dmxdev dmxdev;
         struct ub320i_dvb_frontend frontend;
         struct ub320i_stream_runtime stream;
-        struct mutex feed_lock;
+        struct mutex control_lock;
         ub320i_dvb_feed_operation_fn feed_start;
         ub320i_dvb_feed_operation_fn feed_stop;
         void *feed_context;
@@ -58,9 +59,9 @@ ub320i_dvb_core_start_feed(struct dvb_demux_feed *feed)
         if (!core || !core->feed_start)
                 return -EOPNOTSUPP;
 
-        mutex_lock(&core->feed_lock);
+        mutex_lock(&core->control_lock);
         ret = core->feed_start(core->feed_context, feed);
-        mutex_unlock(&core->feed_lock);
+        mutex_unlock(&core->control_lock);
         return ret;
 }
 
@@ -77,9 +78,9 @@ ub320i_dvb_core_stop_feed(struct dvb_demux_feed *feed)
         if (!core || !core->feed_stop)
                 return -EOPNOTSUPP;
 
-        mutex_lock(&core->feed_lock);
+        mutex_lock(&core->control_lock);
         ret = core->feed_stop(core->feed_context, feed);
-        mutex_unlock(&core->feed_lock);
+        mutex_unlock(&core->control_lock);
         return ret;
 }
 
@@ -162,7 +163,7 @@ ub320i_dvb_core_register(struct ub320i_dvb_core *core,
                 return -EINVAL;
 
         memset(core, 0, sizeof(*core));
-        mutex_init(&core->feed_lock);
+        mutex_init(&core->control_lock);
         core->feed_start = feed_start;
         core->feed_stop = feed_stop;
         core->feed_context = feed_context;
@@ -197,7 +198,8 @@ ub320i_dvb_core_register(struct ub320i_dvb_core *core,
         core->stream_initialized = true;
 
         ret = ub320i_dvb_frontend_register(&core->frontend,
-                                           &core->adapter, transport);
+                                           &core->adapter, transport,
+                                           &core->control_lock);
         if (ret)
                 goto err;
 
@@ -214,7 +216,7 @@ ub320i_dvb_core_register(struct ub320i_dvb_core *core,
 
 err:
         ub320i_dvb_core_cleanup(core);
-        mutex_destroy(&core->feed_lock);
+        mutex_destroy(&core->control_lock);
         memzero_explicit(core, sizeof(*core));
         return ret;
 }
@@ -231,7 +233,7 @@ ub320i_dvb_core_unregister(struct ub320i_dvb_core *core)
                 return;
 
         ub320i_dvb_core_cleanup(core);
-        mutex_destroy(&core->feed_lock);
+        mutex_destroy(&core->control_lock);
         memzero_explicit(core, sizeof(*core));
 }
 
