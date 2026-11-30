@@ -234,29 +234,18 @@ ub320i_bulk_urb_start_reader(struct ub320i_bulk_urb *stream)
 
                 usb_fill_bulk_urb(slot->urb, stream->udev,
                                   usb_rcvbulkpipe(stream->udev,
-                                                  usb_endpoint_num(&((struct usb_host_interface *)stream->intf->cur_altsetting)->endpoint[0].desc)),
+                                                  stream->endpoint & USB_ENDPOINT_NUMBER_MASK),
                                   slot->buffer, stream->transfer_size,
                                   ub320i_bulk_urb_complete, slot);
                 slot->urb->transfer_dma = slot->dma;
                 slot->urb->transfer_flags |= URB_NO_TRANSFER_DMA_MAP;
         }
 
-        /* Replace the descriptor-derived pipe with the explicitly validated
-         * endpoint number. This avoids depending on endpoint array order. */
-        for (i = 0; i < stream->slot_count; i++)
-                usb_fill_bulk_urb(stream->slots[i].urb, stream->udev,
-                                  usb_rcvbulkpipe(stream->udev,
-                                                  stream->endpoint & USB_ENDPOINT_NUMBER_MASK),
-                                  stream->slots[i].buffer,
-                                  stream->transfer_size,
-                                  ub320i_bulk_urb_complete,
-                                  &stream->slots[i]);
-
         stream->started = true;
         for (i = 0; i < stream->slot_count; i++) {
                 spin_lock_irqsave(&stream->state_lock, flags);
                 ret = ub320i_bulk_urb_submit_locked(
-                        stream, &stream->slots[i], GFP_KERNEL);
+                        stream, &stream->slots[i], GFP_ATOMIC);
                 spin_unlock_irqrestore(&stream->state_lock, flags);
                 if (ret)
                         goto rollback;
