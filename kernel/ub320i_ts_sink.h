@@ -23,6 +23,7 @@ typedef u64 ub320i_tssink_u64;
 #include <errno.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdbool.h>
 #include <string.h>
 typedef uint8_t ub320i_tssink_u8;
 typedef uint64_t ub320i_tssink_u64;
