@@ -64,6 +64,29 @@ static void test_zero_length_still_writes_overlay(void)
         assert(destination[4] == 0x44);
 }
 
+static void test_overlapping_source_and_destination(void)
+{
+        ub320i_callback_u8 buffer[16];
+        ub320i_callback_u32 copied_length = 0;
+        unsigned int i;
+
+        for (i = 0; i < sizeof(buffer); i++)
+                buffer[i] = (ub320i_callback_u8)(0x10u + i);
+
+        /* Destination starts inside the source range: memmove is required. */
+        assert(ub320i_callback_buffered_result_copy(
+                buffer + 2, sizeof(buffer) - 2, buffer, sizeof(buffer),
+                0x00, 0x07, 0xd4, 0xe3, 10, &copied_length) == 0);
+        assert(copied_length == 10);
+        assert(buffer[2] == 0x10);
+        assert(buffer[3] == 0x07);
+        assert(buffer[4] == 0x00);
+        assert(buffer[5] == 0xe3);
+        assert(buffer[6] == 0xd4);
+        assert(buffer[7] == 0x15);
+        assert(buffer[11] == 0x19);
+}
+
 static void test_invalid_capacities_leave_outputs_unchanged(void)
 {
         ub320i_callback_u8 source[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
@@ -115,6 +138,7 @@ int main(void)
         test_copy_and_exact_overlay_order();
         test_short_copy_still_requires_five_overlay_bytes();
         test_zero_length_still_writes_overlay();
+        test_overlapping_source_and_destination();
         test_invalid_capacities_leave_outputs_unchanged();
         test_invalid_pointers();
 
