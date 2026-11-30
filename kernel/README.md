@@ -539,13 +539,15 @@ extension `+0x3A8 + channel * 0x11C`: active marker `+0x00`, state dword
 and 183-byte buffered result `+0x62`. Compile-time host assertions verify the
 full `0x11C` stride and every recovered offset. Reserved spans remain opaque.
 
-`ub320i_callback_buffer.h` now provides a bounds-checked copy helper for the
+`ub320i_callback_buffer.h` provides a bounds-checked copy helper for the
 state-1 source slice and exact four-byte overlay. It requires destination
 capacity of at least `max(copied_length, 5)` and sufficient source capacity.
 It uses `memmove()`, so overlapping source/destination ranges are supported.
-Host tests verify overlapping copies and that failed bounds checks leave both
-destination and returned length unchanged. This
-helper is also dormant and has no live callback caller.
+A channel-layout adapter reads the length and metadata bytes directly from the
+recovered `ub320i_callback_channel_state.buffered` array. Host tests cover both
+the generic helper and the channel adapter; failed bounds checks leave both
+destination and returned length unchanged. These helpers remain dormant and
+have no live callback caller.
 
 `ub320i_callback_executor.h` now models the subsequent active-channel
 recovery sequence through injected synchronous callbacks:
