@@ -147,7 +147,7 @@ ub320i_dvb_core_register(struct ub320i_dvb_core *core,
                          const ub320i_crypto_u8 pc_session_key[
                                  UB320I_CRYPTO_AES128_KEY_SIZE],
                          const ub320i_crypto_u8 device_config[
-                                 UB320I_DEVICE_CONFIG_SIZE],
+                                 UB320I_CRYPTO_DEVICE_CONFIG_SIZE],
                          const struct ub320i_transport_io *transport,
                          ub320i_dvb_feed_operation_fn feed_start,
                          ub320i_dvb_feed_operation_fn feed_stop,
