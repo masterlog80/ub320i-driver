@@ -256,7 +256,10 @@ rollback:
         spin_lock_irqsave(&stream->state_lock, flags);
         stream->stopping = true;
         spin_unlock_irqrestore(&stream->state_lock, flags);
-        usb_kill_anchored_urbs(&stream->submitted);
+        for (i = 0; i < stream->slot_count; i++) {
+                if (stream->slots[i].urb)
+                        usb_kill_urb(stream->slots[i].urb);
+        }
         ub320i_bulk_urb_release_slots(stream);
         stream->started = false;
 out_unlock:
@@ -278,7 +281,14 @@ ub320i_bulk_urb_stop_reader(struct ub320i_bulk_urb *stream)
         stream->stopping = true;
         spin_unlock_irqrestore(&stream->state_lock, flags);
 
-        usb_kill_anchored_urbs(&stream->submitted);
+        {
+                unsigned int i;
+
+                for (i = 0; i < stream->slot_count; i++) {
+                        if (stream->slots[i].urb)
+                                usb_kill_urb(stream->slots[i].urb);
+                }
+        }
         ub320i_bulk_urb_release_slots(stream);
         stream->started = false;
         mutex_unlock(&stream->lifecycle_lock);
