@@ -824,3 +824,18 @@ The current Linux host inventory established that Ubuntu 24.04.5 has DVB core,
 DVB-USB and DVB-USB v2 modules available. The eventual adapter can use the
 kernel DVB-USB v2 framework rather than implementing DVB registration and
 URB plumbing from scratch.
+
+
+## MPEG-TS packet validation helper
+
+`ub320i_ts_packet.h` provides a kernel-compatible, side-effect-free parser for
+exactly 188-byte MPEG-TS packets. It checks the 0x47 sync byte, parses PID and
+header flags, rejects reserved adaptation-field control, validates adaptation
+field sizing, and bounds-checks optional PCR/OPCR/splice/private-data/extension
+fields before reporting the payload range.
+
+The helper is compiled with the kernel module and has independent host tests.
+It is **not connected** to the encrypted record pipeline, URB callbacks, or a
+DVB demux. Passing synthetic packet tests does not establish that the UB320-i
+type-0x11 decrypted output is valid MPEG-TS; that still requires a real session
+and capture-derived decrypted payload.
