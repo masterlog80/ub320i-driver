@@ -384,6 +384,91 @@ static void test_captured_filter_preparation_order(void)
         assert(mock.requests[5].length == 1);
 }
 
+
+static void test_channel_index_bridge_write_encoding(void)
+{
+        struct mock_bridge mock = { .response_status = 0x01 };
+        struct ub320i_transport_io io = mock_io(&mock);
+        const ub320i_transport_u8 data[] = { 0x55, 0xaa };
+
+        assert(ub320i_transport_bridge_write_channel(
+                &io, 1, 0x02, data, sizeof(data)) == 0);
+        assert(mock.request_count == 1);
+        assert(mock.requests[0].request == UB320I_BRIDGE_REQ_WRITE);
+        assert(mock.requests[0].value == 0x5582);
+        assert(mock.requests[0].index == 0x00aa);
+        assert(mock.requests[0].length == 3);
+
+        assert(ub320i_transport_bridge_write_channel(
+                &io, 2, 0x02, data, sizeof(data)) == -EINVAL);
+        assert(ub320i_transport_bridge_write_channel(
+                &io, 0, 0x80, data, sizeof(data)) == -EINVAL);
+        assert(mock.request_count == 1);
+}
+
+static void test_program_pid_filter_table(void)
+{
+        struct mock_bridge mock = { .response_status = 0x01 };
+        struct ub320i_transport_io io = mock_io(&mock);
+        const ub320i_transport_u16 pids[] = { 0x1234, 0x1abc, 0x0000 };
+        unsigned int i;
+
+        assert(ub320i_transport_program_pid_filter_table(
+                &io, 0, pids, 2) == 0);
+        assert(mock.request_count == UB320I_PID_FILTER_ENTRY_COUNT);
+
+        for (i = 0; i < UB320I_PID_FILTER_ENTRY_COUNT; i++) {
+                ub320i_transport_u16 pid = i < 2 ? pids[i] : 0;
+                const struct ub320i_control_request *request =
+                        &mock.requests[i];
+
+                assert(request->request == UB320I_BRIDGE_REQ_WRITE);
+                assert(request->value ==
+                       (((ub320i_transport_u16)(pid >> 8) << 8) |
+                        (ub320i_transport_u16)(i * 2u)));
+                assert(request->index == (pid & 0xffu));
+                assert(request->length == 3);
+                assert(mock.registers[i * 2u] == (pid >> 8));
+                assert(mock.registers[i * 2u + 1u] == (pid & 0xffu));
+        }
+
+        /* Empty table is represented by 32 zero writes, not skipped writes. */
+        memset(&mock, 0, sizeof(mock));
+        mock.response_status = 0x01;
+        io = mock_io(&mock);
+        assert(ub320i_transport_program_pid_filter_table(
+                &io, 0, pids, 0) == 0);
+        assert(mock.request_count == UB320I_PID_FILTER_ENTRY_COUNT);
+        for (i = 0; i < UB320I_PID_FILTER_ENTRY_COUNT; i++) {
+                assert(mock.requests[i].value == i * 2u);
+                assert(mock.requests[i].index == 0);
+        }
+}
+
+static void test_pid_filter_table_validation_and_failure(void)
+{
+        struct mock_bridge mock = { .response_status = 0x01 };
+        struct ub320i_transport_io io = mock_io(&mock);
+        const ub320i_transport_u16 pids[] = { 0x0123 };
+
+        assert(ub320i_transport_program_pid_filter_table(
+                &io, 0, NULL, 1) == -EINVAL);
+        assert(ub320i_transport_program_pid_filter_table(
+                &io, 0, pids, UB320I_PID_FILTER_ENTRY_COUNT + 1u) ==
+               -EINVAL);
+        assert(ub320i_transport_program_pid_filter_table(
+                &io, 2, pids, 1) == -EINVAL);
+        assert(mock.request_count == 0);
+
+        mock.fail_write = 1;
+        assert(ub320i_transport_program_pid_filter_table(
+                &io, 0, pids, 1) == -EREMOTEIO);
+        assert(mock.request_count == 1);
+        assert(mock.requests[0].request == UB320I_BRIDGE_REQ_WRITE);
+        assert(mock.requests[0].value == 0x0100);
+        assert(mock.requests[0].index == 0x0023);
+}
+
 static void test_filter_preparation_stops_on_first_error(void)
 {
         struct mock_bridge mock = {
@@ -452,6 +537,9 @@ int main(void)
         test_opaque_query_shapes_and_raw_responses();
         test_captured_filter_preparation_order();
         test_filter_preparation_stops_on_first_error();
+        test_channel_index_bridge_write_encoding();
+        test_program_pid_filter_table();
+        test_pid_filter_table_validation_and_failure();
 
         puts("UB320-i bridge/stream control tests: PASS");
         return 0;
