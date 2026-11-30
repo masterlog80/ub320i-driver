@@ -45,8 +45,9 @@ static int mock_control_in(void *context,
 	}
 
 	response[0] = status;
-	if (request->length > 1)
-		response[1] = (ub320i_transport_u8)(request->value >> 8);
+	for (ub320i_transport_u16 i = 1; i < request->length; i++)
+		response[i] = (ub320i_transport_u8)(
+			(request->value >> 8) + (i - 1u));
 
 	return request->length;
 }
@@ -153,7 +154,7 @@ static void test_i2c_read_two_byte_result_and_validation(void)
         assert(ub320i_transport_i2c_read(&io, 0x5a, 0x09, 0,
                                          data, 2) == 0);
         assert(data[0] == 0x09);
-        assert(data[1] == 0xbb);
+        assert(data[1] == 0x0a);
         assert(mock.requests[0].value == 0x095a);
         assert(mock.requests[0].length == 3);
 
