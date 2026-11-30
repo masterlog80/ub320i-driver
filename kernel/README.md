@@ -430,6 +430,25 @@ additional object-state preconditions; the Linux driver does not yet recreate
 that property/control flow. No PID table is sent to the tuner by this helper
 unless a future caller explicitly invokes it.
 
+## Downstream uses of request-`0x0A` state fields (static analysis)
+
+The fields assigned by the type-`0x11` initialization call at VA `0x16939`
+have additional references in the Windows driver:
+
+- Device-context byte `+0x6D0` is checked when the asynchronous transfer
+  helper returns `STATUS_INVALID_PARAMETER` (`0xC000000D`). If it is not 1,
+  the transfer context length is changed to `0x1000` before error handling
+  continues; if it is 1, the ordinary error path is followed.
+- Device-context dword `+0x684` suppresses the 32-entry PID-list table write
+  when it equals 1. In the state-2 callback buffer scan, the same value selects
+  search start offset `0x200`; otherwise the state-derived offset is used
+  (`0x40` for state 2).
+
+These uses are recorded as raw data-flow only. They do not establish semantic
+names for either field. In particular, neither is documented as tuner lock,
+readiness, or reception state. Linux has no production caller for this
+initialization sequence, and these fields are not added to Linux device state.
+
 ## Channel-zero filter preparation coordinator (mock-tested; dormant)
 
 `ub320i_transport_prepare_channel0_filter()` composes the captured
