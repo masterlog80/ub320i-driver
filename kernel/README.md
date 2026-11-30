@@ -161,6 +161,36 @@ the channel-22 register values and the three gate-wrapped write triplets.
 Failure tests confirm that a failed target write still attempts gate closure,
 and that a failed gate-open does not continue to the target write.
 
+## Frontend lock and signal-level reconstruction (offline only)
+
+The original Windows x64 driver exposes two getters:
+
+- VA `0x15284` calls VA `0x1AEDC`. For channel zero, the predicate reads
+  encoded address `0xEE`, register `0x32`, and returns true only when
+  `(value & 0x0A) == 0x0A`. Nonzero channel indices return false without a
+  read. The meaning of the two individual bits is not established.
+- VA `0x1520C` calls VA `0x1AF28`. It first requires the same predicate,
+  then reads `0xEE:0x20..0x22`, `0xEE:0xD8`, and `0xEE:0xD9`. Bit 2 of
+  register `0x21` selects one of two calibration tables. The raw level is
+  `((reg_D8 & 0x03) << 8) | reg_D9`.
+
+The two threshold/output tables are reproduced exactly in
+`ub320i_frontend_status.h`. Values below the first threshold return 100;
+values at or above the final threshold return zero; each interval
+`[threshold[i], threshold[i + 1])` returns its corresponding table value.
+This is the vendor's 0–100-scale output, not a dBm measurement. The mode bit
+and lock-bit meanings remain unnamed.
+
+The transport helper reads each register separately using the existing
+10-attempt, 10-ms retry policy. It returns transport errors explicitly and
+leaves the caller's strength output unchanged on error; the Windows getter
+collapses failed reads to zero. The helper is compiled and host-tested but is
+not connected to probe, startup, a DVB frontend, or hardware.
+
+Run `make -C tests clean test` to check both calibration tables, interval
+boundaries, the lock predicate, exact register-read order, nonzero-channel
+behavior, and retry/error handling.
+
 ## Bulk-reader queue lifecycle model (offline only)
 
 The Windows x64 disassembly reconstructs a host-reader setup with eight transfer
