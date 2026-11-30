@@ -100,7 +100,7 @@ adapter with the type-0x11 framer/AES pipeline and validated TS sink:
 USB chunks -> ordered drain -> vendor-record framing -> AES transform ->
 188-byte TS validation/accounting -> caller-owned consumer. Runtime
 initialization requires the AP key, PC/session input, and the raw 58-byte
-device-configuration response read by the captured vendor-IN request 0x0C.
+status-prefixed EEPROM response read by the captured vendor-IN request 0x0C.
 The config parser extracts the three exact device-extension fields used by
 Windows; it does not infer them from USB descriptors or invent a random
 replacement.
