@@ -103,3 +103,8 @@ Its protocol also defines an I²C read operation using request `0x02`. This exte
 The request-field encodings can now be implemented as small helpers in a future research change, but do not call them from probe/startup yet. Before enabling any write on hardware, the complete KWorld startup order, prerequisite GPIO and gate state, caller retry policy, device-index behavior, response handling and register sequence need review as a single state machine.
 
 No USB command was sent to prepare this note. No kernel driver behavior is changed by this documentation update.
+
+
+## Linux implementation status
+
+`ub320i_transport_i2c_read()` now models the recovered per-operation retry policy for the currently observed one- and two-byte reads: request `0x02`, status byte `0x01`, up to 10 attempts with 10 ms gaps, and no output-buffer modification unless the full response succeeds. Host tests cover success after retries, exhaustion, short responses, request fields and length validation. This is still a transport primitive with no probe/startup or callback production caller.
