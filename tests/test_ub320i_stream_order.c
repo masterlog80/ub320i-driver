@@ -96,11 +96,13 @@ static void test_slot_reuse_gets_a_new_sequence(void)
                                              &index, &length));
         assert(index == 0 && length == 10);
         ub320i_stream_order_consumed(&order);
+        assert(!ub320i_stream_order_take_next(&order, slots, 2,
+                                              &index, &length));
 
         ub320i_stream_order_assign(&order, &slots[0]);
         assert(slots[0].sequence == 2);
-        assert(ub320i_stream_order_complete(&order, &slots[1], 0) == 0);
-        assert(ub320i_stream_order_complete(&order, &slots[0], 30) == 1);
+        assert(ub320i_stream_order_complete(&order, &slots[1], 0) == 1);
+        assert(ub320i_stream_order_complete(&order, &slots[0], 30) == 0);
         assert(ub320i_stream_order_take_next(&order, slots, 2,
                                              &index, &length));
         assert(index == 1 && length == 0);
