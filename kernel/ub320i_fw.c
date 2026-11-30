@@ -28,6 +28,7 @@
 #include "ub320i_stream_lifecycle.h"
 #include "ub320i_pid_property.h"
 #include "ub320i_callback_recovery.h"
+#include "ub320i_callback_predicate.h"
 #include "ub320i_callback_executor.h"
 
 #define UB320I_VENDOR_ID          0x1738
