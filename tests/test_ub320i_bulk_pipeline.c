@@ -103,7 +103,8 @@ static void test_ordered_chunks_emit_records_and_finish_tail(void)
 
 		if (amount > stream_length - offset)
 			amount = stream_length - offset;
-		ub320i_bulk_pipeline_urb_data(&pipeline, stream + offset, amount);
+		assert(ub320i_bulk_pipeline_urb_data(&pipeline, stream + offset,
+						     amount) == 0);
 		assert(pipeline.last_error == 0);
 		offset += amount;
 		chunk_index++;
@@ -133,6 +134,7 @@ static void test_validation_sticky_error_and_reset(void)
 	assert(ub320i_bulk_pipeline_init(&pipeline, collect_record, &sink) == 0);
 	assert(ub320i_bulk_pipeline_push(&pipeline, NULL, 1) == -EINVAL);
 	assert(pipeline.last_error == -EINVAL);
+	assert(ub320i_bulk_pipeline_urb_data(&pipeline, NULL, 0) == -EINVAL);
 	assert(ub320i_bulk_pipeline_push(&pipeline, NULL, 0) == -EINVAL);
 
 	assert(ub320i_bulk_pipeline_reset(&pipeline) == 0);
