@@ -2,7 +2,12 @@
 """Unit tests for the offline UB320-i MPEG-TS validator."""
 from __future__ import annotations
 
+import pathlib
+import sys
 import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 
 from scripts.inspect_ub320i_ts import inspect_transport_stream, mpeg_crc32
 
