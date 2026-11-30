@@ -31,7 +31,7 @@ typedef uint8_t ub320i_framer_u8;
 	((UB320I_BULK_SYNC_CONFIRM_RECORDS - 1u) * UB320I_BULK_RECORD_SIZE + 1u)
 #define UB320I_BULK_FRAMER_BUFFER_SIZE        512u
 
-typedef int (*ub320i_bulk_record_fn)(
+typedef void (*ub320i_bulk_record_fn)(
 		void *context,
 		const ub320i_framer_u8 record[UB320I_BULK_RECORD_SIZE]);
 
@@ -124,8 +124,6 @@ ub320i_bulk_framer_drain(struct ub320i_bulk_framer *framer,
 		return -EINVAL;
 
 	for (;;) {
-		int ret;
-
 		if (!framer->synchronized) {
 			if (framer->buffered < UB320I_BULK_SYNC_LOOKAHEAD)
 				return 0;
@@ -181,9 +179,7 @@ ub320i_bulk_framer_drain(struct ub320i_bulk_framer *framer,
 		if (framer->buffered < UB320I_BULK_RECORD_SIZE)
 			return 0;
 
-		ret = emit_record(emit_context, framer->buffer);
-		if (ret)
-			return ret;
+		emit_record(emit_context, framer->buffer);
 
 		memcpy(framer->previous_tail,
 		       framer->buffer + UB320I_BULK_RECORD_SIZE -
