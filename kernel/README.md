@@ -448,6 +448,29 @@ board-specific functional purpose is still unknown.
 tune the tuner, start the channel or enable filter-run.
 Do not interpret the `0x0A` reply as readiness or tuner lock.
 
+## Separate single-PID BDA reconfiguration path (analyzed; not implemented)
+
+The archived Windows driver has a distinct 8-byte property handler at VA
+`0x17758`. It stops channel zero, releases the old reader, snapshots the
+65-byte bridge image, resets the filter, writes one PID into slot zero, sets
+register `0x40` bits 0 and 3, then prepares a new reader and sends `0x06`.
+The payload also includes an opaque byte and a 32-bit setting transformed to
+a value from 1 through 40; neither field has a reliable semantic name yet.
+
+This differs from the main initialization order already represented by
+`ub320i_stream_lifecycle.h`: in this property path bits 0 and 3 are set
+together before the reader/channel start. The saved image is later used by a
+separate state/reconfiguration branch to restore registers through the
+chunked writer.
+
+The Linux transport layer now has the isolated primitives needed to express
+the register reads/writes, but **there is no single-PID state machine or
+production caller**. The Windows handler has additional object-state
+preconditions and does not check every intermediate operation's result at
+the call site. Do not combine this path with the normal startup sequence or
+invoke its USB operations until the recovery/state semantics have been
+reviewed.
+
 ## Stream activation lifecycle coordinator (mock-tested; dormant)
 
 `ub320i_stream_lifecycle.h` coordinates the captured parameter/filter/reader
