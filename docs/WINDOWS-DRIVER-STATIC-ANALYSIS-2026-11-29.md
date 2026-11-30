@@ -273,6 +273,12 @@ It returns the one-byte response to its caller. The x64 driver calls this helper
 
 The capture contains two requests `0x0A`, both with zero setup values and one-byte response `01`. That value is an observed response, not a proven “ready”, “locked”, or “success” flag.
 
+The two fields assigned by this initialization call have additional static references:
+- Device-context byte `+0x6D0` is checked at VA `0x11F86` when an asynchronous transfer helper returns `STATUS_INVALID_PARAMETER` (`0xC000000D`). Value 1 follows the ordinary error path; a value other than 1 causes the transfer context length to be changed to `0x1000` (4096) before error handling continues. The field is initially set to 1 at VA `0x165D3`, then overwritten by the request-`0x0A` fold.
+- Device-context dword `+0x684` is checked by the PID-list property handler at VA `0x16CCA`: value 1 bypasses the 32-entry PID-table writer, while a different value allows the table to be built and written. In the state-2 callback scan at VA `0x17C6E`, it selects search offset `0x200` when equal to 1, otherwise the state-derived offset (`0x40` for state 2). The per-channel context allocator initially writes 1 to this field at VA `0x12E5F`; the request-`0x0A` fold can overwrite it.
+
+These use sites do not establish a semantic name for either field. They must not be called tuner lock, ready, filter enabled or reception state without further evidence.
+
 ### Request `0x12`
 
 There is one identified x64 call site at VA `0x16A9D`. It constructs request `0x12` inline and calls the common vendor-IN helper at VA `0x10FC0`. The call is conditional: the device-type byte must be `0x11`, and capability flag `+0x4736A` must equal zero. The capability probe stores `1` there on success and `0` on failure; the `0x16A80` comparison skips request `0x12` only when the flag equals `1`.
