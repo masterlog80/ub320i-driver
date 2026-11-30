@@ -128,6 +128,20 @@ This produces the capture's exact setup bytes `c0 14 ee 02 01 00 02 00`: `bmRequ
 
 The 22 captured submissions are all to the same warm tuner (USB bus 1, device address 8). Their four timestamp clusters contain 8, 8, 3 and 3 requests: 17:54:07.866–17:54:07.886, 17:54:10.123–17:54:10.142, 17:54:13.191–17:54:13.197, and 17:55:04.328–17:55:04.334 JST. This shape is consistent with the x64 driver's eight-operation sequence at VA `0x1AD80` (eight calls into the `DL=0` branch of `0x1A8E8`) being run twice, plus the three-call selector-5/6/7 sequence in the frequency routine at VA `0x1A78C` being run twice. This is a static call-path / capture-shape correlation, not a captured kernel call stack, so it establishes a strong fit rather than proving the reason for each invocation.
 
+### Gate-like wrapper around encoded tuner address byte `0xC0`
+
+The caller at VA `0x1A8E8` explains the three-transfer groups seen in the capture. The wrapper receives a device index, a one-byte register selector and a pointer to one byte of data. For device index zero it executes:
+
+1. A mode-4 call through retry wrapper VA `0x1A5B8`: encoded address byte `0xEE`, register `0x02`, data `0x01`. This builds request `0x14` with `wValue=0x02EE`, `wIndex=1`, `wLength=2`.
+2. A mode-0 call through the same retry wrapper: encoded address byte `0xC0`, the caller's selector register and one data byte. This builds request `0x03`, with the data byte in low `wIndex`.
+3. A mode-0 call to encoded address byte `0xEE`, register `0x02`, data `0x00`. This builds request `0x03`, `wValue=0x02EE`, `wIndex=0`, `wLength=2`.
+
+For nonzero device index the wrapper skips the `0xEE:0x02` pre- and post-operations and performs only the `0xC0` write. The retry wrapper at VA `0x1A5B8` calls the mode builder at VA `0x15E78`, accepts return value `1`, and otherwise waits 10 ms and retries up to ten attempts. The capture's 22 triplets all have the expected status-prefixed responses; the open/write/close operations are separated by roughly 0.8–1.2 ms.
+
+This exact repeated bracket strongly suggests that `0xEE:0x02` controls an I²C gate/repeater for access to the device at encoded address byte `0xC0`. The control-register sequencing is direct disassembly and capture evidence; the physical bridge identity and electrical I²C waveform are not established by USBPcap alone.
+
+The 22 triplets comprise 8 writes to `C0:00..07` twice (two identical initialization blocks), then three writes to `C0:05..07` twice (two frequency selections). The captured tuner-register bytes match the channel table: `70/67/A0` is channel 13 (473 MHz), `70/73/70` is channel 22 (527 MHz), and `70/76/10` is channel 24 (539 MHz). See [I²C gate and tuner-write reconstruction](I2C-GATE-TUNER-WRITE-RECONSTRUCTION-2026-11-30.md).
+
 Do not change or replace the user's installed driver as part of this investigation.
 
 ## AS11Loader driver model, firmware recovery and USB transfer path
@@ -269,7 +283,7 @@ The x64 frequency-selection routine at VA `0x1A78C` scans a 56-record table in `
 
 The routine accepts a requested frequency within `±1000 kHz` of a table center. It loads the two channel-specific bytes and calls a shared helper three times with register selectors `5`, `6`, and `7`: selector 5 receives constant `0x70`; selectors 6 and 7 receive the two bytes from the selected channel record. The extracted table is preserved in [TUNER-CHANNEL-TABLE-2026-11-29.md](TUNER-CHANNEL-TABLE-2026-11-29.md).
 
-This strongly supports a three-register tuner programming sequence and recovers the exact channel lookup values. However, the common vendor-control helper is IN-direction. The `0x14` setup-field construction is now reconciled with the capture, but that does not by itself prove how the downstream bridge/tuner interprets the operation. Treat the table values and helper arguments as static facts; do not assume they are transmitted as a conventional I²C OUT payload. The gate/open/close operation and actual tuner-side serialization still need to be established.
+The capture now correlates the three selectors with real setup packets: register 5 receives constant `0x70`, registers 6/7 receive the selected table bytes, and each individual write is bracketed by the `0xEE:0x02` gate-like sequence described above. For the captured device-index-zero path, the initial `0xC0:00..07` block is written twice and the later selector-5/6/7 channel selections match channels 22 and 24 exactly. The shared USB control helper is vendor-IN; tuner write bytes are carried in setup `wIndex`, not a USB OUT data stage. No physical I²C waveform or ACK has been captured, so retain the vendor-encoded address bytes and avoid assuming a particular 7-bit address or physical bridge identity.
 
 ## Dynamic AES inputs: Kernel Streaming property path
 
@@ -347,8 +361,8 @@ The former `scripts/transform_ub320i_stream.py` prototype has been removed becau
 
 1. **Recover the dynamic packet-AES inputs.** Obtain the 32-byte payload passed through KS property ID 9 (two 16-byte blocks) and reconstruct the contexts at `+0x46ED4`/`+0x47104`. The USBPcap capture confirms the AES branch but cannot contain this upper-layer property buffer.
 2. **Validate decoded transport packets.** After recovering the exact AES context and applying the vendor packet routine, verify sync, adaptation-field lengths, continuity counters, PAT/PMT and PES structure. Current alignment/header checks are not sufficient to claim a valid TS.
-3. **Complete the `bRequest=0x14` semantic trace.** The captured `wIndex=1` is now explained by the mode-4 builder copying a caller byte into the setup descriptor's low index byte. Determine the device-side meaning and relationship of this operation to tuner-gate/selector programming.
-4. **Finish tuner-control correlation.** The captured `bRequest=0x13` sequence matches the dynamic runtime array in the vendor routine; continue tracing the gate and selector 5/6/7 operations to determine exact hardware serialization.
+3. **Complete the `bRequest=0x13` and device-gate trace.** The `0x14`/`0x03` open/write/close wrapper is now reconstructed and correlated across all 22 capture triplets. The exact physical bridge identity, electrical gate behavior and `0x13` relation to this path still need independent confirmation.
+4. **Validate tuner lock and stream path.** Selector 5/6/7 values are correlated to the 56-entry channel table and captured frequency changes; the remaining work is to identify the status/lock checks and the bridge/pipe/PID path before implementing tuning.
 5. **Reconstruct startup and reset.** Determine GPIO pin mapping, polarity, physical reset edge and complete retry behavior.
 6. **Implement and test Linux userspace bring-up.** Use the verified image and exact four-segment transfer layout, then confirm warm enumeration, tuner lock and validated TS output on hardware.
 
