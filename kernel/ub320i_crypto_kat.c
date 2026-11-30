@@ -157,7 +157,7 @@ static void ub320i_crypto_pipeline_kat_record(
 static int __init ub320i_crypto_kat_init(void)
 {
 	/* Deterministic AP-key candidate for the synthetic CPU-only vector. */
-	static const u8 test_ap_key[UB320I_CRYPTO_AES128_KEY_SIZE] = {
+	static const u8 normal_ap_key[UB320I_CRYPTO_AES128_KEY_SIZE] = {
 		0x07, 0x44, 0xb8, 0x6e, 0xbf, 0x99, 0x46, 0x72,
 		0xbd, 0xcb, 0x76, 0x38, 0xd9, 0x86, 0xf0, 0x98,
 	};
