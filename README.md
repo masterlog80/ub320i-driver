@@ -46,9 +46,11 @@ The x64 vendor BDA driver now provides additional static details for several req
 | `0x04`, `0x05` | Per-channel filter-register read/write; `0x40` is filter control and `0x41+` includes filter words (cross-model ASV5211 corroboration) |
 | `0x06`, `0x07` | Per-channel firmware stream start/stop; channel 0 maps to bulk endpoint `0x81` in the capture |
 | `0x09` | Per-channel filter reset; captured `wValue=0x0100` is channel 0, mode 1 (cross-model ASV5211 corroboration) |
+| `0x0A` | Opaque one-byte query used by a property-read path and type-0x11 initialization; response meaning unknown |
+| `0x12` | Opaque one-byte request on a conditional type-0x11 path; response not interpreted by the caller |
 | `0x13` | Initialization parameter operation; captured 16-entry sequence and four repeated `391E` calls exactly match the vendor's dynamic runtime array |
 
-Other commands exist and have not been fully catalogued. The captured `0x13` runtime initialization array matches the vendor's dynamic sequence. The `0x14` setup fields are now explained: its mode-4 builder initially clears `wIndex` but then copies one caller byte (`0x01`) into the low index byte, producing captured `wIndex=1`. Hardware-side semantics and ordering still need to be established before implementation.
+Other commands exist and have not been fully catalogued. Requests `0x0A` and `0x12` are opaque one-byte vendor-IN operations; their exact call sites and conditional behavior are documented in [the request analysis](docs/OPAQUE-STATUS-REQUESTS-0A-12-ANALYSIS-2026-11-30.md). The `0x13` runtime initialization array matches the vendor's dynamic sequence. The `0x14` setup fields and its role in the gate-like open/write/close pattern are reconstructed; the physical identity and electrical function of the gated device remain unverified.
 
 ### Important distinction in the Windows disassembly notes
 

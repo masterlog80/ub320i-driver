@@ -242,18 +242,48 @@ The request-builder routines provide more precise fields than the earlier reques
 |---|---:|---|
 | `0x02` | `0x1153C` | I²C-read-shaped vendor-IN helper: `wValue` low byte is caller address and high byte is register; `wIndex` is a caller-supplied byte; `wLength=1+read length`; requires response byte 0 to equal `1`, then copies the following bytes to the caller. The captured reads use `wIndex=0`; capability probe `wValue=0x095A` returns status `00`, so it fails the helper's success check. |
 | `0x03` | `0x11630` | I²C-write-shaped vendor-IN helper: `wValue` low byte is caller address and high byte is register; it initializes `wIndex=0` then copies 1–2 caller data bytes into `wIndex` (low byte first); `wLength=data length+1`; requires response byte 0 to equal `1`. This is setup-field data, not a USB OUT data-stage payload. Direct disassembly and the capture agree; see [I²C read/write reconstruction](I2C-READ-WRITE-RECONSTRUCTION-2026-11-30.md). |
-| `0x04` | `0x118B8` | Bridge-register family; `wValue` includes an address/direction bit; `wIndex=0`; response bytes after the first status byte are copied to caller. |
-| `0x05` | `0x11990` | Paired bridge-register family; `wValue` includes an address/direction bit; `wIndex=0`; used by a helper that iterates over two-byte register/value entries. Exact semantic direction still needs correlation. |
-| `0x06`, `0x07` | `0x112A4`, `0x11304` | One-byte vendor IN requests; `wValue` comes from a caller argument and `wIndex=0`. The capture's zero-valued `wValue` start/stop calls fit these builders. |
-| `0x08` | `0x11364` | One-byte vendor IN request; `wValue` is assembled from two caller bytes; the returned byte is cached in device state. |
+| `0x04` | `0x118B8` | Channel-filter-register read: `wValue` low byte = register, high byte = zero, `wIndex=0`, `wLength=read length+1`; response bytes after the leading status byte are copied to caller. |
+| `0x05` | `0x11990` | Channel-filter-register write: low `wValue` byte = register, high byte = first data byte; subsequent data bytes are packed low-first into `wIndex`; `wLength=data length+1`. Multi-register helper `0x15BD8` chunks at up to three data bytes and advances by the actual chunk length. Independent ASV5211 code identifies register `0x40` as filter control and `0x41+` as filter words. |
+| `0x06`, `0x07` | `0x112A4`, `0x11304` | One-byte vendor-IN commands; `wValue` low byte = stream channel, `wIndex=0`, `wLength=1`. KWorld resource lifecycle identifies start/stop; independent ASV5211 code corroborates per-channel firmware stream start/stop, with channel 0 mapped to endpoint `0x81` and channel 1 to `0x82`. |
+| `0x08` | `0x11364` | One-byte vendor-IN GPIO masked update; `wValue` is assembled from two caller bytes, independently corroborated as low byte = value and high byte = mask; raw reply is cached in device state. |
+| `0x09` | `0x11474` | One-byte vendor-IN channel-filter reset request; capture uses `wValue=0x0100`, `wIndex=0`, `wLength=1`. The channel/mode interpretation is corroborated by an independent ASV5211 implementation; exact UB320-i filter preservation behavior is not proven. |
+| `0x0A` | `0x114E0` | Fixed vendor-IN query with `wValue=0`, `wIndex=0`, `wLength=1`; returns the one-byte payload to the caller. Used by a property-read path and during type-`0x11` initialization; device-side meaning unknown. |
+| `0x12` | `0x16A9D` call site | Inline vendor-IN request with zero `wValue`/`wIndex` and one-byte data stage; conditionally issued on the type-`0x11` branch when object byte `+0x4736A` is nonzero. The immediate caller does not inspect the response byte. |
 | `0x13` | `0x11B88` | One-byte vendor IN request; `wValue=(high byte << 8) | low byte`; `wIndex=0`. The captured 16-entry initialization array plus four repeated `391E` requests match the vendor routine's dynamic per-device byte array exactly. |
-| `0x14` | `0x15E78` mode 4 (x64); `0x11574` (x86) | Generic vendor IN request; `wValue=(high byte << 8) | low byte`; the builder zeroes `wIndex` and then copies the caller buffer starting at the low index byte. In the captured mode-4 caller path, the source byte is `0x01` and the copy length is one, yielding `wIndex=0x0001` and `wLength=2`. Uses a two-second timeout. |
+| `0x14` | `0x15E78` mode 4 (x64); `0x11574` (x86) | I²C write-without-STOP mode: `wValue` low byte = address byte, high byte = register; caller write data is copied into low `wIndex`; `wLength=data length+1`. The captured caller at `0x1A8E8` sends `EE:02=01`, producing `wValue=0x02EE`, `wIndex=1`, `wLength=2`. It is the gate-open phase of the 22 observed tuner-write triplets. |
 | `0x17` | `0x1179C` | Register-read helper: `wValue` is the one-byte register selector, `wIndex=0`, `wLength=1+requested data length`, one-second timeout. The helper drops the first response byte and copies the rest to the caller. |
 | `0x18` | `0x11854` | Fixed `wValue=1`, `wIndex=0`, two-byte vendor IN request; checks the first response byte for `1`. |
 
 One code path at VA `0x164DC` calls the `0x17` helper for register `2`. If the two returned bytes are `16 52`, it selects device type `0x16`; otherwise it selects type `0x11`, sets the alternate-stream flag, and follows a different GPIO/stream path. The capture note's response `01 11 52` therefore matches the driver's type-`0x11` fallback branch; it is not necessarily an error or an unsupported chip ID.
 
-### Static `bRequest=0x13` sequence
+### Opaque one-byte requests: `0x0A` and `0x12`
+
+The capture contains two one-byte vendor-IN operations whose call sites can be traced but whose firmware-side meanings remain unknown. They are documented here so they are not mistaken for confirmed tuner-lock, reset or power controls.
+
+### Request `0x0A`
+
+The helper at VA `0x114E0` builds a vendor-IN control request with:
+
+- `bRequest=0x0A`;
+- `wValue=0`;
+- `wIndex=0`;
+- `wLength=1`.
+
+It returns the one-byte response to its caller. The x64 driver calls this helper from a property-read path at VA `0x156A4`, and also during the type-`0x11` initialization path at VA `0x16939`. In the initialization path, this occurs after the channel-filter reset request `0x09`, the register-`0x40` update, and writes to filter words `0x41`/`0x43`. The caller stores/propagates the returned byte as device state; it does not expose a documented bit-field interpretation.
+
+The capture contains two requests `0x0A`, both with zero setup values and one-byte response `01`. That value is an observed response, not a proven “ready”, “locked”, or “success” flag.
+
+### Request `0x12`
+
+There is one identified x64 call site at VA `0x16A9D`. It constructs request `0x12` inline and calls the common vendor-IN helper at VA `0x10FC0`. The call is conditional: the device-type byte must be `0x11`, and object byte `+0x4736A` must differ from zero.
+
+The capture shows two requests `0x12`, each with `wValue=0`, `wIndex=0`, `wLength=1`, and response byte `01`. The immediate caller does not test or otherwise consume that returned byte. The code/capture combination establishes the conditional request shape but does not identify the firmware-side action.
+
+### Implementation boundary
+
+Neither request should be used as a tuner-lock check, reset, power state or readiness probe in Linux without further evidence. The current native Linux module does not issue either request. No USB command was sent while producing this analysis.
+
+## Static `bRequest=0x13` sequence
 
 Within the type-0x11 initialization path, the routine at VA `0x19185` emits a 16-entry `bRequest=0x13` sequence when the capability-probe flag `+0x4736A` is zero. The low bytes of `wValue` follow the bit-reversed order `00, 10, 08, 18, 04, 14, 0C, 1C, 02, 12, 0A, 1A, 06, 16, 0E, 1E`. The high bytes are read **dynamically** from a per-device runtime array at object offset `+0x17EAF`, not from the static 32-byte constant at VA `0x289C0`. The capture records those runtime bytes as `86 B1 90 80 2C 5D 7D 40 7A 54 E2 92 7A 31 3B 39`. The routine then issues four additional operations with low byte `0x1E`; it reads the repeated high byte from object offset `+0x17EBE`, which is `0x39` in the capture, yielding four repeated `0x391E` requests.
 
@@ -361,10 +391,10 @@ The former `scripts/transform_ub320i_stream.py` prototype has been removed becau
 
 1. **Recover the dynamic packet-AES inputs.** Obtain the 32-byte payload passed through KS property ID 9 (two 16-byte blocks) and reconstruct the contexts at `+0x46ED4`/`+0x47104`. The USBPcap capture confirms the AES branch but cannot contain this upper-layer property buffer.
 2. **Validate decoded transport packets.** After recovering the exact AES context and applying the vendor packet routine, verify sync, adaptation-field lengths, continuity counters, PAT/PMT and PES structure. Current alignment/header checks are not sufficient to claim a valid TS.
-3. **Complete the `bRequest=0x13` and device-gate trace.** The `0x14`/`0x03` open/write/close wrapper is now reconstructed and correlated across all 22 capture triplets. The exact physical bridge identity, electrical gate behavior and `0x13` relation to this path still need independent confirmation.
-4. **Validate tuner lock and stream path.** Selector 5/6/7 values are correlated to the 56-entry channel table and captured frequency changes; the remaining work is to identify the status/lock checks and the bridge/pipe/PID path before implementing tuning.
-5. **Reconstruct startup and reset.** Determine GPIO pin mapping, polarity, physical reset edge and complete retry behavior.
-6. **Implement and test Linux userspace bring-up.** Use the verified image and exact four-segment transfer layout, then confirm warm enumeration, tuner lock and validated TS output on hardware.
+3. **Finish the ASICEN initialization/control trace.** The captured `0x13` parameter sequence is matched to the runtime array, but its complete relationship to filter initialization and the opaque `0x0A`/`0x12` requests is not yet explained.
+4. **Validate tuner lock and stream path.** Selector 5/6/7 values are correlated to the 56-entry channel table, and filter/channel start controls are mapped; identify a genuine lock indication and reconstruct the encrypted stream path before claiming reception.
+5. **Complete startup/reset semantics.** Determine GPIO pin mapping, polarity, physical reset edge, the separate `0xFBxx` helper, and full retry behavior.
+6. **Extend the native Linux kernel driver in guarded stages.** Preserve the verified firmware-loader/read-only-probe checkpoint; add operational helpers only after call ordering and state preconditions are settled, then validate warm enumeration, filter/tuner lock, bulk streaming and decrypted TS output on hardware.
 
 ## Safety boundary
 
