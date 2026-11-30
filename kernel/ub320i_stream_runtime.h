@@ -42,24 +42,25 @@ struct ub320i_stream_runtime {
 static inline int
 ub320i_stream_runtime_init(struct ub320i_stream_runtime *runtime,
                            struct usb_interface *intf,
+                           const ub320i_crypto_u8 ap_key[
+                                   UB320I_CRYPTO_AES128_KEY_SIZE],
+                           const ub320i_crypto_u8 pc_session_key[
+                                   UB320I_CRYPTO_AES128_KEY_SIZE],
+                           const ub320i_crypto_u8 extension_611[8],
+                           const ub320i_crypto_u8 extension_5e3[2],
+                           const ub320i_crypto_u8 extension_5e5[2],
                            ub320i_ts_sink_record_fn consume,
                            void *consume_context)
 {
-        struct usb_device *udev;
-        u16 vendor_id;
-        u16 product_id;
         int ret;
 
         if (!runtime || !intf || !consume)
                 return -EINVAL;
 
         memset(runtime, 0, sizeof(*runtime));
-        udev = interface_to_usbdev(intf);
-        vendor_id = le16_to_cpu(udev->descriptor.idVendor);
-        product_id = le16_to_cpu(udev->descriptor.idProduct);
-
-        ret = ub320i_crypto_session_init(&runtime->session,
-                                         vendor_id, product_id);
+        ret = ub320i_crypto_session_derive_from_extension(
+                        &runtime->session, ap_key, pc_session_key,
+                        extension_611, extension_5e3, extension_5e5);
         if (ret)
                 return ret;
 
