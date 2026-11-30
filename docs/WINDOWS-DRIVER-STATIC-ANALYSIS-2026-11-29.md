@@ -429,14 +429,19 @@ reach the PID paths:
   the byte length by two and calls the PID-list handler at VA `0x16C78`
   (call at `0x15894`) with the 16-bit PID count. The handler requires a
   non-null array, a nonzero per-device context state at object offset
-  `+0x680`, and no more than 32 entries. It separately checks the device-
-  context dword at `+0x684`: value 1 bypasses the PID-table writer, while a
-  different value allows the table to be built and written. When writing is
-  allowed, it copies the supplied values into a 32-entry local array,
-  zero-fills unused entries, and calls VA `0x15B50` with a count of 32.
-  The allocator initially sets `+0x684` to 1 at VA `0x12E5F`; the request-
-  `0x0A` state fold can overwrite it. Neither `+0x680` nor `+0x684` has a
-  proven semantic name, and they are independent conditions.
+  `+0x680`, and no more than 32 entries. The per-channel allocator writes
+  zero to `+0x680` at VA `0x12E58`; the type-`0x11` initialization routine
+  sets `r15d=1` at VA `0x1651B` and unconditionally writes it to
+  `+0x680` at VA `0x1698D`. Thus the nonzero precondition is established
+  after the type-`0x11` initialization reaches that point. The handler
+  separately checks the device-context dword at `+0x684`: value 1 bypasses
+  the PID-table writer, while a different value allows the table to be built
+  and written. When writing is allowed, it copies the supplied values into a
+  32-entry local array, zero-fills unused entries, and calls VA `0x15B50`
+  with a count of 32. The allocator initially sets `+0x684` to 1 at VA
+  `0x12E5F`; the request-`0x0A` state fold can overwrite it. The same
+  initialization routine clears parent flag `+0x688` at VA `0x16994`.
+  None of these fields has a proven semantic name.
 - **Selector 2:** requires exactly eight payload bytes and calls the
   single-PID handler at VA `0x17758` (call at `0x15849`), passing the PID,
   opaque byte 2, and dword at bytes 4–7 as separate arguments.
