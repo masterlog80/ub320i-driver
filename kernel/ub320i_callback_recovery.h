@@ -72,6 +72,11 @@ struct ub320i_callback_recovery_input {
         ub320i_callback_u8 channel;
         ub320i_callback_u8 predicate_known;
         ub320i_callback_u8 predicate_value;
+        ub320i_callback_u8 buffered_length_high; /* extension +0x40B */
+        ub320i_callback_u8 buffered_length_low;  /* extension +0x40C */
+        ub320i_callback_u8 buffer_metadata_d;    /* extension +0x40D */
+        ub320i_callback_u8 buffer_metadata_e;    /* extension +0x40E */
+        ub320i_callback_u32 requested_length;
         ub320i_callback_u32 producer_counter;
         ub320i_callback_u32 consumer_counter;
 };
@@ -83,6 +88,9 @@ struct ub320i_callback_recovery_result {
         ub320i_callback_u8 restart_required;
         ub320i_callback_u8 consumer_counter_updated;
         ub320i_callback_u32 next_consumer_counter;
+        ub320i_callback_u32 buffered_length;
+        /* Bytes overlaid at caller-buffer offsets +1, +2, +3, +4. */
+        ub320i_callback_u8 buffer_overlay[4];
 };
 
 /*
@@ -124,8 +132,22 @@ ub320i_callback_recovery_decide(
         result->restart_required = 0;
         result->consumer_counter_updated = 0;
         result->next_consumer_counter = input->consumer_counter;
+        result->buffered_length = 0;
+        result->buffer_overlay[0] = 0;
+        result->buffer_overlay[1] = 0;
+        result->buffer_overlay[2] = 0;
+        result->buffer_overlay[3] = 0;
 
         if (state == 1u) {
+                result->buffered_length =
+                        ub320i_callback_buffered_result_length(
+                                input->buffered_length_high,
+                                input->buffered_length_low,
+                                input->requested_length);
+                result->buffer_overlay[0] = input->buffered_length_low;
+                result->buffer_overlay[1] = input->buffered_length_high;
+                result->buffer_overlay[2] = input->buffer_metadata_e;
+                result->buffer_overlay[3] = input->buffer_metadata_d;
                 result->deliver_buffer = 1;
                 common_active_path = 1;
                 result->action = UB320I_CALLBACK_DELIVER_BUFFER;

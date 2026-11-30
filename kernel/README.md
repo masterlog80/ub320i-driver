@@ -490,7 +490,12 @@ handler. It does not issue any bridge request or change device state.
 
 The Windows callback/state branch at VA `0x17960` uses per-channel state
 `+0x3AC`, active marker `+0x3A8`, and counters `+0x3BC`/`+0x3C0`.
-State 1 returns a bounded buffered-data slice; state 2 compares counters and,
+State 1 copies a bounded slice from per-channel buffer `+0x40A`; after the
+copy it overlays caller-buffer offsets `+1..+4` with extension bytes
+`+0x40C`, `+0x40B`, `+0x40E`, `+0x40D` respectively, and reports the byte
+count through the separate output-length pointer. The pure decision result now
+exposes both the capped length and this exact overlay order; it still does not
+copy the buffer. State 2 compares counters and,
 when changed, calls helper `0x1AEDC`. A true predicate returns state 2; a
 false predicate changes state to 4. Other states enter common active-channel
 handling. The predicate's meaning is unknown.
