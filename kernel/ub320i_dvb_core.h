@@ -99,13 +99,14 @@ ub320i_dvb_core_consume_ts(void *context,
 static inline void
 ub320i_dvb_core_cleanup(struct ub320i_dvb_core *core)
 {
+        /* Stop frontend polling/tuning before feed teardown can stop the RF path. */
+        if (core->frontend.registered)
+                ub320i_dvb_frontend_unregister(&core->frontend);
+
         if (core->dmxdev_initialized) {
                 dvb_dmxdev_release(&core->dmxdev);
                 core->dmxdev_initialized = false;
         }
-
-        if (core->frontend.registered)
-                ub320i_dvb_frontend_unregister(&core->frontend);
 
         if (core->stream_initialized) {
                 ub320i_stream_runtime_destroy(&core->stream);
