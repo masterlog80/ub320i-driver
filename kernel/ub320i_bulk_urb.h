@@ -13,7 +13,8 @@
  * The completion callback copies each non-empty transfer into a per-slot
  * staging buffer and queues work. The data callback therefore runs in
  * workqueue/process context and may sleep, but must not retain its staging
- * buffer after returning or synchronously call stop/destroy.
+ * buffer after returning or synchronously call stop/destroy. A negative
+ * callback result marks the reader failed and prevents further resubmission.
  */
 #ifdef __KERNEL__
 #include <linux/errno.h>
@@ -26,9 +27,10 @@
 
 #include "ub320i_stream_queue.h"
 
-typedef void (*ub320i_bulk_urb_data_fn)(void *context,
-                                        const u8 *data,
-                                        size_t length);
+/* Return 0 to continue streaming, or a negative errno to stop the reader. */
+typedef int (*ub320i_bulk_urb_data_fn)(void *context,
+                                      const u8 *data,
+                                      size_t length);
 
 struct ub320i_bulk_urb;
 
