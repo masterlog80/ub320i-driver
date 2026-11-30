@@ -373,9 +373,8 @@ valid MPEG-TS, and it does not parse PAT/PMT or continuity counters.
 
 **Not connected to probe, startup, the real URB adapter, or DVB.** The helper
 does not send request `0x13`, request `0x06`/`0x07`, or change filter
-register `0x40`. The random session key remains a static-code-flow-based proposal pending
-physical-device validation. Keep `enable_startup=false` and the URB reader
-dormant.
+register `0x40`. The random session key remains a static-code-flow-based proposal pending physical-device
+validation. Keep `enable_startup=false` and the URB reader dormant.
 
 ## Captured bulk device-record framing
 
