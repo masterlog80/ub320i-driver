@@ -723,8 +723,9 @@ USBPcap record has a non-empty `dataLength`; its status is reported separately
 by the test rather than silently omitting the captured bytes.
 
 This validates offline reassembly of the supplied capture, not a live Linux
-URB stream. The framer is not yet connected to a USB bulk-completion callback,
-and the AES record transform is not yet connected to the framer or DVB demux.
+URB stream. The framer and AES transform are composed with the USB
+bulk-completion adapter in the dormant runtime; that chain is not activated by
+probe and is not connected to a DVB demux.
 See [the detailed bulk-record reconstruction](../docs/BULK-RECORD-FRAMING-RECONSTRUCTION-2026-11-30.md).
 
 To keep the GPIO operations disabled, use the normal module load with no
