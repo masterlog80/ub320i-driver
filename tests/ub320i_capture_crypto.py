@@ -504,6 +504,13 @@ def validate_decrypted_capture(raw):
         pid0_packets = [
             packet for packet in packets if packet["pid"] == 0
         ]
+        pusi_packets = [
+            packet for packet in packets if packet["pusi"]
+        ]
+        pusi_samples = [
+            (packet["pid"], packet["payload"][:16].hex())
+            for packet in pusi_packets[:20]
+        ]
         pid0_samples = []
         for packet in pid0_packets[:8]:
             payload = packet["payload"]
