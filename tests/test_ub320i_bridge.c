@@ -18,6 +18,7 @@ struct mock_bridge {
         ub320i_transport_u8 opaque_response;
         unsigned int fail_read;
         unsigned int fail_write;
+        unsigned int fail_opaque;
 };
 
 static int mock_control_in(void *context,
@@ -69,10 +70,13 @@ static int mock_control_in(void *context,
         }
 
         if (request->request == UB320I_BRIDGE_REQ_OPAQUE_0A ||
-            request->request == UB320I_BRIDGE_REQ_OPAQUE_12)
+            request->request == UB320I_BRIDGE_REQ_OPAQUE_12) {
+                if (mock->fail_opaque)
+                        return -EIO;
                 response[0] = mock->opaque_response;
-        else
+        } else {
                 response[0] = mock->channel_status;
+        }
         return request->length;
 }
 
@@ -336,27 +340,17 @@ static void test_captured_filter_preparation_order(void)
                 .opaque_response = 0x6d,
         };
         struct ub320i_transport_io io = mock_io(&mock);
-        const ub320i_transport_u8 word[] = { 0x1f, 0xff };
-        ub320i_transport_u8 control = 0;
         ub320i_transport_u8 opaque = 0;
 
         mock.registers[0x40] = 0x04;
 
-        assert(ub320i_transport_filter_reset(&io, 0, 1) == 0);
-        assert(ub320i_transport_filter_set_ts_input(&io, 1, &control) == 0);
-        assert(control == 0x07);
+        assert(ub320i_transport_prepare_channel0_filter(&io, &opaque) == 0);
+        assert(opaque == 0x6d);
         assert(mock.registers[0x40] == 0x07);
-
-        assert(ub320i_transport_bridge_write(&io, 0x41, word, 2) == 0);
-        assert(ub320i_transport_bridge_write(&io, 0x43, word, 2) == 0);
         assert(mock.registers[0x41] == 0x1f);
         assert(mock.registers[0x42] == 0xff);
         assert(mock.registers[0x43] == 0x1f);
         assert(mock.registers[0x44] == 0xff);
-
-        assert(ub320i_transport_opaque_query(
-                &io, UB320I_BRIDGE_REQ_OPAQUE_0A, &opaque) == 0);
-        assert(opaque == 0x6d);
 
         assert(mock.request_count == 6);
 
@@ -390,6 +384,61 @@ static void test_captured_filter_preparation_order(void)
         assert(mock.requests[5].length == 1);
 }
 
+static void test_filter_preparation_stops_on_first_error(void)
+{
+        struct mock_bridge mock = {
+                .response_status = 0x01,
+                .channel_status = 0x00,
+                .opaque_response = 0x6d,
+        };
+        struct ub320i_transport_io io = mock_io(&mock);
+        ub320i_transport_u8 opaque = 0xa5;
+
+        /* A failed filter-reset response prevents all later operations. */
+        assert(ub320i_transport_prepare_channel0_filter(&io, &opaque) ==
+               -EREMOTEIO);
+        assert(mock.request_count == 1);
+        assert(mock.requests[0].request == UB320I_BRIDGE_REQ_FILTER_RESET);
+        assert(opaque == 0xa5);
+
+        /* A failed 0x40 read prevents its write and filter-word programming. */
+        memset(&mock, 0, sizeof(mock));
+        mock.response_status = 0x01;
+        mock.channel_status = 0x01;
+        mock.fail_read = 1;
+        io = mock_io(&mock);
+        assert(ub320i_transport_prepare_channel0_filter(&io, &opaque) ==
+               -EREMOTEIO);
+        assert(mock.request_count == 2);
+        assert(mock.requests[0].request == UB320I_BRIDGE_REQ_FILTER_RESET);
+        assert(mock.requests[1].request == UB320I_BRIDGE_REQ_READ);
+
+        /* A failed 0x40 write prevents both filter-word writes and 0x0A. */
+        memset(&mock, 0, sizeof(mock));
+        mock.response_status = 0x01;
+        mock.channel_status = 0x01;
+        mock.fail_write = 1;
+        io = mock_io(&mock);
+        assert(ub320i_transport_prepare_channel0_filter(&io, &opaque) ==
+               -EREMOTEIO);
+        assert(mock.request_count == 3);
+        assert(mock.requests[2].request == UB320I_BRIDGE_REQ_WRITE);
+        assert(mock.requests[2].value == 0x0740);
+
+        /* The opaque query is last; a transport error leaves its output intact. */
+        memset(&mock, 0, sizeof(mock));
+        mock.response_status = 0x01;
+        mock.channel_status = 0x01;
+        mock.fail_opaque = 1;
+        io = mock_io(&mock);
+        opaque = 0xa5;
+        assert(ub320i_transport_prepare_channel0_filter(&io, &opaque) ==
+               -EIO);
+        assert(mock.request_count == 6);
+        assert(mock.requests[5].request == UB320I_BRIDGE_REQ_OPAQUE_0A);
+        assert(opaque == 0xa5);
+}
+
 int main(void)
 {
         test_bridge_read_builder();
@@ -401,6 +450,7 @@ int main(void)
         test_filter_reset_and_stream_channel_commands();
         test_opaque_query_shapes_and_raw_responses();
         test_captured_filter_preparation_order();
+        test_filter_preparation_stops_on_first_error();
 
         puts("UB320-i bridge/stream control tests: PASS");
         return 0;
