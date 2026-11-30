@@ -34,6 +34,28 @@ typedef uint8_t ub320i_crypto_u8;
 #define UB320I_CRYPTO_CONFIG_EXT_611_OFFSET 49u
 
 /*
+ * Normal/default AP key from NsDev2.dll. The supplied NsDEV.INI reports
+ * DisableEncryption=0, which selects this branch. The separate test AP key
+ * is intentionally not selected by the Linux runtime.
+ */
+static inline int
+ub320i_crypto_copy_default_ap_key(
+                ub320i_crypto_u8 ap_key[UB320I_CRYPTO_AES128_KEY_SIZE])
+{
+        static const ub320i_crypto_u8 default_ap_key[
+                UB320I_CRYPTO_AES128_KEY_SIZE] = {
+                0x07, 0x44, 0xb8, 0x6e, 0xbf, 0x99, 0x46, 0x72,
+                0xbd, 0xcb, 0x76, 0x38, 0xd9, 0x86, 0xf0, 0x98,
+        };
+
+        if (!ap_key)
+                return -EINVAL;
+
+        memcpy(ap_key, default_ap_key, sizeof(default_ap_key));
+        return 0;
+}
+
+/*
  * Build the device-information AES input from the exact raw extension fields:
  * eight bytes at +0x611, two bytes at +0x5E3, two bytes at +0x5E5, then the
  * fixed suffix EF 00 EE FB. Inputs are byte arrays in captured memory order.
