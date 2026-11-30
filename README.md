@@ -25,7 +25,7 @@ USB identifiers and descriptors are useful for identifying the device. They do n
 | Firmware upload | Verified 16 KiB image; DMA-safe upload path completed all four captured OUT transfers (10,240 bytes) and the tuner re-enumerated as `1b80:b320` | Repeat the complete cold-to-warm test with the final disconnect-callback revision |
 | Warm chip identification | Final source built against Ubuntu 6.8.0-151-generic and its read-only register-2 probe returned status `01`, ID `11 52` | No further identification operation; operational startup is not enabled |
 | Operational commands | Setup fields and call paths reconstructed for GPIO, I²C, channel-filter registers and stream start/stop; cross-checked against independent ASV5211 code | No operational commands are enabled in Linux; validate the complete KWorld startup state machine before implementing any |
-| Startup | Register-2 chip identification and GPIO masked-update sequence/replies recovered; filter reset mode is corroborated by request `0x09` and register `0x40` | GPIO pin-to-function mapping, polarity, physical reset edge, `0xFBxx` path and retry policy |
+| Startup | Register-2 chip identification, GPIO sequence/replies, secondary helper `0x1A6C4` and its two ordered I²C programming groups recovered; per-operation retries and the separate `0xFBxx` SetPower callback traced | GPIO pin-to-function mapping, electrical polarity, physical reset edge and full device-level recovery policy |
 | Tuning | 56-entry channels 13–68 table; three-register selector sequence; 22 captured I²C gate-open/write/close triplets | Device identities behind encoded address bytes `EE`/`C0`, electrical I²C behavior, demodulator lock checks and Linux hardware validation |
 | Streaming | Channel-0 filter semantics cross-checked (`0x40`: TS input bits, reset mode, filter-run bit); request `0x06`/`0x07` and endpoint `0x81` mapped | Dynamic AES context, decrypt packets, understand bridge filter words and validate PAT/PMT/PES/adaptation fields |
 | Linux DVB | Ubuntu 24.04.5 VM reports DVB core, DVB-USB v1/v2 and matching 6.8.0-151-generic headers | Verify the framework API/exported symbols against the target build tree, then integrate only after the operational path is validated |
@@ -68,7 +68,7 @@ The recovered 56-record table is documented in [TUNER-CHANNEL-TABLE-2026-11-29.m
 
 ## Startup and device identification
 
-The x64 driver uses vendor-IN GPIO request `0x08` as a masked update: the low byte of `wValue` is the GPIO value and the high byte is the mask (corroborated by another ASV5211 implementation). For the captured type-`0x11`, device-index-zero path the pulse group is `0x10FF/0x1000/0x10FF` with 50 ms waits; raw replies are `F7/E7/F7`. The surrounding `0x0C00`, `0xF4F4`, `0x0400`, `0xF000` and `0x0808` operations and replies are documented in [the GPIO reconstruction](docs/GPIO-STARTUP-RECONSTRUCTION-2026-11-30.md). Register-2 response `11 52` identifies the warm device as ASV5211 type `0x11`. GPIO pin-to-function mapping, polarity, physical reset edge and the separate `0xFBxx` helper remain unresolved.
+The x64 driver uses vendor-IN GPIO request `0x08` as a masked update: the low byte of `wValue` is the GPIO value and the high byte is the mask (corroborated by another ASV5211 implementation). For the captured type-`0x11`, device-index-zero path the pulse group is `0x10FF/0x1000/0x10FF` with 50 ms waits; raw replies are `F7/E7/F7`. The surrounding `0x0C00`, `0xF4F4`, `0x0400`, `0xF000` and `0x0808` operations and replies are documented in [the GPIO reconstruction](docs/GPIO-STARTUP-RECONSTRUCTION-2026-11-30.md). Register-2 response `11 52` identifies the warm device as ASV5211 type `0x11`. The secondary startup helper at `0x1A6C4` is now reconstructed: it runs ordered initialization groups against encoded address bytes `0xEE` and `0xC0`, and the main startup routine calls it twice around additional GPIO phases. Individual vendor operations use a 10-attempt retry wrapper with 10 ms intervals. The separate `0xFBxx` operations are now identified as the AVStream `KSDEVICE` SetPower callback at `0x13240`; they belong to Windows power management, not normal startup. The physical GPIO pin mapping, polarity and reset edge remain unknown. See [the startup-helper and power-callback reconstruction](docs/STARTUP-HELPER-AND-POWER-CALLBACK-RECONSTRUCTION-2026-11-30.md).
 
 The old prototype's writes labelled “hardware reset” were sent through an unverified register interface. They are not a substitute for the actual hardware startup sequence.
 
@@ -174,6 +174,7 @@ ub320i-driver/
 │   ├── LINUX-HOST-INVENTORY.md
 │   ├── PRESTO-PVR-APPLICATION-ANALYSIS-2026-11-29.md
 │   ├── PROTOCOL-STATUS.md
+│   ├── STARTUP-HELPER-AND-POWER-CALLBACK-RECONSTRUCTION-2026-11-30.md
 │   ├── TUNER-CHANNEL-TABLE-2026-11-29.md
 │   ├── UBUNTU-24-INVENTORY-2026-11-29.md
 │   ├── USBPCAP-ANALYSIS-2026-11-29.md
