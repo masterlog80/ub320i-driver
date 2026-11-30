@@ -218,6 +218,7 @@ static void test_quality_read_error_preserves_output(void)
 
 int main(void)
 {
+        test_quality_to_dvb_snr_scale();
         test_lock_indicator_predicate();
         test_lock_indicator_read_failure();
         test_quality_lookup_mode0_boundaries();
