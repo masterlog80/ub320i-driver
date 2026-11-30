@@ -386,9 +386,13 @@ session, and wipes it immediately. This follows the static-analysis-based
 Linux design, but acceptance by the physical tuner remains unvalidated.
 
 The device-information input is now grounded in the captured read-only
-configuration request. Windows issues vendor-IN request
+EEPROM request. Windows issues vendor-IN request
 `C0 0C 00 00 00 00 3A 00` and receives 58 bytes into its device extension at
-`+0x5E0`. The crypto routine reads:
+`+0x5E0`: one status byte followed by a 57-byte EEPROM payload. A separate
+Linux ASV5211 driver for SKNET MonsterTV HD documents the same `0x0C`/`0x3A`
+read as EEPROM and defines the payload layout (magic, VID/PID, strings,
+padding, flag); this is cross-model corroboration only, not a source for
+UB320-i GPIO or tuner sequencing. The crypto routine reads:
 - 8 bytes at extension `+0x611` (configuration response offsets 49–56)
 - 2 bytes at `+0x5E3` (response offsets 3–4)
 - 2 bytes at `+0x5E5` (response offsets 5–6)
@@ -398,9 +402,10 @@ The supplied capture contains `1B 80` at response offsets 3–4,
 `B3 20` at offsets 5–6, and eight zero bytes at offsets 49–56. Thus the
 captured device-information AES input is
 `00 00 00 00 00 00 00 00 1B 80 B3 20 EF 00 EE FB`.
-The helper `ub320i_crypto_build_device_info_from_config()` extracts these
-fields from the complete 58-byte response; it does not synthesize them from
-USB descriptors. `ub320i_transport_read_device_config()` issues the
+The helper `ub320i_crypto_build_device_info_from_config()` first validates
+status `01`, EEPROM magic `AE 36`, and the expected UB320-i VID/PID
+`1B80:B320`, then extracts these fields from the complete response. It does
+not synthesize them from USB descriptors. `ub320i_transport_read_device_config()` issues the
 read-only request once and rejects short responses without modifying the
 caller's output buffer.
 

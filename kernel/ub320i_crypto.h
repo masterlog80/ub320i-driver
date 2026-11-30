@@ -26,6 +26,13 @@ typedef uint8_t ub320i_crypto_u8;
 #define UB320I_CRYPTO_PARAMETER_COUNT 16u
 #define UB320I_CRYPTO_AES128_ROUNDS   10u
 #define UB320I_CRYPTO_DEVICE_CONFIG_SIZE 58u
+#define UB320I_EEPROM_STATUS_OK          0x01u
+#define UB320I_EEPROM_MAGIC_HIGH         0xaeu
+#define UB320I_EEPROM_MAGIC_LOW          0x36u
+#define UB320I_EEPROM_VENDOR_ID_HIGH     0x1bu
+#define UB320I_EEPROM_VENDOR_ID_LOW      0x80u
+#define UB320I_EEPROM_PRODUCT_ID_HIGH    0xb3u
+#define UB320I_EEPROM_PRODUCT_ID_LOW     0x20u
 
 #define UB320I_CRYPTO_DEVICE_INFO_PREFIX_SIZE 12u
 #define UB320I_CRYPTO_DEVICE_INFO_SUFFIX_SIZE 4u
@@ -62,9 +69,10 @@ ub320i_crypto_build_device_info_key(
 }
 
 /*
- * Extract the three device-extension fields from the captured 58-byte
- * configuration response. The Windows driver copies this response at
- * extension offset +0x5E0, so:
+ * Validate and extract the three device-extension fields from the captured
+ * 58-byte status-prefixed EEPROM response. The 57-byte EEPROM payload starts
+ * with magic AE 36, VID 1B80 and PID B320. Windows copies the complete response
+ * at extension offset +0x5E0, so:
  *   +0x5E3 -> response[3..4]
  *   +0x5E5 -> response[5..6]
  *   +0x611 -> response[49..56]
@@ -80,6 +88,15 @@ ub320i_crypto_build_device_info_from_config(
 {
         if (!config || !device_info)
                 return -EINVAL;
+        if (config[0] != UB320I_EEPROM_STATUS_OK)
+                return -EREMOTEIO;
+        if (config[1] != UB320I_EEPROM_MAGIC_HIGH ||
+            config[2] != UB320I_EEPROM_MAGIC_LOW ||
+            config[3] != UB320I_EEPROM_VENDOR_ID_HIGH ||
+            config[4] != UB320I_EEPROM_VENDOR_ID_LOW ||
+            config[5] != UB320I_EEPROM_PRODUCT_ID_HIGH ||
+            config[6] != UB320I_EEPROM_PRODUCT_ID_LOW)
+                return -ENODEV;
 
         return ub320i_crypto_build_device_info_key(
                         config + UB320I_CRYPTO_CONFIG_EXT_611_OFFSET,
