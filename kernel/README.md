@@ -349,6 +349,26 @@ Linux session value remains a static-code-flow-based design proposal, not a
 hardware-validated equivalent of the Windows viewer key.
 Keep `enable_startup=false` and the URB reader dormant.
 
+## Session-derived `0x13` transport bridge (mock-tested; not connected to probe)
+
+`ub320i_crypto_session_transport.h` joins an initialized private crypto
+session to the existing captured `0x13` parameter-write helper. It obtains
+the 16 high bytes and repeated final high byte from the session accessors,
+then delegates the exact 16-entry plus four-repeat sequence to
+`ub320i_transport_parameter_initialize()`. The temporary high-byte array is
+explicitly wiped when the helper returns.
+
+The CPU-only KAT exercises this bridge with an injected mock I/O callback. It
+checks all 20 request values and setup fields, the initial 30 ms delay, and
+that a failed parameter exhausts the existing retry count and aborts the
+remaining sequence. No USB control transfer is made by the KAT.
+
+**The bridge is not called from probe, startup, stream setup, or disconnect.**
+It is a compile-tested and mock-tested building block only; it does not show
+that a random Linux session is accepted by the physical tuner. Keep
+`enable_startup=false` and the URB reader dormant until the operational path
+has been reviewed and hardware validation is explicitly scheduled.
+
 ## Type-0x11 framed decrypt pipeline (target-VM CPU KAT passed; not connected to USB)
 
 `ub320i_crypto_pipeline.h` composes the existing incremental record framer,
