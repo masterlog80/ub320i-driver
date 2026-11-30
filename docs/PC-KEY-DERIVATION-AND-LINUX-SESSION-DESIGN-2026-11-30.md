@@ -96,7 +96,7 @@ The user-provided `NsDEV.INI` reports `[Test] DisableEncryption=0`, which select
 
 - The application call chain and the four-word PC-key formula are statically reconstructed.
 - The driver-side distinction between first-half validation and second-half AES input is statically reconstructed.
-- Kernel helpers now assemble the 16-byte device-information block from the captured extension-field layout, implement AP/session/device round-key mixing, and expand the resulting mode-0 AES context using a caller-supplied session key; the target build and CPU-only KAT still require validation.
+- Kernel helpers now assemble the 16-byte device-information block from the captured extension-field layout, implement AP/session/device round-key mixing, and expand the resulting mode-0 AES context using a caller-supplied session key. PR #35 commit `2468470` passed the target `W=1` build, the complete host regression suite and the CPU-only KAT module load/unload on Ubuntu 24.04.5 / kernel `6.8.0-151-generic`.
 - No random-key experiment or hardware stream test has validated the proposed Linux replacement.
 - No hardware test has been performed for this path.
 - Keep `enable_startup=false`. The existing startup opt-in includes GPIO operations whose physical roles, polarity, and reset function remain unresolved.
