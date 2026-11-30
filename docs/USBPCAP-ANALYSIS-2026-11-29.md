@@ -48,7 +48,12 @@ The 32-byte configuration descriptor describes one vendor-specific interface (in
 
 Endpoint `0x82` is therefore confirmed by the warm configuration descriptor as bulk IN, but this application session did not issue transfers on it. The capture gives no basis for calling it a status endpoint.
 
-A vendor request `bRequest=0x0C` also returns 58 bytes. Its exact setup packet is
+A vendor request `bRequest=0x0C` also returns 58 bytes. The response is a
+status byte followed by a 57-byte EEPROM payload: `AE 36` magic, VID/PID
+`1B80:B320`, identity strings, padding and a final flag byte. This layout
+matches the EEPROM structure documented by the separate Linux ASV5211
+MonsterTV driver; that cross-model source corroborates the EEPROM read only,
+not UB320-i board GPIO/tuner behavior. Its exact setup packet is
 `C0 0C 00 00 00 00 3A 00` (vendor IN, value/index zero, length 58), and its
 successful completion begins:
 
