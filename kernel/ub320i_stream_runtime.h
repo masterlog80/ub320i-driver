@@ -39,11 +39,10 @@ struct ub320i_stream_runtime {
 };
 
 /*
- * Prepare the software chain using the two explicit property-ID-9 key blocks
- * and the raw 58-byte response from the captured read-only request 0x0C.
- * No URB is allocated or submitted and no device control request is sent here.
+ * Bind an already-derived session to the software stream components.
+ * This allocates host resources only; it sends no device control request and
+ * submits no URB.
  */
-/* Bind the already-derived session to the software stream components. */
 static inline int
 ub320i_stream_runtime_bind(struct ub320i_stream_runtime *runtime,
                            struct usb_interface *intf,
