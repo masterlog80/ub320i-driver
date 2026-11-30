@@ -9,9 +9,9 @@
  * initialize GPIO, start a stream, or register a DVB adapter. The caller
  * must invoke it only after it has positively identified the warm UB320-i.
  *
- * The PC/session input is generated with the kernel CSPRNG and is never
- * stored in the session object, logged, persisted, or exposed to userspace.
- * Only the AES context and derived 0x13 parameter bytes survive.
+ * All derivation inputs are explicit. No host identifier, USB descriptor, or
+ * random substitute is silently promoted to a validated device-session key.
+ * The session retains only the AES context and derived 0x13 parameter bytes.
  */
 #ifdef __KERNEL__
 #include <crypto/aes.h>
