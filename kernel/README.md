@@ -508,6 +508,12 @@ transport-backed `ub320i_transport_callback_predicate()` now performs the
 channel-zero request-`0x02` read at encoded address `0xEE`, register `0x32`,
 using the ten-attempt/10-ms retry helper, then applies the pure mask test.
 It returns false for nonzero channels and has no production caller.
+`ub320i_callback_channel.h` describes the two per-channel records at
+extension `+0x3A8 + channel * 0x11C`: active marker `+0x00`, state dword
+`+0x04`, producer/consumer counters `+0x14/+0x18`, 65-byte snapshot `+0x1C`,
+and 183-byte buffered result `+0x62`. Compile-time host assertions verify the
+full `0x11C` stride and every recovered offset. Reserved spans remain opaque.
+
 `ub320i_callback_buffer.h` now provides a bounds-checked copy helper for the
 state-1 source slice and exact four-byte overlay. It requires destination
 capacity of at least `max(copied_length, 5)`, sufficient source capacity, and
