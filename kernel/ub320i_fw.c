@@ -3,8 +3,9 @@
  * KWorld UB320-i / AsicEN ASV5211: verified cold-boot firmware loader.
  *
  * This implements the captured cold-device firmware upload and one
- * read-only warm-device chip-ID request. It does not issue operational tuner,
- * GPIO, I2C, bridge or stream commands, or register a DVB frontend.
+ * read-only warm-device chip-ID request. Dormant, mockable GPIO/I2C transport
+ * and one secondary startup-helper implementation are also present, but no
+ * operational helper is called from probe and no DVB frontend is registered.
  */
 #include <linux/delay.h>
 #include <linux/firmware.h>
