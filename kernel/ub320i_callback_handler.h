@@ -73,8 +73,7 @@ ub320i_callback_handle(
         int ret;
 
         if (!channel_state || !result ||
-            channel >= UB320I_CALLBACK_CHANNEL_COUNT ||
-            channel_state->active_marker > 1u)
+            channel >= UB320I_CALLBACK_CHANNEL_COUNT)
                 return -EINVAL;
 
         result->next_state = channel_state->state;
