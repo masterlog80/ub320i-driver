@@ -146,7 +146,17 @@ A separate `ub320i_crypto_kat.ko` module runs only CPU-side known-answer
 tests for AES-128, the final-round-key extraction, synthetic three-key seed
 mixing, and `0x13` byte mapping. It has no USB ID table and sends no USB
 requests; it can be tested without the tuner attached. It is not installed by
-`make install` and is separate from the hardware firmware-loader module.
+`make install` and is separate from the hardware firmware-loader module. After
+building, it can be run independently (with no tuner attached):
+
+```bash
+sudo insmod kernel/ub320i_crypto_kat.ko
+dmesg | tail -n 10
+sudo rmmod ub320i_crypto_kat
+```
+
+The expected log line is `UB320-i crypto KAT: PASS`. The module exits
+initialization with an error if any AES or seed vector fails.
 
 To keep the GPIO operations disabled, use the normal module load with no
 parameter. The optional parameter `enable_startup=1` executes the captured
