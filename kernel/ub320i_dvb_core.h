@@ -146,9 +146,8 @@ ub320i_dvb_core_register(struct ub320i_dvb_core *core,
                                  UB320I_CRYPTO_AES128_KEY_SIZE],
                          const ub320i_crypto_u8 pc_session_key[
                                  UB320I_CRYPTO_AES128_KEY_SIZE],
-                         const ub320i_crypto_u8 extension_611[8],
-                         const ub320i_crypto_u8 extension_5e3[2],
-                         const ub320i_crypto_u8 extension_5e5[2],
+                         const ub320i_crypto_u8 device_config[
+                                 UB320I_DEVICE_CONFIG_SIZE],
                          const struct ub320i_transport_io *transport,
                          ub320i_dvb_feed_operation_fn feed_start,
                          ub320i_dvb_feed_operation_fn feed_stop,
@@ -157,7 +156,7 @@ ub320i_dvb_core_register(struct ub320i_dvb_core *core,
         int ret;
 
         if (!core || !intf || !parent || !ap_key || !pc_session_key ||
-            !extension_611 || !extension_5e3 || !extension_5e5 || !transport ||
+            !device_config || !transport ||
             !transport->control_in || !transport->delay_ms ||
             !feed_start || !feed_stop)
                 return -EINVAL;
@@ -191,8 +190,7 @@ ub320i_dvb_core_register(struct ub320i_dvb_core *core,
 
         ret = ub320i_stream_runtime_init(
                         &core->stream, intf, ap_key, pc_session_key,
-                        extension_611, extension_5e3, extension_5e5,
-                        ub320i_dvb_core_consume_ts, core);
+                        device_config, ub320i_dvb_core_consume_ts, core);
         if (ret)
                 goto err;
         core->stream_initialized = true;
