@@ -417,7 +417,11 @@ Static analysis of the BDA property dispatcher identifies two distinct PID-filte
 
 ### PID-list operation: up to 32 PIDs
 
-The dispatcher branch at VA `0x15791` accepts an even-length PID array and calls the handler at VA `0x16C78` with a count equal to payload length divided by two. The handler requires a non-null array, a nonzero per-device context state at object offset `+0x680`, and no more than 32 entries. It copies the supplied 16-bit values into a 32-entry local array and zero-fills the unused entries. It then calls VA `0x15B50` with a count of 32.
+The top-level property dispatcher begins at VA `0x15704` and reads its internal selector from `[r13+0x10]` at VA `0x15784`. Two distinct selectors reach the PID paths:
+- **Selector 1:** requires an even payload byte length. The dispatcher divides the byte length by two and calls the PID-list handler at VA `0x16C78` (call at `0x15894`) with the 16-bit PID count. The handler requires a non-null array, a nonzero per-device context state at object offset `+0x680`, and no more than 32 entries. It copies the supplied values into a 32-entry local array and zero-fills unused entries before calling VA `0x15B50` with a count of 32.
+- **Selector 2:** requires exactly eight payload bytes and calls the single-PID handler at VA `0x17758` (call at `0x15849`). It passes the 16-bit PID from bytes 0–1, byte 2, and the dword at bytes 4–7 as separate arguments.
+
+The selector values are internal dispatcher cases in this BDA property interface; they are not identified here as public property IDs or GUID values.
 
 The helper at VA `0x15B50` writes each entry using request `0x05`, two data bytes, and register selectors `0x00, 0x02, 0x04, …, 0x3E`. It copies each PID's high byte first into the bridge register payload, then the low byte. It aborts on the first failed register write; no retry is performed. For nonzero channel index, the common helper sets bit 7 of the register selector. This defines a 32-slot PID table spanning register pairs `0x00..0x3F`, directly below filter control register `0x40`.
 
@@ -425,7 +429,7 @@ The Linux helper `ub320i_transport_program_pid_filter_table()` now reproduces th
 
 ### Single-PID reconfiguration operation
 
-A separate property dispatcher accepts an 8-byte payload and calls VA `0x17758`:
+The same top-level property dispatcher at VA `0x15704` routes internal selector 2 to VA `0x17758` after enforcing an exact eight-byte payload length:
 - bytes 0–1: 16-bit PID, masked with `0x1FFF`;
 - byte 2: copied into per-channel state at offset `+0x3B4`; its meaning is unknown;
 - byte 3: not directly consumed by this handler;
