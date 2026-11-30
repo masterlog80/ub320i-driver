@@ -46,6 +46,7 @@ struct ub320i_bulk_urb_slot {
 struct ub320i_bulk_urb {
         struct usb_device *udev;
         struct usb_interface *intf;
+        struct workqueue_struct *workqueue;
         struct usb_anchor submitted;
         struct mutex lifecycle_lock;
         spinlock_t state_lock;
@@ -189,7 +190,7 @@ static inline void ub320i_bulk_urb_complete(struct urb *urb)
                 memcpy(slot->work_buffer, urb->transfer_buffer,
                        urb->actual_length);
                 slot->work_length = urb->actual_length;
-                if (!schedule_work(&slot->work)) {
+                if (!queue_work(stream->workqueue, &slot->work)) {
                         spin_lock_irqsave(&stream->state_lock, flags);
                         stream->failed = true;
                         stream->last_status = -EBUSY;
@@ -225,6 +226,12 @@ ub320i_bulk_urb_init(struct ub320i_bulk_urb *stream,
 
         memset(stream, 0, sizeof(*stream));
         stream->udev = usb_get_dev(interface_to_usbdev(intf));
+        stream->workqueue = alloc_ordered_workqueue("ub320i_bulk_urb", 0);
+        if (!stream->workqueue) {
+                usb_put_dev(stream->udev);
+                stream->udev = NULL;
+                return -ENOMEM;
+        }
         stream->intf = intf;
         stream->endpoint = endpoint;
         stream->slot_count = UB320I_STREAM_QUEUE_DEPTH;
@@ -374,6 +381,8 @@ ub320i_bulk_urb_destroy(struct ub320i_bulk_urb *stream)
                 return;
 
         ub320i_bulk_urb_stop_reader(stream);
+        destroy_workqueue(stream->workqueue);
+        stream->workqueue = NULL;
         usb_put_dev(stream->udev);
         stream->udev = NULL;
         stream->intf = NULL;
