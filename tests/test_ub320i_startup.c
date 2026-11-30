@@ -414,6 +414,34 @@ static void test_dynamic_parameter_sequence(void)
 	}
 }
 
+
+/*
+ * The capture also has 0x13=FFFF during the active stream and 0x13=00FF in
+ * the teardown cluster. Verify only their exact wire encoding; their device
+ * side roles are not known and these values are not used by any caller.
+ */
+static void test_observed_later_parameter_values_are_wire_only(void)
+{
+	struct mock_startup mock = { 0 };
+	struct ub320i_transport_io io = make_io(&mock);
+
+	assert(ub320i_transport_parameter_write(&io, 0xffff) == 0);
+	assert(ub320i_transport_parameter_write(&io, 0x00ff) == 0);
+
+	assert(mock.request_count == 2);
+	assert(mock.delay_count == 0);
+
+	assert(mock.requests[0].request == UB320I_REQ_PARAMETER_WRITE);
+	assert(mock.requests[0].value == 0xffff);
+	assert(mock.requests[0].index == 0);
+	assert(mock.requests[0].length == 1);
+
+	assert(mock.requests[1].request == UB320I_REQ_PARAMETER_WRITE);
+	assert(mock.requests[1].value == 0x00ff);
+	assert(mock.requests[1].index == 0);
+	assert(mock.requests[1].length == 1);
+}
+
 int main(void)
 {
 	test_capability_probe_success_after_retries();
@@ -424,6 +452,7 @@ int main(void)
 	test_type16_skips_type11_gpio_pulse();
 	test_state_flag_failure_recovery();
 	test_dynamic_parameter_sequence();
+	test_observed_later_parameter_values_are_wire_only();
 
 	puts("UB320-i startup state-machine tests: PASS");
 	return 0;
