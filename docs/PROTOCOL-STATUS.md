@@ -27,7 +27,7 @@ The following roles were reported from direct UB320-i hardware investigation:
 | `0x07` | Firmware stream-channel stop | Same one-byte vendor-IN shape; `wValue` is channel index. KWorld calls it before host stream-resource cleanup; the capture has three channel-zero requests during the 17:55:30.648–17:55:31.134 JST shutdown cluster. Independent ASV5211 code identifies it as channel stop, not a USB endpoint-halt request. |
 | `0x09` | Channel-filter reset | Vendor IN; `wValue=(mode << 8) | channel`, `wIndex=0`, one-byte response. The nine captured requests use `0x0100` (channel 0, mode 1), matching an independent ASV5211 filter-reset implementation and the bit-2 reset-mode field in register `0x40`. The exact full-filter save/restore behavior of the UB320-i remains unverified. |
 | `0x0A` | Opaque one-byte state query | Vendor IN; `wValue=0`, `wIndex=0`, `wLength=1`. Helper at VA `0x114E0` returns the one-byte payload to its caller. KWorld calls it from a property-read path (VA `0x156A4`) and during type-`0x11` initialization (VA `0x16939`) after filter setup. Two captured requests return `01`; the meaning of the returned bit/value is unknown. |
-| `0x12` | Opaque conditional type-`0x11` control request | Vendor IN; captured `wValue=0`, `wIndex=0`, `wLength=1`, response `01` (two captures). The only identified x64 call site is VA `0x16A9D`, reached on a type-`0x11` branch when object byte `+0x4736A` differs from zero. The immediate caller does not inspect the returned data byte; device-side semantics remain unknown. |
+| `0x12` | Opaque conditional type-`0x11` control request | Vendor IN; captured `wValue=0`, `wIndex=0`, `wLength=1`, response `01` (two captures). The only identified x64 call site is VA `0x16A9D`, reached on the type-`0x11` branch when capability flag `+0x4736A` is zero (the call is skipped when the flag equals `1`). The flag is set to `1` when the `0x02` capability helper succeeds and `0` when it fails. The immediate caller does not inspect the returned data byte; device-side semantics remain unknown. |
 | `0x13` | 16-bit parameter/register operation | Vendor IN; `wValue=(high byte << 8) | low byte`, `wIndex=0`, one-byte response. The capture's 16-entry initialization sequence exactly matches the vendor routine's bit-reversed low-byte order and dynamic per-device high-byte array; the four final `0x391E` repeats also match. |
 | `0x14` | I²C write without STOP; gate-open phase | Vendor IN. KWorld wrapper at VA `0x1A8E8` writes `1` to encoded address byte `0xEE`, register `0x02`, using mode 4; builder VA `0x15E78` produces `wValue=0x02EE`, `wIndex=0x0001`, `wLength=2`. This exactly matches the independent ASV5211 `I2cWriteNoStop` format. In all 22 capture cases it immediately precedes a `0x03` write to `0xC0`, then a `0x03` write of `0` to `0xEE:0x02`; this strongly supports a gate/repeater-enable pattern. See [I²C gate and tuner-write reconstruction](I2C-GATE-TUNER-WRITE-RECONSTRUCTION-2026-11-30.md). |
 
@@ -38,6 +38,34 @@ The `0x04`/`0x05` register interface and the `0x06`/`0x07` stream-resource lifec
 Requests `0x0A` and `0x12` have opaque one-byte response/control roles; see [opaque status-request analysis](OPAQUE-STATUS-REQUESTS-0A-12-ANALYSIS-2026-11-30.md). Do not assign them a lock, reset or power meaning based only on their return byte.
 
 Other command IDs exist and are not fully catalogued. Do not send arbitrary values to unknown requests.
+
+## Shared type-0x11 capability flag
+
+The read-only capability request and three later code paths share one
+per-device flag at offset `+0x4736A`:
+
+1. The capability helper at VA `0x1A648`, called from VA `0x1678B`, reads
+   `0x02` with `wValue=0x095A`, `wIndex=0`, and `wLength=2` for channel
+   zero. It accepts the reply only when the leading status byte is `0x01`.
+   The caller stores flag `1` on helper success and `0` on failure.
+2. The type-`0x11` request-`0x12` call at VA `0x16A9D` is issued when the
+   flag is `0`; the caller skips it only when the flag equals `1`. Its
+   returned byte remains uninterpreted.
+3. The type-`0x11` parameter routine at VA `0x19033` uses the same flag:
+   when it is `0`, it executes the 16-entry dynamic `0x13` parameter loop;
+   the four trailing low-byte-`0x1E` writes are issued afterward in the
+   type-`0x11` path.
+4. The packet routine uses the flag to select its transform: `1` chooses
+   byte-for-byte record copying; `0` selects the alternate `0xC7` sync
+   normalization and AES record transform.
+
+The supplied USBPcap capability replies are all `00 11`. The USB transfer
+completes, but the helper rejects the leading status byte `0x00`, so the flag
+remains `0`. This explains why the capture contains the conditional
+request-`0x12` operations, the full 16-entry `0x13` vector, and the
+alternate AES record path. It is a protocol-level status mismatch, not a USB
+transport failure. The separate `0x0A` byte is returned/stored by its own
+caller and has not been shown to set this capability flag.
 
 ## Windows URB observation: keep two fields distinct
 
