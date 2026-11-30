@@ -221,18 +221,19 @@ matches your own host's USB topology.
 
 ## Next implementation stages
 
-1. Reconcile the main Windows startup call sites with both capability-probe
-   clusters and the two captured helper invocations; keep the helper dormant
-   until that ordering is fully represented and reviewed.
-2. Add the surrounding GPIO and capability-probe state machine behind an
-   explicit, disabled-by-default bring-up gate. Do not run it from probe
-   automatically.
-3. Validate the startup path and then the channel programming / tuner lock
-   sequence on hardware; encoded bytes `0xEE` and `0xC0` remain unnamed until
-   their physical devices are identified.
-4. Reconstruct and test the packet transform against the existing capture.
-5. Add the DVB-USB v2 adapter/frontend and bulk stream integration only after
-   the demodulator and packet path are validated.
+1. Validate this complete-state-machine revision with the host tests and a
+   `W=1` build against the target Ubuntu kernel. Keep `enable_startup` false.
+2. Before any hardware run, review GPIO pin mapping/electrical polarity and
+   prepare a controlled bring-up plan. Encoded bytes `0xEE` and `0xC0`
+   remain unnamed pending board-level evidence.
+3. Reconstruct the source of the dynamic `0x13` high-byte array; do not
+   substitute the values from one capture.
+4. Reconstruct bridge/pipe initialization, channel-filter programming and
+   tuner-lock checks using the captured call paths rather than assumptions.
+5. Reproduce the type-`0x11` AES context without exposing Windows identifiers.
+   The property-ID-9 runtime inputs and Linux provisioning strategy remain open.
+6. Validate the decrypted transport stream, then add DVB-USB v2 frontend and
+   bulk-stream integration.
 
 The current Linux host inventory established that Ubuntu 24.04.5 has DVB core,
 DVB-USB and DVB-USB v2 modules available. The eventual adapter can use the
