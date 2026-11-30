@@ -21,7 +21,7 @@
 #include "ub320i_bulk_urb.h"
 #include "ub320i_crypto_pipeline.h"
 #include "ub320i_crypto_session.h"
-#include "ub320i_crypto_transport.h"
+#include "ub320i_crypto_session_transport.h"
 #include "ub320i_ts_sink.h"
 
 struct ub320i_stream_runtime {
@@ -108,8 +108,8 @@ ub320i_stream_runtime_program_crypto_parameters(
             !runtime->session.initialized)
                 return -EINVAL;
 
-        return ub320i_transport_program_crypto_parameters(
-                        transport, runtime->session.parameter_high);
+        return ub320i_crypto_session_initialize_parameters(
+                        transport, &runtime->session);
 }
 
 /*
