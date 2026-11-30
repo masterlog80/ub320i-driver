@@ -76,15 +76,17 @@ separate from the 32-entry PID-list operation and from the observed
 
 The 65-byte snapshot also explains the full-table helper call at VA
 `0x15BD8`: it can restore the saved PID/control-register image in chunks of
-up to three bytes while skipping all-zero chunks. This does not establish a
-universal Linux startup table; the image is state captured from a particular
-device/channel before reconfiguration.
+up to three bytes while skipping all-zero chunks. The Linux transport layer
+now has a matching bounded request-`0x04` reader for registers `0x00..0x40`
+and the chunked request-`0x05` writer. These primitives do not create a
+universal Linux startup table; the image remains state captured from a
+particular device/channel before reconfiguration.
 
 These BDA property handlers have additional Windows object-state
-preconditions, and the Linux driver does not currently acquire the original
-65-byte per-channel snapshot. The standalone Linux helpers are therefore
-deliberately not called from probe, startup, PID-list programming, or the
-stream lifecycle coordinator.
+preconditions. The Linux driver has no per-channel snapshot owner or
+reconfiguration state machine, so the read/write primitives are deliberately
+not called from probe, startup, PID-list programming, or the stream lifecycle
+coordinator.
 
 ### Observed bridge-register writes
 
