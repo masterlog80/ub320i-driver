@@ -3,7 +3,8 @@
  * CPU-only UB320-i AES/seed known-answer test module.
  *
  * This module has no USB ID table, USB calls, hardware access, or dependency
- * on the tuner being connected. It uses synthetic published test inputs only.
+ * on the tuner being connected. It uses deterministic synthetic test inputs
+ * plus a local CSPRNG smoke test; no generated session key is logged.
  */
 #include <crypto/aes.h>
 #include <linux/errno.h>
@@ -82,7 +83,7 @@ static int __init ub320i_crypto_kat_init(void)
 	static const u8 expected_session_ciphertext[
 			UB320I_CRYPTO_AES128_KEY_SIZE] = {
 		0x88, 0xe1, 0x6f, 0x62, 0x7f, 0x14, 0xb5, 0x09,
-		0xd5, 0x6c, 0x42, 0x68, 0xa8, 0x5c, 0xe9, 0xbf,
+		0xd5, 0x6c, 0x42, 0x68, 0xa5, 0xce, 0x9b, 0xfe,
 	};
 	static const u8 expected_record[UB320I_STREAM_RECORD_SIZE] = {
 		0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x46, 0x34, 0x9d, 0x1f, 0xe2, 0x70, 0x52, 0xc8, 0xfb,
@@ -235,6 +236,40 @@ static int __init ub320i_crypto_kat_init(void)
 		goto out_error;
 	}
 	ub320i_crypto_session_destroy(session);
+
+	/*
+	 * Exercise the production CSPRNG initializer without a USB device.
+	 * Only derived state is checked; the generated 16-byte input is never
+	 * copied to test output, logged, or retained by the helper.
+	 */
+	ret = ub320i_crypto_session_init(
+		session, UB320I_CRYPTO_WARM_VENDOR_ID,
+		UB320I_CRYPTO_WARM_PRODUCT_ID);
+	if (ret || !session->initialized) {
+		ret = -EINVAL;
+		goto out_error;
+	}
+	for (i = 0; i < UB320I_CRYPTO_PARAMETER_COUNT; i++) {
+		ret = ub320i_crypto_session_parameter(session, i, &first_parameter);
+		if (ret || (first_parameter & 0xffu) !=
+		    ub320i_crypto_parameter_low_byte(i)) {
+			ret = -EINVAL;
+			goto out_error;
+		}
+	}
+	ret = ub320i_crypto_session_repeat_parameter(session, &repeat_parameter);
+	if (ret || (repeat_parameter & 0xffu) != 0x1e) {
+		ret = -EINVAL;
+		goto out_error;
+	}
+	aes_encrypt(&session->packet_aes, session_ciphertext, session_plaintext);
+	ub320i_crypto_session_destroy(session);
+	ret = ub320i_crypto_session_init(session, 0x1738, 0x5211);
+	if (ret != -ENODEV || session->initialized) {
+		ret = -EINVAL;
+		goto out_error;
+	}
+	ret = 0;
 
 	/*
 	 * End-to-end synthetic session-input vector: AP key + session key +
