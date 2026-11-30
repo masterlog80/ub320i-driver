@@ -1,0 +1,163 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#ifndef UB320I_CRYPTO_H
+#define UB320I_CRYPTO_H
+
+/*
+ * Pure seed and parameter derivation helpers for the UB320-i type-0x11 path.
+ *
+ * The byte-reversal and round-key mixing helpers are host-testable. The
+ * AES-128 wrapper uses the in-kernel AES implementation and is available
+ * only to the kernel driver and the CPU-only crypto KAT module.
+ */
+#ifdef __KERNEL__
+#include <crypto/aes.h>
+#include <linux/errno.h>
+#include <linux/string.h>
+#include <linux/types.h>
+typedef u8 ub320i_crypto_u8;
+#else
+#include <errno.h>
+#include <stdint.h>
+typedef uint8_t ub320i_crypto_u8;
+#endif
+
+#define UB320I_CRYPTO_AES128_KEY_SIZE 16u
+#define UB320I_CRYPTO_PARAMETER_COUNT 16u
+#define UB320I_CRYPTO_AES128_ROUNDS   10u
+
+/*
+ * Reverse all eight bits. The vendor code uses this mapping to encode both
+ * the mixed-seed high bytes and the index low bytes of the 0x13 requests.
+ */
+static inline ub320i_crypto_u8
+ub320i_crypto_bitrev8(ub320i_crypto_u8 value)
+{
+	value = (ub320i_crypto_u8)(((value & 0xf0u) >> 4) |
+				   ((value & 0x0fu) << 4));
+	value = (ub320i_crypto_u8)(((value & 0xccu) >> 2) |
+				   ((value & 0x33u) << 2));
+	value = (ub320i_crypto_u8)(((value & 0xaau) >> 1) |
+				   ((value & 0x55u) << 1));
+	return value;
+}
+
+/*
+ * Mix the final AES-128 round keys of the AP key, PC/session key and device
+ * information key. Addition wraps independently in each byte, matching the
+ * vendor's 8-bit ADD instructions.
+ */
+static inline void
+ub320i_crypto_mix_round10_keys(
+		const ub320i_crypto_u8 ap_round10[UB320I_CRYPTO_AES128_KEY_SIZE],
+		const ub320i_crypto_u8 pc_round10[UB320I_CRYPTO_AES128_KEY_SIZE],
+		const ub320i_crypto_u8 device_round10[UB320I_CRYPTO_AES128_KEY_SIZE],
+		ub320i_crypto_u8 mixed_seed[UB320I_CRYPTO_AES128_KEY_SIZE])
+{
+	unsigned int i;
+
+	for (i = 0; i < UB320I_CRYPTO_AES128_KEY_SIZE; i++) {
+		mixed_seed[i] = (ub320i_crypto_u8)(
+			ap_round10[i] + pc_round10[i] + device_round10[i]);
+	}
+}
+
+/*
+ * The 16 high bytes of the type-0x11 0x13 parameter sequence are the bit-
+ * reversed mixed-seed bytes. The final repeat byte is high_bytes[15].
+ */
+static inline int
+ub320i_crypto_seed_to_parameter_high_bytes(
+		const ub320i_crypto_u8 mixed_seed[UB320I_CRYPTO_AES128_KEY_SIZE],
+		ub320i_crypto_u8 high_bytes[UB320I_CRYPTO_PARAMETER_COUNT])
+{
+	unsigned int i;
+
+	if (!mixed_seed || !high_bytes)
+		return -EINVAL;
+
+	for (i = 0; i < UB320I_CRYPTO_PARAMETER_COUNT; i++)
+		high_bytes[i] = ub320i_crypto_bitrev8(mixed_seed[i]);
+
+	return 0;
+}
+
+/*
+ * The first 16 low bytes are bit_reverse8(index * 8), where index is 0..15.
+ * This produces 00 10 08 18 04 14 0c 1c 02 12 0a 1a 06 16 0e 1e.
+ */
+static inline ub320i_crypto_u8
+ub320i_crypto_parameter_low_byte(unsigned int index)
+{
+	if (index >= UB320I_CRYPTO_PARAMETER_COUNT)
+		return 0;
+
+	return ub320i_crypto_bitrev8((ub320i_crypto_u8)(index << 3));
+}
+
+#ifdef __KERNEL__
+/*
+ * Expand one AES-128 key and extract round 10. In Linux's generic AES
+ * implementation, key_enc is stored as little-endian words, so the byte
+ * region beginning at word 40 is the 16-byte standard AES round-10 key.
+ */
+static inline int
+ub320i_crypto_aes128_round10_key(
+		const ub320i_crypto_u8 key[UB320I_CRYPTO_AES128_KEY_SIZE],
+		ub320i_crypto_u8 round10_key[UB320I_CRYPTO_AES128_KEY_SIZE])
+{
+	struct crypto_aes_ctx aes;
+	int ret;
+
+	if (!key || !round10_key)
+		return -EINVAL;
+
+	ret = aes_expandkey(&aes, key, AES_KEYSIZE_128);
+	if (!ret)
+		memcpy(round10_key, (const ub320i_crypto_u8 *)&aes.key_enc[40],
+		       UB320I_CRYPTO_AES128_KEY_SIZE);
+
+	memzero_explicit(&aes, sizeof(aes));
+	return ret;
+}
+
+/*
+ * Derive the mixed seed from the three input keys without retaining expanded
+ * schedules. Callers should keep pc_key session-scoped and clear it after
+ * deriving the stream state. This helper has no USB or hardware side effects.
+ */
+static inline int
+ub320i_crypto_derive_mixed_seed(
+		const ub320i_crypto_u8 ap_key[UB320I_CRYPTO_AES128_KEY_SIZE],
+		const ub320i_crypto_u8 pc_key[UB320I_CRYPTO_AES128_KEY_SIZE],
+		const ub320i_crypto_u8 device_key[UB320I_CRYPTO_AES128_KEY_SIZE],
+		ub320i_crypto_u8 mixed_seed[UB320I_CRYPTO_AES128_KEY_SIZE])
+{
+	ub320i_crypto_u8 ap_round10[UB320I_CRYPTO_AES128_KEY_SIZE];
+	ub320i_crypto_u8 pc_round10[UB320I_CRYPTO_AES128_KEY_SIZE];
+	ub320i_crypto_u8 device_round10[UB320I_CRYPTO_AES128_KEY_SIZE];
+	int ret;
+
+	if (!ap_key || !pc_key || !device_key || !mixed_seed)
+		return -EINVAL;
+
+	ret = ub320i_crypto_aes128_round10_key(ap_key, ap_round10);
+	if (ret)
+		goto out;
+	ret = ub320i_crypto_aes128_round10_key(pc_key, pc_round10);
+	if (ret)
+		goto out;
+	ret = ub320i_crypto_aes128_round10_key(device_key, device_round10);
+	if (ret)
+		goto out;
+
+	ub320i_crypto_mix_round10_keys(ap_round10, pc_round10,
+				       device_round10, mixed_seed);
+out:
+	memzero_explicit(ap_round10, sizeof(ap_round10));
+	memzero_explicit(pc_round10, sizeof(pc_round10));
+	memzero_explicit(device_round10, sizeof(device_round10));
+	return ret;
+}
+#endif /* __KERNEL__ */
+
+#endif /* UB320I_CRYPTO_H */
