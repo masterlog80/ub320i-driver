@@ -216,6 +216,8 @@ ub320i_bulk_urb_init(struct ub320i_bulk_urb *stream,
                      ub320i_bulk_urb_data_fn data,
                      void *data_context)
 {
+        unsigned int i;
+
         if (!stream || !intf || !data ||
             endpoint != 0x81 ||
             !ub320i_bulk_urb_endpoint_present(intf, endpoint))
