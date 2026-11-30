@@ -48,6 +48,17 @@ static void test_register_id_read(void)
 	expect_request(&request, expected);
 }
 
+static void test_transform_state_read_request(void)
+{
+        struct ub320i_control_request request;
+        const ub320i_u8 expected[] = {
+                0xc0, 0x09, 0x00, 0x01, 0x00, 0x00, 0x01, 0x00
+        };
+
+        ub320i_build_transform_state_read_request(&request);
+        expect_request(&request, expected);
+}
+
 static void test_capability_i2c_read_request(void)
 {
 	struct ub320i_control_request request;
@@ -150,6 +161,7 @@ int main(void)
 	test_gpio_encoding();
 	test_register_id_read();
 	test_device_config_read_request();
+	test_transform_state_read_request();
 	test_capability_i2c_read_request();
 	test_parameter_write_request();
 	test_i2c_read_status_prefix();
