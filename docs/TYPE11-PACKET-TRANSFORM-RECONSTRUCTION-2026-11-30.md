@@ -1,31 +1,31 @@
-# UB320-i type-0x11 packet AES transform reconstruction (2026-11-30)
+# UB320-i type-0x11 device-record AES transform reconstruction (2026-11-30)
 
 ## Evidence and scope
 
-This note reconstructs the per-packet transform from the supplied x64
+This note reconstructs the per-record transform from the supplied x64
 `KWORLD_UB320i.sys` by static disassembly. The EXE/DLL/SYS files were not
 executed. The transform has been implemented as a pure helper in
 `kernel/ub320i_stream.h`; host tests exercise its byte layout and the
 CPU-only `ub320i_crypto_kat.ko` checks a synthetic known-answer packet.
 
 No USB bulk endpoint, URB, DVB demux or frontend path is integrated yet. The
-synthetic test is not a validation of real tuner output or MPEG-TS contents.
+synthetic test is not a validation of real tuner output or MPEG-TS contents. The raw capture begins each record with the vendor marker `0xC7`, not the MPEG-TS sync byte `0x47`; the 188-byte unit is therefore called a device record here, not a TS packet.
 
 ## Vendor routine and arguments
 
-The packet routine begins at x64 VA `0x19AE4`. Its caller supplies:
+The record routine begins at x64 VA `0x19AE4`. Its caller supplies:
 
 - the device extension (RCX);
-- the current source buffer (RDX);
-- a packet count (R8D);
+- the current source record buffer (RDX);
+- a record count (R8D);
 - the destination buffer (R9).
 
-It processes `packet_count` consecutive 188-byte packets. The source and
-destination advance by `0xBC` (188) bytes per packet. The vendor routine
+It processes `record_count` consecutive 188-byte device records. The source and
+destination advance by `0xBC` (188) bytes per record. The vendor routine
 supports separate source/destination buffers and an in-place arrangement.
 
 The routine checks a device-extension state byte at `+0x4736A`. When that
-byte equals `1`, it copies each 188-byte packet without applying AES. In the
+byte equals `1`, it copies each 188-byte device record without applying AES. In the
 other branch, it performs the transform described below. The captured type
 0x11 data path follows the AES branch; the meaning and lifecycle of the
 passthrough state byte should remain separately tracked rather than inferred
@@ -33,7 +33,7 @@ from the byte value alone.
 
 ## Exact 188-byte transform
 
-For each packet, let `src` and `dst` point to its first byte.
+For each record, let `src` and `dst` point to the first byte of one 188-byte device record.
 
 1. Copy `src[0..6]` unchanged to `dst[0..6]`.
 2. Process 12 blocks, indexed `i = 0..11`, at byte offset
@@ -55,10 +55,10 @@ Because the stride is 15 while each AES output is 16 bytes, each new block
 starts on the prior block's last output byte. That byte is consumed as the
 next block's first input and then overwritten by the new block's first output.
 Only bytes 0..14 of blocks 0..10 remain in their original positions; the
-last block's full 16 bytes (ending at packet byte 187) remain. Twelve blocks
-cover the complete suffix from packet byte 7 through byte 187.
+last block's full 16 bytes (ending at record byte 187) remain. Twelve blocks
+cover the complete suffix from record byte 7 through byte 187.
 
-The source tail is always read from the original packet buffer. This is why
+The source tail is always read from the original device-record buffer. This is why
 the helper constructs a complete 16-byte input block before writing its
 output. Exact in-place processing is safe: after a block is written, the next
 block reads its 15 new source bytes strictly after the previous block's
@@ -75,7 +75,7 @@ from the final AES-128 round keys of three 16-byte inputs:
    `EF 00 EE FB`.
 
 The three final round keys are added bytewise modulo 256. The mixed seed is
-then used as the AES-128 key for the mode-0 packet context stored at device
+then used as the AES-128 key for the mode-0 record context stored at device
 extension `+0x46ED4`. Linux `aes_expandkey()` and `aes_encrypt()` provide
 the matching AES-128 key schedule and forward block operation.
 
@@ -90,14 +90,22 @@ for the property-ID-9 inputs and why a fresh 16-byte per-device-session key
 is a plausible Linux replacement. That proposal still needs a real device
 stream test.
 
+## Relationship to bulk framing
+
+The 188-byte device records are carried inside variable-sized USB bulk
+completions. The capture-backed framing and reassembly evidence is documented
+in [bulk device-record framing reconstruction](BULK-RECORD-FRAMING-RECONSTRUCTION-2026-11-30.md).
+Framing is a separate stage: the `0xC7` record marker is not MPEG-TS sync
+`0x47`, and a successful AES record transform does not itself prove that a
+valid MPEG-TS packet has been produced.
+
 ## Software test coverage
 
 - `tests/test_ub320i_stream.c` uses a mock block-encrypt callback to check
-  packet prefix preservation, all 12 block offsets, one-byte chaining,
-  multi-packet advancement, exact in-place processing, invalid inputs and
-  callback-error propagation.
+  record header preservation, all 12 block offsets, one-byte chaining,
+  multi-record advancement, exact in-place processing, invalid inputs.
 - `ub320i_crypto_kat.ko` uses Linux AES-128 on a deterministic synthetic
-  188-byte packet. Its expected output was computed independently using
+  188-byte device record. Its expected output was computed independently using
   AES-128-ECB blocks with the same explicit one-byte chaining rule. The KAT
   compares the entire 188-byte result.
 
@@ -112,4 +120,4 @@ The change does not alter `ub320i_fw.c`, the USB probe, startup requests,
 `enable_startup`, bridge/pipe initialization, tuner I2C writes or bulk
 endpoint handling. Keep `enable_startup=false`. GPIO pin roles, electrical
 polarity and reset function remain unresolved. Do not treat a passing synthetic
-packet KAT as authorization to run the reconstructed GPIO sequence.
+record KAT as authorization to run the reconstructed GPIO sequence.
