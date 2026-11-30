@@ -860,13 +860,31 @@ matches your own host's USB topology.
    startup requests while GPIO mapping and polarity are unresolved.
 7. Identify the post-decryption record payload and prove how MPEG-TS packets
    are reconstructed. Then validate TS sync, PAT/PMT, continuity counters and
-   service PIDs before adding DVB-USB v2 demux/frontend integration.
+   service PIDs before activating the public DVB-core frontend/demux integration.
 
 The current Linux host inventory established that Ubuntu 24.04.5 has DVB core,
-DVB-USB and DVB-USB v2 modules available. The eventual adapter can use the
-kernel DVB-USB v2 framework rather than implementing DVB registration and
-URB plumbing from scratch.
+DVB-USB and DVB-USB v2 modules available. The out-of-tree driver uses the
+public DVB-core API for frontend/demux registration and its own ordered USB
+bulk adapter: the DVB-USB v2 driver header is internal to the kernel source
+tree, and its generic completion callback executes in URB completion context.
 
+
+## Public DVB-core frontend operations (not registered)
+
+`ub320i_dvb_frontend.h` now provides a compile-checked `SYS_ISDBT`
+frontend-operations table using the public DVB-core headers. It advertises the
+recovered 473–803 MHz channel grid, uses the complete tuner tune sequence,
+reports only `FE_HAS_LOCK` from the known combined predicate, and converts
+the vendor 0–100 signal value to the DVB 16-bit relative scale. It deliberately
+does not claim unverified FEC/modulation capabilities or infer
+`FE_HAS_SIGNAL`, `FE_HAS_CARRIER`, `FE_HAS_VITERBI`, or `FE_HAS_SYNC`.
+
+The registration helper is not called from probe. Registration itself sends
+no USB I/O, but subsequent userspace tune/status operations invoke tuner
+writes and status reads. The caller must complete device startup first and
+keep the transport context alive until `dvb_unregister_frontend()` and
+`dvb_frontend_detach()` have completed. DVB adapter/demux registration and
+feed start/stop integration remain outstanding.
 
 ## MPEG-TS packet validation helper
 
