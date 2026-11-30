@@ -52,6 +52,27 @@ response contract. They use the same header as the kernel module and do not
 open USB devices or send commands. GPIO response bytes remain raw readback,
 not a generic status value.
 
+## Dormant operational transport helpers
+
+The module now also contains an injected-I/O transport layer for the captured
+GPIO and I2C request families. Its USB adapter uses a kmalloc-backed bounce
+buffer for every control-IN response; the mock layer can run without USB.
+
+- GPIO `0x08` performs one masked update and returns the one-byte value as raw
+  readback. It does not interpret that byte as status `0x01`.
+- I2C writes `0x03` and write-without-STOP `0x14` require a complete,
+  status-prefixed response beginning with `0x01`. Each individual request
+  retries up to 10 times with 10 ms gaps.
+- The gated write helper performs `0x14` gate-open, one `0x03` target write,
+  then `0x03` gate-close. Once gate-open succeeds it attempts gate-close even
+  when the target write fails.
+
+These functions are deliberately not called from USB `.probe`. The warm
+probe remains read-only, and there is no automatic GPIO startup, tuner
+initialization, tuning, bulk streaming or DVB registration. This change
+provides tested primitives only; the full startup ordering remains a separate
+implementation stage.
+
 ## Build
 
 On Ubuntu 24.04, install the matching headers and build tools:
