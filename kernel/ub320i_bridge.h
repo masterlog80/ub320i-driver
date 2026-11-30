@@ -145,7 +145,9 @@ ub320i_transport_bridge_read(const struct ub320i_transport_io *io,
 
 /* Execute a status-prefixed 0x05 register write; no retries are invented here. */
 static inline int
-ub320i_transport_bridge_write(const struct ub320i_transport_io *io,
+ub320i_transport_bridge_write_channel(
+                              const struct ub320i_transport_io *io,
+                              ub320i_transport_u8 channel,
                               ub320i_transport_u8 reg,
                               const ub320i_transport_u8 *data,
                               ub320i_transport_u8 data_length)
@@ -154,8 +156,11 @@ ub320i_transport_bridge_write(const struct ub320i_transport_io *io,
         ub320i_transport_u8 response[UB320I_BRIDGE_MAX_DATA_BYTES + 1u];
         int ret;
 
-        if (!io || !io->control_in)
+        if (!io || !io->control_in || channel > 1u || reg > 0x7fu)
                 return -EINVAL;
+        if (channel)
+                reg |= 0x80u;
+
         ret = ub320i_bridge_build_write_request(&request, reg, data,
                                                 data_length);
         if (ret)
@@ -170,6 +175,17 @@ ub320i_transport_bridge_write(const struct ub320i_transport_io *io,
                 return -EREMOTEIO;
 
         return 0;
+}
+
+/* Device-index-zero convenience form used by the captured UB320-i path. */
+static inline int
+ub320i_transport_bridge_write(const struct ub320i_transport_io *io,
+                              ub320i_transport_u8 reg,
+                              const ub320i_transport_u8 *data,
+                              ub320i_transport_u8 data_length)
+{
+        return ub320i_transport_bridge_write_channel(
+                io, 0, reg, data, data_length);
 }
 
 /*
@@ -199,6 +215,52 @@ ub320i_transport_channel_command(const struct ub320i_transport_io *io,
                 return ret;
         if (ret != request.length || response[0] != UB320I_I2C_STATUS_OK)
                 return -EREMOTEIO;
+        return 0;
+}
+
+/*
+ * Program the captured 32-entry PID table (register pairs 0x00..0x3F).
+ *
+ * The Windows BDA path accepts up to 32 16-bit PIDs, zero-fills unused slots,
+ * then writes every slot in order. Each PID is sent high byte first in one
+ * request-0x05 transaction at register 2*i. Channel index one sets bit 7 of
+ * the register selector; channel zero is the UB320-i capture path.
+ *
+ * This helper does not mask PID bits, infer wildcard values, or retry failed
+ * writes. It aborts at the first failed transaction. The caller owns the PID
+ * array for the duration of the synchronous operation. The helper has no
+ * probe/startup/stream production caller.
+ */
+#define UB320I_PID_FILTER_ENTRY_COUNT 32u
+
+static inline int
+ub320i_transport_program_pid_filter_table(
+                const struct ub320i_transport_io *io,
+                ub320i_transport_u8 channel,
+                const ub320i_transport_u16 *pids,
+                ub320i_transport_u8 pid_count)
+{
+        ub320i_transport_u8 data[2];
+        unsigned int i;
+
+        if (!io || !io->control_in || !pids || channel > 1u ||
+            pid_count > UB320I_PID_FILTER_ENTRY_COUNT)
+                return -EINVAL;
+
+        for (i = 0; i < UB320I_PID_FILTER_ENTRY_COUNT; i++) {
+                ub320i_transport_u16 pid =
+                        i < pid_count ? pids[i] : 0;
+                int ret;
+
+                data[0] = (ub320i_transport_u8)(pid >> 8);
+                data[1] = (ub320i_transport_u8)pid;
+                ret = ub320i_transport_bridge_write_channel(
+                        io, channel, (ub320i_transport_u8)(i * 2u),
+                        data, sizeof(data));
+                if (ret)
+                        return ret;
+        }
+
         return 0;
 }
 
