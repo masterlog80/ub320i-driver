@@ -102,8 +102,10 @@ static void test_layout_and_overlap_for_two_packets(void)
 				assert(memcmp(recorded, source_packet + offset,
 					      UB320I_TS_AES_BLOCK_SIZE) == 0);
 			} else {
-				/* First input byte chains the previous output tail. */
-				assert(recorded[0] == destination_packet[offset]);
+				/* The overlap byte is the prior block's final output. */
+				assert(recorded[0] ==
+				       (ub320i_stream_u8)(
+					       mock.inputs[call - 1][15] ^ (0xa5u + 15u)));
 				assert(memcmp(recorded + 1, source_packet + offset + 1,
 					      UB320I_TS_AES_BLOCK_SIZE - 1u) == 0);
 			}
