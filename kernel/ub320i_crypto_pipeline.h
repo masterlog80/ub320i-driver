@@ -143,7 +143,7 @@ ub320i_crypto_pipeline_urb_data(
 	return ub320i_crypto_pipeline_push(context, data, length);
 }
 
-/* Drop and count any incomplete final record; never pad or emit it. */
+/* Drop any incomplete final record; never pad or emit it. */
 static inline size_t
 ub320i_crypto_pipeline_finish(struct ub320i_crypto_pipeline *pipeline)
 {
@@ -167,7 +167,6 @@ ub320i_crypto_pipeline_reset(struct ub320i_crypto_pipeline *pipeline)
 	memzero_explicit(pipeline->transformed,
 			 sizeof(pipeline->transformed));
 	pipeline->records_emitted = 0;
-	pipeline->records_dropped = 0;
 	pipeline->last_error = 0;
 	return 0;
 }
