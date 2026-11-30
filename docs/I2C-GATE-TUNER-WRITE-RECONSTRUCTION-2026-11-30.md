@@ -96,8 +96,10 @@ Each byte uses the same gate-open / target-write / gate-close wrapper as the
 frequency selector. The USB capture contains two identical eight-write
 clusters, each matching this table. The Linux helper
 `ub320i_transport_tuner_initialize()` models one invocation; it does not
-repeat the block automatically. The original caller path checks a separate
-device-register read sequence before invoking this routine. The identity and
+repeat the block automatically. In the recovered caller path, the 19-register
+initialization group for encoded address `0xEE` runs first, followed by this
+eight-register `0xC0` group. The Linux secondary-startup helper now reuses
+this same implementation for its final eight writes. The identity and
 semantics of the device behind `0xC0` remain unconfirmed.
 
 ## Correlation with the 56-entry channel table
