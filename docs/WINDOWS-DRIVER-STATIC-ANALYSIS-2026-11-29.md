@@ -419,8 +419,25 @@ The Linux helper `ub320i_transport_program_pid_filter_table()` now reproduces th
 
 ### Single-PID reconfiguration operation
 
-A separate 8-byte property payload dispatches to VA `0x17758`. The handler masks the supplied PID to 13 bits, calculates a count-like setting from the supplied dword (capped at 40), stops the active channel and cleans up the old reader, reads a 65-byte snapshot of bridge registers `0x00..0x40`, issues a channel-filter reset, writes one PID into slot zero, updates register `0x40` to enable the TS-input and run bits, and prepares a new reader/channel acquisition path. The byte-2 and dword fields are not semantically named here.
+A separate property dispatcher accepts an 8-byte payload and calls VA `0x17758`:
+- bytes 0–1: 16-bit PID, masked with `0x1FFF`;
+- byte 2: copied into per-channel state at offset `+0x3B4`; its meaning is unknown;
+- byte 3: not directly consumed by this handler;
+- bytes 4–7: 32-bit value. The handler derives `ceil(value / 5)`, clamps it to 40, and substitutes 1 for zero, storing that result at per-channel offset `+0x3B8`. Its semantic meaning is not established.
 
-The 65-byte snapshot is channel state, not a universal table constant. A later reconfiguration helper at VA `0x15BD8` restores it in chunks of at most three bytes, with optional all-zero-chunk elision. This is a distinct BDA property/reconfiguration route; it should not be merged into the captured `0x164DC` startup order without evidence that the same property operation occurred.
+The handler also requires its parent device context and channel state. Its observed sequence is:
 
-The original Windows helpers have object-state preconditions that are not reproduced by the Linux transport primitive. No Linux caller is added, and no USB PID writes have been tested on the physical UB320-i.
+1. Send channel stop request `0x07`.
+2. Call the Windows stream-resource cleanup routine at VA `0x125F0`; a nonzero cleanup result aborts with failure.
+3. Read exactly 65 bridge bytes from registers `0x00..0x40` into a per-channel saved image at extension offset `+0x3C4`. This read result is not checked at this call site.
+4. Issue request `0x09`; its mode argument is derived from a separate context byte, not from the 8-byte payload.
+5. Write the masked PID to slot zero through VA `0x15B50` (register pair `0x00/0x01`). The caller does not branch on this helper's return value here.
+6. Read register `0x40`; on read success, OR bits 0 and 3 (`0x09`) into the existing value and write it back. The write result is not checked at this call site.
+7. Initialize per-channel bookkeeping and clear a 188-byte buffer.
+8. Call VA `0x16268`, which prepares eight host reads of nominal size `0x0FA0` and then issues request `0x06`. If this start helper fails, the property handler returns failure; otherwise it marks the channel active.
+
+The preceding sequence is a separate BDA property/reconfiguration operation, not the normal `0x164DC` initialization path. In particular, this property path sets the TS-input and run bits together **before** invoking the reader/channel-start helper, whereas the captured main initialization path starts the reader/channel and then sets the run bit. Do not combine those different call orders into one Linux startup sequence.
+
+The 65-byte image is per-channel state, not a universal table constant. A later state/reconfiguration branch at VA `0x17960` passes that saved image to VA `0x15BD8` for chunked restoration (up to three bytes per request, optionally skipping all-zero chunks). The original code's status/counter state machine around this restoration is not yet fully reconstructed.
+
+The original Windows handlers have object-state and property-dispatch preconditions not represented by the Linux transport primitives. The Linux read/write helpers remain uncalled from probe, startup, PID-list programming and stream lifecycle. No USB PID writes have been tested on the physical UB320-i.
