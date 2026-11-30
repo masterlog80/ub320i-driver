@@ -345,4 +345,54 @@ ub320i_transport_filter_set_run(
                 updated_value);
 }
 
+/*
+ * Prepare the captured channel-zero filter state before the host reader starts.
+ *
+ * KWorld's type-0x11 success path performs, in this order:
+ *   1. request 0x09, channel 0, mode 1;
+ *   2. register 0x40 read/modify/write to enable TS-input bits 0-1;
+ *   3. write 0x1FFF to filter words 0x41 and 0x43;
+ *   4. issue the opaque 0x0A query and return its raw byte to the caller.
+ *
+ * The 0x0A byte is deliberately not interpreted as lock/readiness/success.
+ * The 0x1FFF values are copied from the UB320-i capture; their board-specific
+ * functional purpose is not inferred. The helper has no production caller.
+ */
+static inline int
+ub320i_transport_prepare_channel0_filter(
+                const struct ub320i_transport_io *io,
+                ub320i_transport_u8 *opaque_state)
+{
+        static const ub320i_transport_u8 filter_word[] = { 0x1f, 0xff };
+        ub320i_transport_u8 control_value;
+        int ret;
+
+        if (!io || !io->control_in || !opaque_state)
+                return -EINVAL;
+
+        ret = ub320i_transport_filter_reset(io, 0, 1);
+        if (ret)
+                return ret;
+
+        ret = ub320i_transport_filter_set_ts_input(io, 1, &control_value);
+        if (ret)
+                return ret;
+        if ((control_value & UB320I_FILTER_CONTROL_INPUT_MASK) !=
+            UB320I_FILTER_CONTROL_INPUT_MASK)
+                return -EREMOTEIO;
+
+        ret = ub320i_transport_bridge_write(io, 0x41, filter_word,
+                                            sizeof(filter_word));
+        if (ret)
+                return ret;
+
+        ret = ub320i_transport_bridge_write(io, 0x43, filter_word,
+                                            sizeof(filter_word));
+        if (ret)
+                return ret;
+
+        return ub320i_transport_opaque_query(
+                io, UB320I_BRIDGE_REQ_OPAQUE_0A, opaque_state);
+}
+
 #endif /* UB320I_BRIDGE_H */

@@ -387,20 +387,43 @@ that a random Linux session is accepted by the physical tuner. Keep
 `enable_startup=false` and the URB reader dormant until the operational path
 has been reviewed and hardware validation is explicitly scheduled.
 
+## Channel-zero filter preparation coordinator (mock-tested; dormant)
+
+`ub320i_transport_prepare_channel0_filter()` composes the captured
+success-path sequence through injected transport I/O:
+
+1. Reset channel zero using request `0x09`, mode one.
+2. Read/modify/write bridge register `0x40` to enable TS-input bits 0–1,
+   preserving unrelated bits.
+3. Write the captured `0x1FFF` values to filter words `0x41` and `0x43`.
+4. Issue request `0x0A` and return its raw byte without interpreting it.
+
+The host test checks the exact request order and encodings, as well as early
+abort on failures at filter reset, register read/write and the final opaque
+query. The `0x1FFF` values are retained as capture-backed writes; their
+board-specific functional purpose is still unknown.
+
+**This helper has no production caller.** It does not program a PID table,
+issue request `0x12`, tune the tuner, start the channel or enable filter-run.
+Do not interpret the `0x0A` reply as readiness or tuner lock.
+
 ## Stream activation lifecycle coordinator (mock-tested; dormant)
 
-`ub320i_stream_lifecycle.h` coordinates the reconstructed activation order
-through injected callbacks. This is only the reader/channel/run-bit portion
-of the full device initialization. Before calling it, the owner must already
-have completed the separately reconstructed startup sequence, channel-filter
-reset, PID/filter-word configuration and TS-input enable (register `0x40`
-bits 0–1). Those prerequisites are not bundled here because the complete
-ordering and board-specific filter setup are not yet validated.
+`ub320i_stream_lifecycle.h` coordinates the captured parameter/filter/reader
+sub-sequence through injected callbacks. The owner must still complete the
+GPIO/secondary startup and tuner/demodulator initialization first. PID-table
+programming is not represented because its full setup remains unresolved.
 
 1. Initialize the session-derived `0x13` parameter sequence.
-2. Start the host bulk reader.
-3. Start channel zero with request `0x06`.
-4. Set filter register `0x40` run bit 3.
+2. Prepare channel zero: request `0x09`, register `0x40` TS-input RMW,
+   filter-word writes to `0x41`/`0x43`, then opaque request `0x0A`.
+3. Start the host bulk reader.
+4. Start channel zero with request `0x06`.
+5. Set filter register `0x40` run bit 3.
+
+The mock lifecycle callback for step 2 can call
+`ub320i_transport_prepare_channel0_filter()`; the helper returns the opaque
+`0x0A` byte to its owner without interpreting it.
 
 On shutdown it sends the channel stop operation (`0x07`) before stopping and
 freeing the host reader. On activation failures, it unwinds only operations
@@ -410,7 +433,7 @@ incomplete. The reader-start callback is required to roll back all partial
 resources when it reports failure.
 
 The host regression test injects mock callbacks and checks the exact success
-order, parameter/reader/channel/filter failure branches, reverse cleanup,
+order, parameter/filter-preparation/reader/channel/filter failure branches, reverse cleanup,
 and retry after a failed channel stop. It does not instantiate URBs or issue
 USB requests. Filter-run disable is intentionally not added to shutdown
 because its teardown semantics are not established by the capture. The

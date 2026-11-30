@@ -5,12 +5,15 @@
 /*
  * Mockable coordinator for the captured UB320-i stream activation order.
  *
- * The owner supplies operations for session-parameter initialization, reader
- * start, channel start, filter-run enable, channel stop and reader stop.
+ * The owner supplies operations for session-parameter initialization,
+ * channel-zero filter preparation, reader start, channel start, filter-run
+ * enable, channel stop and reader stop.
  * This header performs no USB I/O and is not called from probe/startup.
- * The caller must complete startup, filter reset, PID/filter-word setup and
- * TS-input enable before invoking start(); this coordinator does not model
- * those prerequisites or the unexplained shutdown 0x13=0x00FF operations.
+ * The caller must complete GPIO/secondary startup, tuner/demodulator
+ * initialization before invoking start(); PID-table programming remains
+ * unresolved and is not represented. This coordinator models the captured
+ * 0x13 -> channel-zero filter-preparation -> reader/channel/run-bit sequence,
+ * but not those other prerequisites or unexplained shutdown 0x13=0x00FF.
  *
  * The reader-start callback must be all-or-nothing: on error it must leave no
  * submitted URBs or allocated reader resources behind. Stop callbacks must be
@@ -27,6 +30,7 @@
 
 struct ub320i_stream_lifecycle_ops {
 	int (*initialize_parameters)(void *context);
+	int (*prepare_filter)(void *context);
 	int (*start_reader)(void *context);
 	int (*start_channel)(void *context);
 	int (*enable_filter_run)(void *context, bool enabled);
@@ -58,7 +62,7 @@ ub320i_stream_lifecycle_init(
 		void *context)
 {
 	if (!lifecycle || !ops || !ops->initialize_parameters ||
-	    !ops->start_reader || !ops->start_channel ||
+	    !ops->prepare_filter || !ops->start_reader || !ops->start_channel ||
 	    !ops->enable_filter_run || !ops->stop_channel ||
 	    !ops->stop_reader)
 		return -EINVAL;
@@ -78,8 +82,9 @@ ub320i_stream_lifecycle_stop(struct ub320i_stream_lifecycle *lifecycle);
 
 /*
  * Start in the captured order:
- *   session-derived 0x13 parameters -> host reader -> request 0x06 ->
- *   filter register 0x40 run bit.
+ *   session-derived 0x13 parameters -> channel-zero filter preparation
+ *   (0x09, 0x40 TS-input RMW, 0x41/0x43, opaque 0x0A) -> host reader ->
+ *   request 0x06 -> filter register 0x40 run bit.
  *
  * On a post-reader failure, unwind only operations known to have succeeded.
  * If cleanup itself fails, retain the corresponding ownership flag so a
@@ -100,6 +105,10 @@ ub320i_stream_lifecycle_start(struct ub320i_stream_lifecycle *lifecycle)
 	lifecycle->last_cleanup_error = 0;
 
 	ret = lifecycle->ops->initialize_parameters(lifecycle->context);
+	if (ret)
+		goto start_failed;
+
+	ret = lifecycle->ops->prepare_filter(lifecycle->context);
 	if (ret)
 		goto start_failed;
 
