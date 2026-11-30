@@ -12,11 +12,12 @@
  * control requests 0x06/0x07, alter filter register 0x40, initialize GPIO,
  * decrypt records, or register a DVB adapter. It is not called by probe().
  *
- * The completion callback copies each non-empty transfer into a per-slot
- * staging buffer and queues work. The data callback therefore runs in
- * workqueue/process context and may sleep, but must not retain its staging
- * buffer after returning or synchronously call stop/destroy. A negative
- * callback result marks the reader failed and prevents further resubmission.
+ * Each completion copies its bytes into a per-slot staging buffer and records
+ * the URB's submission sequence. A shared drain worker consumes only the next
+ * expected sequence, preserving stream order if completions arrive out of
+ * order. The data callback runs in workqueue/process context and may sleep,
+ * but must not retain its staging buffer after returning or synchronously
+ * call stop/destroy. A negative callback result stops further resubmission.
  */
 #ifdef __KERNEL__
 #include <linux/errno.h>
@@ -43,7 +44,6 @@ struct ub320i_bulk_urb_slot {
         void *buffer;
         dma_addr_t dma;
         void *work_buffer;
-        size_t work_length;
         u8 index;
 };
 
@@ -115,7 +115,6 @@ ub320i_bulk_urb_release_slots(struct ub320i_bulk_urb *stream)
                 }
                 kfree(slot->work_buffer);
                 slot->work_buffer = NULL;
-                slot->work_length = 0;
                 stream->order_slots[i].ready = false;
         }
 }
