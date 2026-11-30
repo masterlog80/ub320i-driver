@@ -10,10 +10,10 @@
  * enable, channel stop and reader stop.
  * This header performs no USB I/O and is not called from probe/startup.
  * The caller must complete GPIO/secondary startup, tuner/demodulator
- * initialization and any separately established PID-table setup before
- * invoking start(). This coordinator models the captured 0x13 -> channel-zero
- * filter-preparation -> reader/channel/run-bit sequence, but not those other
- * prerequisites or the unexplained shutdown 0x13=0x00FF operations.
+ * initialization before invoking start(); PID-table programming remains
+ * unresolved and is not represented. This coordinator models the captured
+ * 0x13 -> channel-zero filter-preparation -> reader/channel/run-bit sequence,
+ * but not those other prerequisites or unexplained shutdown 0x13=0x00FF.
  *
  * The reader-start callback must be all-or-nothing: on error it must leave no
  * submitted URBs or allocated reader resources behind. Stop callbacks must be
