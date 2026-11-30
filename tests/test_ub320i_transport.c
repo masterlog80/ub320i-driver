@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "../kernel/ub320i_transport.h"
+#include "../kernel/ub320i_tuner.h"
 #include "../kernel/ub320i_callback_predicate.h"
 
 #define MOCK_MAX_REQUESTS 64
@@ -83,6 +84,35 @@ static struct ub320i_transport_io mock_io(struct mock_transport *mock)
 	};
 
 	return io;
+}
+
+static void test_secondary_startup_reuses_tuner_init_sequence(void)
+{
+	struct mock_transport mock = { 0 };
+	struct ub320i_transport_io io = mock_io(&mock);
+	unsigned int i;
+	const unsigned int c0_base = 19u;
+
+	assert(ub320i_transport_secondary_startup_helper(&io) == 0);
+	assert(mock.request_count == 19u + UB320I_TUNER_INIT_REGISTER_COUNT * 3u);
+	assert(mock.delay_count == 2u);
+	assert(mock.delay_total_ms == 20u);
+
+	for (i = 0; i < UB320I_TUNER_INIT_REGISTER_COUNT; i++) {
+		const struct ub320i_tuner_init_register *entry =
+			&ub320i_tuner_init_registers[i];
+		const unsigned int base = c0_base + i * 3u;
+
+		assert(mock.requests[base].request == UB320I_REQ_I2C_WRITE_NO_STOP);
+		assert(mock.requests[base].value == 0x02ee);
+		assert(mock.requests[base].index == 0x0001);
+		assert(mock.requests[base + 1u].value ==
+		       (((ub320i_transport_u16)entry->reg << 8) | 0x00c0));
+		assert(mock.requests[base + 1u].index == entry->value);
+		assert(mock.requests[base + 2u].request == UB320I_REQ_I2C_WRITE);
+		assert(mock.requests[base + 2u].value == 0x02ee);
+		assert(mock.requests[base + 2u].index == 0x0000);
+	}
 }
 
 static void test_gpio_raw_readback(void)
@@ -357,6 +387,7 @@ int main(void)
 	test_i2c_read_retry_exhaustion_preserves_output();
 	test_i2c_read_two_byte_result_and_validation();
 	test_i2c_read_retries_short_response();
+	test_secondary_startup_reuses_tuner_init_sequence();
 	test_gpio_raw_readback();
 	test_i2c_retry_success_on_fifth_attempt();
 	test_i2c_retry_exhaustion();
