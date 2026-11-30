@@ -67,6 +67,9 @@ ub320i_stream_lifecycle_init(
 	return 0;
 }
 
+static inline int
+ub320i_stream_lifecycle_stop(struct ub320i_stream_lifecycle *lifecycle);
+
 /*
  * Start in the captured order:
  *   session-derived 0x13 parameters -> host reader -> request 0x06 ->
