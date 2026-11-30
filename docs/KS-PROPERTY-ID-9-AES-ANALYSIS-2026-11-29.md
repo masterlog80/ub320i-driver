@@ -4,7 +4,7 @@
 
 The type-0x11 stream path selected by the 2026-11-29 USBPcap session does not decrypt packets from USB data alone. The Windows BDA driver accepts a 32-byte Kernel Streaming property-ID-9 buffer. It validates the first 16-byte block against one of two 64-entry candidate tables using a per-device challenge state, then combines the selected internal candidate with the second 16-byte property block and device-state fields to derive the packet-AES contexts.
 
-The USBPcap capture does not contain this upper-layer property buffer. The supplied KWorld driver archive also does not contain the bundled TV application, so the most useful next artifact is the viewer executable and its application DLLs from the Windows installation that successfully displayed live video.
+The viewer executable and adjacent application DLLs have now been inspected. The application source of the second block is identified: `HPVR.exe` generates a deterministic 16-byte PC key from Windows system information and ProductId substrings, then passes it through `NsDTV2.dll` to `NsDev2.dll`.
 
 ## Property dispatch
 
@@ -60,7 +60,7 @@ The second property block is passed to helper VA `0x18AD0`. The helper also rece
 
 The helper constructs cryptographic material and derives the contexts later stored at device-extension offsets `+0x46ED4` and `+0x47104). These contexts are consumed by the type-0x11 bulk-packet transform at VA `0x19AE4`.
 
-The second 16-byte property block is therefore essential input to the transform. It is not present as a direct payload in the USBPcap capture, and the driver archive contains no user-mode TV application from which to recover it. Its source may be a constant or a generated value in the viewer stack; that remains to be established by inspecting the application binaries and call path.
+The second 16-byte property block is essential to the transform, but it is not independently validated against the AP candidate tables. After the first block succeeds, the driver uses the second block as the second AES-128 key input in the context derivation. The source is now confirmed: HPVR generates the Windows PC key at VA `0x4FBE10`, stores it at object offset `+0x13C`, and passes it through `NsDTV2_Init` to `NSDEV2_SetPCKey`. The four-word formula and its Linux implications are recorded in [the PC-key derivation analysis](PC-KEY-DERIVATION-AND-LINUX-SESSION-DESIGN-2026-11-30.md).
 
 ## Relationship to the captured stream
 
@@ -74,11 +74,9 @@ The packet transform itself is unusual: it preserves bytes 0–6 and processes t
 
 ## Evidence boundary and next input
 
-The current evidence is sufficient to describe the driver-side property contract and derivation inputs, but not to calculate the active packet contexts. Do not guess the missing second block or substitute the static constant at VA `0x289C0`; that constant is not the active packet key.
+The property contract, application source of the PC key, and driver-side use of both halves are now statically traced. The second block is not a fixed authorization token; it is an AES input that changes the mixed seed, stream contexts, and dynamic `0x13` values.
 
-The supplied `Driver_UB320i_V1.09.10.26.091026.zip` contains the Windows driver, INF, loader, and setup utilities, but not the Presto! PVR viewer. KWorld's product catalogue associates the UB320-i with Presto! PVR, and an archived Japanese PrestoPVR package is listed as `PrestoPVR_T9004-030_8.21.00_JapanOnly.zip`; the currently discoverable third-party listing is gated and no trusted direct download was verified.
-
-**Next useful artifact:** a copy of the installed TV viewer's program binaries (main EXE and adjacent application DLLs). Do not include recordings, channel databases, personal settings, or activation/license files. Static inspection can then identify the caller that issues property ID 9 and determine whether the second 16-byte block is embedded or generated.
+A random 16-byte per-device-session PC key is consequently a plausible Linux design, as long as the same value is used to derive both the `0x13` device parameters and the host packet contexts. This is not yet validated: no host-side crypto vectors have been added for the full chain and no hardware stream has been decoded with a replacement key. Keep `enable_startup=false` while GPIO roles and polarity remain unresolved. No additional Windows binaries or captures are needed for the current static-analysis stage.
 
 ## Safety
 
