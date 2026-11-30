@@ -271,6 +271,57 @@ static void test_reader_stop_failure_is_retryable(void)
 	assert_events(&mock, expected, sizeof(expected) / sizeof(expected[0]));
 }
 
+
+static void test_start_rollback_cleanup_failure_is_retryable(void)
+{
+	static const int expected[] = {
+		MOCK_PARAMETERS, MOCK_FILTER_PREPARE, MOCK_READER_START,
+		MOCK_CHANNEL_START, MOCK_FILTER_RUN_ENABLE,
+		MOCK_CHANNEL_STOP, MOCK_READER_STOP, MOCK_READER_STOP,
+	};
+	struct lifecycle_mock mock = {
+		.fail_event = MOCK_FILTER_RUN_ENABLE,
+		.fail_remaining = 1,
+		.fail_error = -EIO,
+	};
+	struct ub320i_stream_lifecycle lifecycle;
+
+	assert(ub320i_stream_lifecycle_init(&lifecycle, &mock_ops, &mock) == 0);
+
+	/* The original start error is preserved if rollback also fails. */
+	mock.fail_event = MOCK_READER_STOP;
+	mock.fail_remaining = 1;
+	mock.fail_error = -ETIMEDOUT;
+	/* Fail filter-run first, then reader cleanup. */
+	mock.fail_event = MOCK_FILTER_RUN_ENABLE;
+	mock.fail_remaining = 1;
+	mock.fail_error = -EIO;
+	assert(ub320i_stream_lifecycle_start(&lifecycle) == -EIO);
+
+	assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_FAILED);
+	assert(lifecycle.last_start_error == -EIO);
+	assert(lifecycle.last_cleanup_error == 0);
+	assert(!lifecycle.channel_started);
+	assert(!lifecycle.reader_started);
+	assert_events(&mock, expected, 7);
+
+	/* A failure in cleanup must retain ownership for a later retry. */
+	mock.event_count = 0;
+	mock.fail_event = MOCK_READER_STOP;
+	mock.fail_remaining = 1;
+	mock.fail_error = -ETIMEDOUT;
+	/* Recreate a running state, then force reader-stop failure on stop. */
+	assert(ub320i_stream_lifecycle_start(&lifecycle) == 0);
+	assert(ub320i_stream_lifecycle_stop(&lifecycle) == -ETIMEDOUT);
+	assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_FAILED);
+	assert(lifecycle.reader_started);
+	assert(!lifecycle.channel_started);
+	assert(ub320i_stream_lifecycle_stop(&lifecycle) == 0);
+	assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_STOPPED);
+	assert(!lifecycle.reader_started);
+	(void)expected;
+}
+
 static void test_init_rejects_incomplete_operations(void)
 {
 	struct lifecycle_mock mock = { 0 };
@@ -294,6 +345,7 @@ int main(void)
 	test_filter_run_failure_stops_channel_then_reader();
 	test_stop_attempts_reader_even_if_channel_stop_fails();
 	test_reader_stop_failure_is_retryable();
+	test_start_rollback_cleanup_failure_is_retryable();
 	test_init_rejects_incomplete_operations();
 
 	printf("UB320-i stream lifecycle tests: PASS\n");
