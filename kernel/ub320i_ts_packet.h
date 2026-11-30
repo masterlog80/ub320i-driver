@@ -36,6 +36,7 @@ struct ub320i_ts_packet_info {
 	ub320i_ts_u8 has_payload;
 	ub320i_ts_u8 has_adaptation;
 	ub320i_ts_u8 adaptation_flags;
+	ub320i_ts_u8 discontinuity_indicator;
 	size_t payload_offset;
 	size_t payload_length;
 };
@@ -95,6 +96,7 @@ ub320i_ts_packet_parse(const ub320i_ts_u8 *packet, size_t length,
 
 			flags = packet[5];
 			parsed.adaptation_flags = flags;
+			parsed.discontinuity_indicator = (flags >> 7) & 1u;
 			cursor = 6u;
 
 			/* PCR and OPCR each occupy six bytes. */
