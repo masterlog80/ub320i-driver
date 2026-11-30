@@ -348,6 +348,24 @@ static void test_other_state_uses_common_active_check(void)
         assert_recovery_events(&mock);
 }
 
+static void test_non_one_active_marker_does_not_restart(void)
+{
+        struct handler_mock mock = { 0 };
+        struct ub320i_callback_channel_state state;
+        struct ub320i_callback_handler_result result;
+        struct ub320i_transport_io io = mock_transport(&mock);
+
+        init_channel(&state, &mock, 0);
+        state.state = 7;
+        state.active_marker = 2;
+
+        assert(ub320i_callback_handle(&state, 0, 0, NULL, 0, NULL,
+                                      &io, NULL, 0x2a, &result) == 0);
+        assert(result.next_state == 7);
+        assert(result.recovery_attempted == 0);
+        assert(mock.event_count == 0);
+}
+
 static void test_predicate_read_exhaustion_takes_false_path(void)
 {
         struct handler_mock mock = { .fail_read_status = 1,
