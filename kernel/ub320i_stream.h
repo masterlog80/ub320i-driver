@@ -8,7 +8,7 @@
  * of an AES library. Kernel builds also expose a wrapper around aes_encrypt().
  *
  * Source and destination must either be the same buffer (in-place operation)
- * or non-overlapping buffers. Packet data is not retained between calls.
+ * or non-overlapping buffers. Record data is not retained between calls.
  */
 #ifdef __KERNEL__
 #include <crypto/aes.h>
@@ -26,14 +26,14 @@ typedef uint8_t ub320i_stream_u8;
 
 #define UB320I_STREAM_RECORD_SIZE          188u
 #define UB320I_STREAM_RECORD_HEADER_SIZE      7u
-#define UB320I_TS_AES_BLOCK_SIZE        16u
-#define UB320I_TS_AES_BLOCK_STRIDE      15u
-#define UB320I_TS_AES_BLOCK_COUNT       12u
+#define UB320I_STREAM_AES_BLOCK_SIZE        16u
+#define UB320I_STREAM_AES_BLOCK_STRIDE      15u
+#define UB320I_STREAM_AES_BLOCK_COUNT       12u
 
 typedef int (*ub320i_stream_encrypt_block_fn)(
 		void *context,
-		const ub320i_stream_u8 input[UB320I_TS_AES_BLOCK_SIZE],
-		ub320i_stream_u8 output[UB320I_TS_AES_BLOCK_SIZE]);
+		const ub320i_stream_u8 input[UB320I_STREAM_AES_BLOCK_SIZE],
+		ub320i_stream_u8 output[UB320I_STREAM_AES_BLOCK_SIZE]);
 
 /*
  * Transform a sequence of 188-byte device records:
@@ -51,22 +51,22 @@ static inline int
 ub320i_stream_transform_type11_records(
 		const ub320i_stream_u8 *source,
 		ub320i_stream_u8 *destination,
-		size_t packet_count,
+		size_t record_count,
 		ub320i_stream_encrypt_block_fn encrypt_block,
 		void *encrypt_context)
 {
-	ub320i_stream_u8 input_block[UB320I_TS_AES_BLOCK_SIZE];
-	ub320i_stream_u8 output_block[UB320I_TS_AES_BLOCK_SIZE];
+	ub320i_stream_u8 input_block[UB320I_STREAM_AES_BLOCK_SIZE];
+	ub320i_stream_u8 output_block[UB320I_STREAM_AES_BLOCK_SIZE];
 	size_t record_index;
 
-	if (!packet_count)
+	if (!record_count)
 		return 0;
 	if (!source || !destination || !encrypt_block)
 		return -EINVAL;
-	if (packet_count > (size_t)-1 / UB320I_STREAM_RECORD_SIZE)
+	if (record_count > (size_t)-1 / UB320I_STREAM_RECORD_SIZE)
 		return -EOVERFLOW;
 
-	for (record_index = 0; record_index < packet_count; record_index++) {
+	for (record_index = 0; record_index < record_count; record_index++) {
 		const ub320i_stream_u8 *source_record =
 			source + record_index * UB320I_STREAM_RECORD_SIZE;
 		ub320i_stream_u8 *destination_record =
@@ -78,19 +78,19 @@ ub320i_stream_transform_type11_records(
 			UB320I_STREAM_RECORD_HEADER_SIZE);
 
 		for (block_index = 0;
-		     block_index < UB320I_TS_AES_BLOCK_COUNT;
+		     block_index < UB320I_STREAM_AES_BLOCK_COUNT;
 		     block_index++) {
 			const size_t offset =
 				UB320I_STREAM_RECORD_HEADER_SIZE +
-				block_index * UB320I_TS_AES_BLOCK_STRIDE;
+				block_index * UB320I_STREAM_AES_BLOCK_STRIDE;
 
 			if (block_index == 0) {
 				memcpy(input_block, source_record + offset,
-				       UB320I_TS_AES_BLOCK_SIZE);
+				       UB320I_STREAM_AES_BLOCK_SIZE);
 			} else {
 				input_block[0] = destination_record[offset];
 				memcpy(input_block + 1, source_record + offset + 1,
-				       UB320I_TS_AES_BLOCK_SIZE - 1u);
+				       UB320I_STREAM_AES_BLOCK_SIZE - 1u);
 			}
 
 			ret = encrypt_block(encrypt_context, input_block,
@@ -99,7 +99,7 @@ ub320i_stream_transform_type11_records(
 				return ret;
 
 			memcpy(destination_record + offset, output_block,
-			       UB320I_TS_AES_BLOCK_SIZE);
+			       UB320I_STREAM_AES_BLOCK_SIZE);
 		}
 	}
 
@@ -110,8 +110,8 @@ ub320i_stream_transform_type11_records(
 static inline int
 ub320i_stream_aes_encrypt_block(
 		void *context,
-		const ub320i_stream_u8 input[UB320I_TS_AES_BLOCK_SIZE],
-		ub320i_stream_u8 output[UB320I_TS_AES_BLOCK_SIZE])
+		const ub320i_stream_u8 input[UB320I_STREAM_AES_BLOCK_SIZE],
+		ub320i_stream_u8 output[UB320I_STREAM_AES_BLOCK_SIZE])
 {
 	const struct crypto_aes_ctx *aes = context;
 
@@ -128,13 +128,13 @@ ub320i_stream_transform_type11_aes(
 		const struct crypto_aes_ctx *aes,
 		const ub320i_stream_u8 *source,
 		ub320i_stream_u8 *destination,
-		size_t packet_count)
+		size_t record_count)
 {
 	if (!aes)
 		return -EINVAL;
 
 	return ub320i_stream_transform_type11_records(
-		source, destination, packet_count,
+		source, destination, record_count,
 		ub320i_stream_aes_encrypt_block, (void *)aes);
 }
 #endif /* __KERNEL__ */
