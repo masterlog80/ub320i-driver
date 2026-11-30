@@ -347,7 +347,7 @@ This validates the software block layout and AES invocation against the
 static reconstruction; it does **not** yet validate a real tuner stream or
 MPEG-TS contents. The exact Windows call-site and per-block mapping are
 recorded in [the type-0x11 packet transform reconstruction](../docs/TYPE11-PACKET-TRANSFORM-RECONSTRUCTION-2026-11-30.md).
-The transform is not integrated into the USB bulk path or a DVB demux.
+The transform is now connected to the dormant host-side stream runtime described below; it is not activated by probe or connected to a DVB demux.
 
 A separate `ub320i_crypto_kat.ko` module runs only CPU-side known-answer
 tests for AES-128, final-round-key extraction, synthetic three-key seed
@@ -368,7 +368,7 @@ The expected log line is
 The module exits initialization with an error if any AES, seed or record
 vector fails.
 
-## Ephemeral type-0x11 crypto session (not connected to USB)
+## Ephemeral type-0x11 crypto session (used by dormant stream runtime)
 
 `ub320i_crypto_session.h` contains a private kernel helper for deriving the
 captured type-0x11 mode-0 packet context and the matching dynamic
@@ -392,9 +392,10 @@ seed/parameter vector, derived AES block output, and a smoke test of the
 CSPRNG initializer. The KAT never prints or retains the generated random
 value and requires no tuner to be attached.
 
-**This is not yet called from probe, startup, stream setup, or disconnect.**
-It does not send the `0x13` writes, start endpoint `0x81`, or decrypt live
-bulk records. The default AP key is based on the supplied
+The dormant `ub320i_stream_runtime_init()` composes this session with
+the framer, AES pipeline and TS sink, but no probe/startup/stream path calls
+that runtime initializer. It does not send the `0x13` writes, start endpoint
+`0x81`, or decrypt live bulk records. The default AP key is based on the supplied
 `NsDEV.INI` value `DisableEncryption=0`; because the Windows application
 uses a relative INI path, the effective working-directory resolution remains
 a caveat. Although the CPU-only KAT now passes on the target kernel, a random
@@ -666,7 +667,7 @@ startup and disconnect. It is a software lifecycle model, not evidence that
 the proposed random session is accepted or that the resulting records form
 valid MPEG-TS. Keep `enable_startup=false` and the URB reader dormant.
 
-## Type-0x11 framed decrypt pipeline (target-VM CPU KAT passed; not connected to USB)
+## Type-0x11 framed decrypt pipeline (target-VM CPU KAT passed; composed into dormant runtime)
 
 `ub320i_crypto_pipeline.h` composes the existing incremental record framer,
 the captured sync-marker normalization and the mode-0 AES transform. Its
@@ -688,10 +689,12 @@ passed on the target Ubuntu 24.04 VM with kernel `6.8.0-151-generic` on
 2026-11-30. It tests the software composition only: it does not establish
 valid MPEG-TS, and it does not parse PAT/PMT or continuity counters.
 
-**Not connected to probe, startup, the real URB adapter, or DVB.** The helper
-does not send request `0x13`, request `0x06`/`0x07`, or change filter
-register `0x40`. The random session key remains a static-code-flow-based proposal pending physical-device
-validation. Keep `enable_startup=false` and the URB reader dormant.
+The pipeline is composed with the real URB adapter and validated TS sink by
+`ub320i_stream_runtime.h`, but the runtime is not called from probe, startup,
+or disconnect. It does not send request `0x13`, request `0x06`/`0x07`, or
+change filter register `0x40`. The random session key remains a
+static-code-flow-based proposal pending physical-device validation. Keep
+`enable_startup=false` and the URB reader dormant.
 
 ## Captured bulk device-record framing
 
@@ -720,8 +723,9 @@ USBPcap record has a non-empty `dataLength`; its status is reported separately
 by the test rather than silently omitting the captured bytes.
 
 This validates offline reassembly of the supplied capture, not a live Linux
-URB stream. The framer is not yet connected to a USB bulk-completion callback,
-and the AES record transform is not yet connected to the framer or DVB demux.
+URB stream. The framer and AES transform are composed with the USB
+bulk-completion adapter in the dormant runtime; that chain is not activated by
+probe and is not connected to a DVB demux.
 See [the detailed bulk-record reconstruction](../docs/BULK-RECORD-FRAMING-RECONSTRUCTION-2026-11-30.md).
 
 To keep the GPIO operations disabled, use the normal module load with no
@@ -868,10 +872,10 @@ field sizing, and bounds-checks optional PCR/OPCR/splice/private-data/extension
 fields before reporting the payload range.
 
 The helper is compiled with the kernel module and has independent host tests.
-It is **not connected** to the encrypted record pipeline, URB callbacks, or a
-DVB demux. Passing synthetic packet tests does not establish that the UB320-i
-type-0x11 decrypted output is valid MPEG-TS; that still requires a real session
-and capture-derived decrypted payload.
+It is connected to the dormant runtime's decrypted-record callback, but is not
+yet connected to a DVB demux. Passing synthetic packet tests does not establish
+that the UB320-i type-0x11 decrypted output is valid MPEG-TS; that still
+requires a real session and live/capture-derived decrypted payload.
 
 
 ## Stateful MPEG-TS accounting helper
@@ -891,10 +895,10 @@ per-PID continuity tracking but remain included in payload/adaptation packet
 counts. One monitor instance is intended for one stream; callers must serialize
 push/reset access. Invalid packets do not update statistics.
 
-The monitor is compiled by the kernel module and covered by host tests. It is
-still a dormant helper: it is not connected to decrypted records, USB/URB
-callbacks, or DVB demux. Synthetic tests do not prove the hardware output is
-valid MPEG-TS.
+The monitor is compiled by the kernel module and covered by host tests.
+The dormant runtime connects it through the TS sink to decrypted records from
+the ordered USB/URB path, but it is not connected to a DVB demux. Synthetic
+tests do not prove the hardware output is valid MPEG-TS.
 
 
 ## Validated downstream TS sink
@@ -908,6 +912,6 @@ access and keep the consumer context alive; callbacks must consume or copy the
 record before returning.
 
 This is an integration seam, not evidence of real transport-stream output. The
-crypto pipeline still needs valid session context, and the sink has not been
-connected to a USB/URB path or DVB demux. Passing synthetic packets proves only
-the helper behavior, not the tuner decryption path.
+dormant runtime now supplies its session context and connects the sink to the
+ordered USB/URB and crypto pipeline. It is still not connected to a DVB demux,
+and no live tuner decryption test has been performed.

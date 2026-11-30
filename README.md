@@ -1,6 +1,6 @@
 # KWorld UB320-i (ASV5211) Linux USB research
 
-> **Status: native Linux USB bring-up verified; full DVB receiver still in development.** The current out-of-tree kernel module uploads the verified firmware and performs a captured read-only chip-ID probe on the warm device. The low-level GPIO/I²C transport helpers and one mock-tested secondary startup-helper invocation are present but dormant; the complete startup state machine, tuner programming, stream decryption and DVB frontend/stream registration are not yet enabled. The earlier Python tuner and DVB-USB prototype used an incorrect operational register protocol and remain archived as disabled historical references.
+> **Status: native Linux USB bring-up verified; full DVB receiver still in development.** The current out-of-tree kernel module uploads the verified firmware and performs a captured read-only chip-ID probe on the warm device. The low-level GPIO/I²C transport helpers and one mock-tested secondary startup-helper invocation are present but dormant; the complete startup state machine, tuner programming and device-side stream start are not yet enabled. The host-side framer/AES/TS-validation chain is composed but remains dormant; live decryption and DVB frontend/stream registration are not enabled. The earlier Python tuner and DVB-USB prototype used an incorrect operational register protocol and remain archived as disabled historical references.
 
 The implementation strategy is **kernel-driver-first**, using the recovered vendor protocol as evidence and the Linux DVB-USB v2 framework for eventual adapter/frontend integration. The current kernel module handles the cold bootloader firmware upload and, after warm re-enumeration, one captured read-only chip-identification request. It does not issue unverified operational commands.
 
@@ -92,20 +92,22 @@ data has been consumed. Shutdown prevents re-arming, kills URBs and cancels
 the drain worker before freeing buffers.
 
 The adapter and worker are compile-checked but remain disconnected from
-probe/startup/disconnect. No request `0x06`/ `0x07`, filter-run change, live
-USB streaming or DVB registration is enabled by this code. The worker-handoff
-revision has passed the target-kernel build and existing host regression suite.
+probe/startup/disconnect. No request `0x06`/`0x07`, filter-run change, live
+USB streaming or DVB registration is enabled by this code.
 
-The reusable `ub320i_bulk_pipeline.h` helper now adapts the worker's byte-chunk
-callback to the existing stateful `0xC7` / 188-byte record framer. It preserves
-records split across completions, handles the one captured duplicate-tail
-pattern, and sends complete raw device records to a downstream callback in
-order. The downstream callback must consume or copy each record before
-returning because the pointer refers to the framer's internal buffer. These
-records remain encrypted/device-format records; no AES context or decrypted
-MPEG-TS output is inferred. The adapter callback returns framing errors to the
-URB worker, which treats a negative result as terminal. This pipeline revision passed the target build and host regression suite on PR #34 and again as part of PR #35 validation. It is not wired into probe or live streaming.
-No hardware streaming test is claimed.
+The dormant `ub320i_stream_runtime.h` now composes the ordered bulk-URB
+adapter with the type-0x11 framer/AES pipeline and validated TS sink:
+USB chunks -> ordered drain -> vendor-record framing -> AES transform ->
+188-byte TS validation/accounting -> caller-owned consumer. Runtime
+initialization derives an ephemeral session and allocates the host-side
+workqueue, but sends no control requests and submits no URBs. Its reader-start
+method submits host URBs only; it does not issue the device-side start request.
+Neither method is called from probe or disconnect. The consumer callback is
+ready to be adapted to DVB demux later, but no DVB frontend/demux is registered.
+
+The older `ub320i_bulk_pipeline.h` remains a separately tested raw
+record/framer adapter and is not the runtime's AES path. No live hardware
+streaming or decrypted MPEG-TS validation is claimed.
 
 The 3,545,088-byte endpoint `0x81` payload contains `0xC7` at successive 188-byte boundaries except for one 16-byte discontinuity. The 16-byte block begins at raw offset 2,369,928 inside a 4096-byte completion at local offset 392. Diagnostic removal of those 16 bytes yields 18,856 candidate packets plus 144 trailing bytes. The capture's 20 capability probes (`0x02`, `wValue=0x095A`, `wIndex=0`) all return `00 11`; the driver expects status byte `01`, so the type-0x11 AES path is active. Header checks show no TEI but also 85 adaptation-field violations, no PID0/PAT, and no PES start codes. The dynamic AES context comes from a 32-byte Kernel Streaming property-ID-9 payload (two 16-byte inputs) plus device-state fields; this upper-layer property is not present in USBPcap. This is not yet a validated TS stream. See [the capture analysis](docs/USBPCAP-ANALYSIS-2026-11-29.md) and [the static driver analysis](docs/WINDOWS-DRIVER-STATIC-ANALYSIS-2026-11-29.md).
 
@@ -286,8 +288,8 @@ A successful firmware upload, descriptor enumeration, frontend registration or m
 
 
 The MPEG-TS packet parser, per-PID continuity monitor and validated downstream
-sink are structural/accounting primitives only. The sink is callback-compatible
-with the type-0x11 crypto pipeline, but is not wired into it or the DVB demux, and the
-type-0x11 output has not yet been proven to be valid MPEG-TS on a real captured
-session. Repeated continuity counters are reported as ambiguous; the monitor
-does not retain prior packets to prove byte-identical duplicates.
+sink are now composed into the dormant type-0x11 stream runtime. The runtime
+does not register or feed a DVB demux, and its decrypted output has not yet
+been proven to be valid MPEG-TS on a live UB320-i session. Repeated continuity
+counters are reported as ambiguous; the monitor does not retain prior packets
+to prove byte-identical duplicates.
