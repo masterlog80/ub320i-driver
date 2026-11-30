@@ -375,7 +375,7 @@ def _parse_pmt(section):
 
 
 def _parse_pes_header(payload):
-    if len(payload) < 9 or payload[:3] != b"\\x00\\x00\\x01":
+    if len(payload) < 9 or payload[:3] != b"\x00\x00\x01":
         return None
 
     stream_id = payload[3]
