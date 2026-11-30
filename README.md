@@ -168,7 +168,9 @@ ub320i-driver/
 ├── kernel/
 │   ├── Makefile
 │   ├── README.md
-│   └── ub320i_fw.c
+│   ├── ub320i_fw.c
+│   ├── ub320i_protocol.h
+│   └── ub320i_transport.h
 ├── docs/
 │   ├── KS-PROPERTY-ID-9-AES-ANALYSIS-2026-11-29.md
 │   ├── LINUX-HOST-INVENTORY.md
@@ -188,6 +190,10 @@ ub320i-driver/
 │   ├── inspect_ub320i_capture.py
 │   └── ubuntu-dvb-check.sh
 ├── ub320i_probe.py
+├── tests/
+│   ├── Makefile
+│   ├── test_ub320i_protocol.c
+│   └── test_ub320i_transport.c
 ├── driver/
 │   ├── 90-ub320i.rules
 │   └── Windows/
