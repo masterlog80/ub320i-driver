@@ -451,7 +451,26 @@ def validate_decrypted_capture(raw):
                 pmt_sections += 1
 
     if not pat_sections or not pat_pids:
-        raise AssertionError("no CRC-valid PAT/PMT PID found in decrypted stream")
+        pid0_packets = [
+            packet for packet in packets if packet["pid"] == 0
+        ]
+        pid0_samples = []
+        for packet in pid0_packets[:8]:
+            payload = packet["payload"]
+            if packet["pusi"] and payload:
+                pointer = payload[0]
+                start = 1 + pointer
+                if start + 3 <= len(payload):
+                    section_head = payload[start:start + 12]
+                    pid0_samples.append(section_head.hex())
+            else:
+                pid0_samples.append(payload[:12].hex())
+        raise AssertionError(
+            "no CRC-valid PAT/PMT PID found in decrypted stream: "
+            f"valid={len(packets)}, invalid={invalid_records}, "
+            f"pid0={len(pid0_packets)}, pid0_samples={pid0_samples}, "
+            f"top_pids={pid_counts.most_common(8)}"
+        )
     if not pmt_sections or not pmts:
         raise AssertionError("no CRC-valid PMT found in decrypted stream")
     if tei_count:
