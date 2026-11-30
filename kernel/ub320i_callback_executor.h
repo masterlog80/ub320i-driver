@@ -90,7 +90,7 @@ ub320i_callback_executor_init(
         ub320i_executor_u8 reader_already_owned)
 {
         if (!executor || !ops || channel > 1u ||
-            reader_already_owned > 1u ||
+            reader_already_owned != 1u ||
             !ops->stop_channel || !ops->release_reader ||
             !ops->reset_filter || !ops->restore_snapshot ||
             !ops->start_reader || !ops->start_channel ||
@@ -137,9 +137,6 @@ ub320i_callback_executor_run(
                 return -EINVAL;
         if (executor->state != UB320I_CALLBACK_EXECUTOR_IDLE)
                 return -EBUSY;
-        if (!executor->reader_owned)
-                return -EINVAL;
-
         executor->last_error = 0;
         executor->cleanup_error = 0;
 
