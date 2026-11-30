@@ -26,6 +26,7 @@
 #include "ub320i_crypto_session_transport.h"
 #include "ub320i_crypto_pipeline.h"
 #include "ub320i_stream_lifecycle.h"
+#include "ub320i_pid_property.h"
 
 #define UB320I_VENDOR_ID          0x1738
 #define UB320I_BOOTLOADER_PRODUCT 0x5211
