@@ -44,7 +44,6 @@ struct ub320i_bulk_urb_slot {
         dma_addr_t dma;
         void *work_buffer;
         size_t work_length;
-        struct ub320i_stream_order_slot order;
         u8 index;
 };
 
@@ -57,6 +56,7 @@ struct ub320i_bulk_urb {
         struct mutex lifecycle_lock;
         spinlock_t state_lock;
         struct ub320i_bulk_urb_slot slots[UB320I_STREAM_QUEUE_DEPTH];
+        struct ub320i_stream_order_slot order_slots[UB320I_STREAM_QUEUE_DEPTH];
         struct ub320i_stream_order order;
         ub320i_bulk_urb_data_fn data;
         void *data_context;
@@ -116,7 +116,7 @@ ub320i_bulk_urb_release_slots(struct ub320i_bulk_urb *stream)
                 kfree(slot->work_buffer);
                 slot->work_buffer = NULL;
                 slot->work_length = 0;
-                slot->order.ready = false;
+                stream->order_slots[i].ready = false;
         }
 }
 
@@ -131,7 +131,7 @@ ub320i_bulk_urb_submit_locked(struct ub320i_bulk_urb *stream,
         if (stream->stopping || stream->failed)
                 return -ESHUTDOWN;
 
-        ub320i_stream_order_assign(&stream->order, &slot->order);
+        ub320i_stream_order_assign(&stream->order,\n                                   &stream->order_slots[slot->index]);
         usb_anchor_urb(slot->urb, &stream->submitted);
         ret = usb_submit_urb(slot->urb, flags);
         if (ret) {
@@ -167,7 +167,7 @@ static inline void ub320i_bulk_urb_drain_worker(struct work_struct *work)
                         return;
                 }
                 if (!ub320i_stream_order_take_next(
-                            &stream->order, &stream->slots[0].order,
+                            &stream->order, stream->order_slots,
                             stream->slot_count, &index, &length)) {
                         spin_unlock_irqrestore(&stream->state_lock, flags);
                         return;
@@ -244,7 +244,7 @@ static inline void ub320i_bulk_urb_complete(struct urb *urb)
         spin_lock_irqsave(&stream->state_lock, flags);
         if (!stream->stopping && !stream->failed) {
                 ret = ub320i_stream_order_complete(
-                        &stream->order, &slot->order, urb->actual_length);
+                        &stream->order, &stream->order_slots[slot->index],\n                        urb->actual_length);
                 if (ret < 0) {
                         stream->failed = true;
                         stream->last_status = ret;
