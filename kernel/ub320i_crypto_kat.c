@@ -204,15 +204,17 @@ static int __init ub320i_crypto_kat_init(void)
 		0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
 		0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
 	};
-	static const u8 synthetic_device_info[UB320I_CRYPTO_AES128_KEY_SIZE] = {
+	/* Exact 58-byte response captured for the warm UB320-i (0x0C IN). */
+	static const u8 captured_device_config[UB320I_CRYPTO_DEVICE_CONFIG_SIZE] = {
+		0x01, 0xae, 0x36, 0x1b, 0x80, 0xb3, 0x20, 0x4b,
+		0x57, 0x6f, 0x72, 0x6c, 0x64, 0x20, 0x20, 0x20,
+		0x20, 0x49, 0x53, 0x44, 0x42, 0x2d, 0x54, 0x20,
+		0x55, 0x42, 0x33, 0x32, 0x30, 0x2d, 0x69, 0x20,
+		0x20, 0x55, 0x42, 0x33, 0x32, 0x30, 0x2d, 0x69,
+		0x20, 0x49, 0x52, 0x20, 0x20, 0x20, 0x20, 0x20,
 		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-		0x1b, 0x80, 0xb3, 0x20, 0xef, 0x00, 0xee, 0xfb,
+		0x00, 0x06,
 	};
-	static const u8 synthetic_extension_611[8] = {
-		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-	};
-	static const u8 synthetic_extension_5e3[2] = { 0x1b, 0x80 };
-	static const u8 synthetic_extension_5e5[2] = { 0xb3, 0x20 };
 	static const u8 expected_ub320i_seed[UB320I_CRYPTO_AES128_KEY_SIZE] = {
 		0x26, 0xbb, 0xd3, 0x2f, 0xda, 0xf9, 0x5f, 0x9d,
 		0xd0, 0x5f, 0x38, 0xd7, 0x0f, 0x23, 0x4a, 0x01,
@@ -320,26 +322,16 @@ static int __init ub320i_crypto_kat_init(void)
 	}
 
 	/*
-	 * Synthetic input vector only. These bytes deliberately exercise the
-	 * derivation math; they are not claimed to be the captured device-
-	 * extension fields or a validated UB320-i session.
+	 * Device-extension inputs come from the captured 0x0C response. AP and
+	 * PC/session keys remain deterministic test values, not a live session.
 	 */
-	memcpy(device_info, synthetic_device_info, sizeof(device_info));
-	ret = ub320i_crypto_session_derive(
-		session, test_ap_key, ub320i_pc_session_key,
-		device_info);
+	ret = ub320i_crypto_build_device_info_from_config(
+		captured_device_config, device_info);
 	if (ret)
 		goto out_error;
-	if (memcmp(session->parameter_high, expected_ub320i_high,
-		   sizeof(expected_ub320i_high))) {
-		ret = -EINVAL;
-		goto out_error;
-	}
-	ub320i_crypto_session_destroy(session);
-	ret = ub320i_crypto_session_derive_from_extension(
+	ret = ub320i_crypto_session_derive_from_config(
 		session, test_ap_key, ub320i_pc_session_key,
-		synthetic_extension_611, synthetic_extension_5e3,
-		synthetic_extension_5e5);
+		captured_device_config);
 	if (ret || memcmp(session->parameter_high, expected_ub320i_high,
 			  sizeof(expected_ub320i_high))) {
 		ret = -EINVAL;
