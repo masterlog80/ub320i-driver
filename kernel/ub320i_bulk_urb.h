@@ -5,8 +5,10 @@
 /*
  * Real usbcore bulk-IN transport primitives for the UB320-i.
  *
- * This adapter owns eight URBs and DMA-coherent 0x0FA0-byte buffers on the
- * captured bulk-IN endpoint 0x81. It deliberately does not issue device
+ * This adapter owns eight URBs and DMA-coherent buffers on the captured
+ * bulk-IN endpoint 0x81. The nominal vendor allocation size is 0x0FA0; the
+ * submitted URB length is rounded up to the endpoint's max-packet multiple
+ * (4096 bytes for the captured 512-byte endpoint). It deliberately does not issue device
  * control requests 0x06/0x07, alter filter register 0x40, initialize GPIO,
  * decrypt records, or register a DVB adapter. It is not called by probe().
  *
@@ -66,12 +68,13 @@ struct ub320i_bulk_urb {
 };
 
 static inline bool
-ub320i_bulk_urb_endpoint_present(struct usb_interface *intf, u8 endpoint)
+ub320i_bulk_urb_endpoint_present(struct usb_interface *intf, u8 endpoint,
+                                 unsigned int *max_packet_size)
 {
         struct usb_host_interface *alt;
         unsigned int i;
 
-        if (!intf || !intf->cur_altsetting)
+        if (!intf || !intf->cur_altsetting || !max_packet_size)
                 return false;
 
         alt = intf->cur_altsetting;
@@ -80,8 +83,10 @@ ub320i_bulk_urb_endpoint_present(struct usb_interface *intf, u8 endpoint)
                         &alt->endpoint[i].desc;
 
                 if (desc->bEndpointAddress == endpoint &&
-                    usb_endpoint_is_bulk_in(desc))
-                        return true;
+                    usb_endpoint_is_bulk_in(desc)) {
+                        *max_packet_size = usb_endpoint_maxp(desc);
+                        return *max_packet_size != 0;
+                }
         }
         return false;
 }
@@ -230,11 +235,19 @@ ub320i_bulk_urb_init(struct ub320i_bulk_urb *stream,
                      void *data_context)
 {
         unsigned int i;
+        unsigned int max_packet_size = 0;
+        size_t rounded_transfer_size;
 
-        if (!stream || !intf || !data ||
-            endpoint != 0x81 ||
-            !ub320i_bulk_urb_endpoint_present(intf, endpoint))
+        if (!stream || !intf || !data || endpoint != 0x81 ||
+            !ub320i_bulk_urb_endpoint_present(intf, endpoint,
+                                             &max_packet_size))
                 return -EINVAL;
+
+        rounded_transfer_size = ub320i_stream_transfer_size_round_up(
+                UB320I_STREAM_TRANSFER_SIZE, max_packet_size);
+        if (!rounded_transfer_size ||
+            rounded_transfer_size > (size_t)(~0U))
+                return -EOVERFLOW;
 
         memset(stream, 0, sizeof(*stream));
         stream->udev = usb_get_dev(interface_to_usbdev(intf));
@@ -247,7 +260,7 @@ ub320i_bulk_urb_init(struct ub320i_bulk_urb *stream,
         stream->intf = intf;
         stream->endpoint = endpoint;
         stream->slot_count = UB320I_STREAM_QUEUE_DEPTH;
-        stream->transfer_size = UB320I_STREAM_TRANSFER_SIZE;
+        stream->transfer_size = (unsigned int)rounded_transfer_size;
         stream->data = data;
         stream->data_context = data_context;
         for (i = 0; i < stream->slot_count; i++) {
