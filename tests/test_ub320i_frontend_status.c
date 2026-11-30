@@ -131,6 +131,14 @@ static void test_quality_lookup_mode1_boundaries(void)
         assert(ub320i_frontend_quality_from_raw(true, 0x3a) == 0);
 }
 
+static void test_quality_to_dvb_snr_scale(void)
+{
+        assert(ub320i_frontend_quality_to_snr(0) == 0);
+        assert(ub320i_frontend_quality_to_snr(50) == 32767);
+        assert(ub320i_frontend_quality_to_snr(100) == 65535);
+        assert(ub320i_frontend_quality_to_snr(255) == 65535);
+}
+
 static void test_quality_reads_exact_register_order(void)
 {
         struct mock_frontend mock = { 0 };
