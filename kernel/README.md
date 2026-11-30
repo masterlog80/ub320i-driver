@@ -478,8 +478,13 @@ or GUID values. `ub320i_pid_list_property_parse()` implements only the
 selector-1 payload decoding: even-length validation, up to 32 little-endian
 16-bit PIDs, preservation of all 16 bits, and zero-fill of unused slots.
 The separate parent-context precondition at `+0x680` is not part of this
-pure parser. It does not issue request `0x05`, program the filter table, or
-change reader/channel state. The existing
+pure parser. Windows allocates this field as zero at VA `0x12E58`, then the
+type-`0x11` initialization routine sets it to 1 at VA `0x1698D`. The
+request-`0x0A` fold independently controls `+0x684`; in the supplied
+capture its successful `01` reply sets `+0x684=1`, bypassing PID-table
+writes. This does not prove that all PIDs are present in the resulting stream.
+The parser does not issue request `0x05`, program the filter table, or change
+reader/channel state. The existing
 `ub320i_single_pid_property_parse()` remains a separate exact-eight-byte
 parser for selector 2.
 
@@ -508,7 +513,9 @@ unless a future caller explicitly invokes it.
 ## Downstream uses of request-`0x0A` state fields (static analysis)
 
 The fields assigned by the type-`0x11` initialization call at VA `0x16939`
-have additional references in the Windows driver:
+have additional references in the Windows driver. The same initialization
+routine sets `+0x680=1` at VA `0x1698D` and clears parent flag `+0x688`
+at VA `0x16994`:
 
 - Device-context byte `+0x6D0` is checked when the asynchronous transfer
   helper returns `STATUS_INVALID_PARAMETER` (`0xC000000D`). If it is not 1,
