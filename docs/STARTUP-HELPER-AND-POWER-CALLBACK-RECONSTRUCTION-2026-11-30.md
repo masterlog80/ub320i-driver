@@ -80,6 +80,25 @@ The startup helpers abort their current ordered group when an operation still fa
 
 The two calls to 0x1A6C4 are separate invocations in the enclosing startup sequence. Do not collapse them into one call or omit the intervening GPIO phases.
 
+## Correlation with the original 2026-11-29 USBPcap capture
+
+The original capture has now been checked against both ordered programming groups. The match is not just a request-count match: the full register/value order and the status-prefixed completion bytes agree.
+
+| Captured group | Submission interval (JST) | Capture result |
+|---|---|---|
+| 19 writes to encoded address byte 0xEE | 17:54:07.818–17:54:07.865 | All 19 expected register/value pairs appear in order; each completed with leading response status 0x01 |
+| 8 writes to encoded address byte 0xC0 | 17:54:07.867–17:54:07.888 | Registers 0x00–0x07 appear in order with the expected values; all completed with leading response status 0x01 |
+| Repeated 19-write group to 0xEE | 17:54:10.075–17:54:10.122 | Same 19 register/value pairs in order; all completed with leading response status 0x01 |
+| Repeated 8-write group to 0xC0 | 17:54:10.124–17:54:10.144 | Same register/value sequence; all completed with leading response status 0x01 |
+
+For the two startup blocks, the captured 0xC0 initialization values are identical: 0x10, 0xF1, 0xD8, 0x9D, 0x09, 0x70, 0x67 and 0xA0 for registers 0x00–0x07 respectively.
+
+Across the full capture there are 22 successful 0x14 gate-open operations, 22 successful 0x03 gate-close operations (0xEE:0x02=0), and 22 successful writes to encoded address byte 0xC0. Six of those C0 writes are the later selector-5/6/7 channel-programming writes for two channel selections; the remaining 16 are the two eight-register startup groups above. This links the reconstructed gate wrapper to both startup and later channel selection.
+
+The capture also contains one bRequest=0x08 request with wValue=0xFB07 at 17:53:31.908 JST; the one-byte completion is 0x07. This confirms that the power-callback GPIO command was exercised in the recorded session. The USB capture alone does not identify the exact Windows power transition or assign a physical pin function to the value.
+
+These observations upgrade the two startup programming groups from static-only findings to sequences directly corroborated by the original hardware capture. They still do not identify the physical components behind encoded address bytes 0xEE and 0xC0 or the electrical roles/polarities of the GPIO pins.
+
 ## The 0xFBxx operation belongs to Windows device power management
 
 ### Dispatch-table registration
