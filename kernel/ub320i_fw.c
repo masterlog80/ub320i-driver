@@ -17,6 +17,7 @@
 #include "ub320i_protocol.h"
 #include "ub320i_transport.h"
 #include "ub320i_startup.h"
+#include "ub320i_bridge.h"
 
 #define UB320I_VENDOR_ID          0x1738
 #define UB320I_BOOTLOADER_PRODUCT 0x5211
