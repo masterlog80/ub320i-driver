@@ -135,19 +135,37 @@ byte with low byte `0x1e`. The helper in `ub320i_crypto.h` contains the
 host-testable byte mapping and mixing routines, and uses Linux
 `aes_expandkey()` to extract AES-128 round 10 in kernel builds.
 
-The captured packet transform is reconstructed at the layout level: per
-188-byte packet, bytes 0–6 are copied unchanged, and the remaining 181 bytes
-are passed through 12 forward AES blocks with a 15-byte stride. Each block
-after the first is prefixed by the previous transformed block's final byte.
-This transform is not yet integrated into the USB bulk path or a DVB demux,
-and it has not yet produced a validated MPEG-TS stream.
+The captured packet transform is now implemented as a host-testable
+helper in `ub320i_stream.h`. The disassembled vendor routine at VA
+`0x19AE4` establishes the exact buffer layout:
+
+1. Copy bytes 0–6 unchanged.
+2. For block 0, AES-encrypt source bytes 7–22.
+3. For blocks 1–11, use the previous output block's final byte as input byte
+   0, followed by the next 15 source bytes.
+4. Write each 16-byte result at offset `7 + 15 * block_index`.
+
+The transform uses forward AES-128 (the mode-0 context at device-extension
+offset `+0x46ED4`) and supports exact in-place or separate source/destination
+buffers. Twelve overlapping blocks cover bytes 7–187. The new host test uses
+a mock block callback to verify the packet boundaries, all 12 block calls,
+the one-byte chain and in-place behavior. The CPU-only kernel KAT additionally
+checks a full synthetic 188-byte output packet against an independent
+AES-128-ECB reference computation using a synthetic key and deterministic
+input bytes.
+
+This validates the software block layout and AES invocation against the
+static reconstruction; it does **not** yet validate a real tuner stream or
+MPEG-TS contents. The transform is not integrated into the USB bulk path or
+a DVB demux.
 
 A separate `ub320i_crypto_kat.ko` module runs only CPU-side known-answer
-tests for AES-128, the final-round-key extraction, synthetic three-key seed
-mixing, and `0x13` byte mapping. It has no USB ID table and sends no USB
-requests; it can be tested without the tuner attached. It is not installed by
-`make install` and is separate from the hardware firmware-loader module. After
-building, it can be run independently (with no tuner attached):
+tests for AES-128, final-round-key extraction, synthetic three-key seed
+mixing, `0x13` byte mapping and the synthetic packet transform. It has no USB
+ID table and sends no USB requests; it can be tested without the tuner
+attached. It is not installed by `make install` and is separate from the
+hardware firmware-loader module. After building, it can be run independently
+(with no tuner attached):
 
 ```bash
 sudo insmod kernel/ub320i_crypto_kat.ko
@@ -155,8 +173,10 @@ dmesg | tail -n 10
 sudo rmmod ub320i_crypto_kat
 ```
 
-The expected log line is `UB320-i crypto KAT: PASS`. The module exits
-initialization with an error if any AES or seed vector fails.
+The expected log line is
+`UB320-i crypto KAT: PASS (AES-128, round-10, seed, 0x13 and TS packet transform)`.
+The module exits initialization with an error if any AES, seed or packet
+vector fails.
 
 To keep the GPIO operations disabled, use the normal module load with no
 parameter. The optional parameter `enable_startup=1` executes the captured
@@ -171,9 +191,10 @@ make -C tests clean test
 ```
 
 It covers protocol setup serialization, transport retries and gate handling,
-the exact startup call branches, the capture-observed retry outcomes, and the
-dynamic `0x13` request vector. This remains mock-only validation; no hardware
-test has been performed with the opt-in startup sequence.
+the exact startup call branches, the capture-observed retry outcomes, the
+dynamic `0x13` request vector and type-0x11 packet layout/chaining using a
+mock AES callback. This remains CPU/mock-only validation; no hardware test has
+been performed with the opt-in startup sequence.
 
 ## Build
 
@@ -276,12 +297,14 @@ matches your own host's USB topology.
    substitute the values from one capture.
 4. Reconstruct bridge/pipe initialization, channel-filter programming and
    tuner-lock checks using the captured call paths rather than assumptions.
-5. Finish host and target-kernel validation of the type-`0x11` AES seed helpers.
-   Confirm the session-key approach on the physical tuner only after GPIO and
-   startup sequencing are independently reviewed.
-6. Integrate the AES packet transform with the captured bulk framing, validate
-   the resulting MPEG-TS (including PAT/PMT and continuity counters), then add
-   DVB-USB v2 frontend and bulk-stream integration.
+5. Validate the type-`0x11` seed and packet-transform helpers on the target
+   kernel. The host mock and synthetic AES KATs do not replace a hardware
+   stream test.
+6. Reconstruct the complete bulk framing and safe hardware initialization
+   sequence. Only after GPIO mapping/polarity and tuner setup are reviewed,
+   test the derived session key and packet transform on real bulk data.
+7. Validate resulting MPEG-TS packets (sync, PAT/PMT, continuity counters and
+   service PIDs), then add DVB-USB v2 frontend and bulk-stream integration.
 
 The current Linux host inventory established that Ubuntu 24.04.5 has DVB core,
 DVB-USB and DVB-USB v2 modules available. The eventual adapter can use the
