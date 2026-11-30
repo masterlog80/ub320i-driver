@@ -45,7 +45,7 @@ The helper at VA `0x11990` builds request `0x05`:
 
 For the captured device index zero, the register selector is used directly. A nonzero device index causes bit 7 of the register selector to be set; that alternate encoding is not present in this capture.
 
-The multi-register helper at VA `0x15BD8` divides larger writes into chunks of at most three bytes and advances the register selector by two for each chunk. It can optionally skip chunks whose bytes are all zero.
+The multi-register helper at VA `0x15BD8` divides larger writes into chunks of at most three bytes and advances the register selector by the actual size of the preceding chunk. It can optionally skip chunks whose bytes are all zero.
 
 ### Observed bridge-register writes
 
