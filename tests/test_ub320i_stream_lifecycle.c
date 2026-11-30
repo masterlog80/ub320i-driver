@@ -10,6 +10,7 @@
 
 enum mock_event {
 	MOCK_PARAMETERS = 1,
+	MOCK_FILTER_PREPARE,
 	MOCK_READER_START,
 	MOCK_CHANNEL_START,
 	MOCK_FILTER_RUN_ENABLE,
@@ -43,6 +44,11 @@ static int mock_parameters(void *context)
 	return mock_record(context, MOCK_PARAMETERS);
 }
 
+static int mock_filter_prepare(void *context)
+{
+	return mock_record(context, MOCK_FILTER_PREPARE);
+}
+
 static int mock_reader_start(void *context)
 {
 	return mock_record(context, MOCK_READER_START);
@@ -71,6 +77,7 @@ static int mock_reader_stop(void *context)
 
 static const struct ub320i_stream_lifecycle_ops mock_ops = {
 	.initialize_parameters = mock_parameters,
+	.prepare_filter = mock_filter_prepare,
 	.start_reader = mock_reader_start,
 	.start_channel = mock_channel_start,
 	.enable_filter_run = mock_filter_run,
@@ -92,6 +99,7 @@ static void test_successful_start_and_stop_order(void)
 {
 	static const int expected[] = {
 		MOCK_PARAMETERS,
+		MOCK_FILTER_PREPARE,
 		MOCK_READER_START,
 		MOCK_CHANNEL_START,
 		MOCK_FILTER_RUN_ENABLE,
@@ -129,6 +137,23 @@ static void test_parameter_failure_has_no_reader_side_effect(void)
 	assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_STOPPED);
 	assert(!lifecycle.reader_started && !lifecycle.channel_started);
 	assert_events(&mock, expected, (sizeof(expected) / sizeof(expected[0])));
+}
+
+static void test_filter_prepare_failure_has_no_reader_side_effect(void)
+{
+	static const int expected[] = { MOCK_PARAMETERS, MOCK_FILTER_PREPARE };
+	struct lifecycle_mock mock = {
+		.fail_event = MOCK_FILTER_PREPARE,
+		.fail_remaining = 1,
+		.fail_error = -EREMOTEIO,
+	};
+	struct ub320i_stream_lifecycle lifecycle;
+
+	assert(ub320i_stream_lifecycle_init(&lifecycle, &mock_ops, &mock) == 0);
+	assert(ub320i_stream_lifecycle_start(&lifecycle) == -EREMOTEIO);
+	assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_STOPPED);
+	assert(!lifecycle.reader_started && !lifecycle.channel_started);
+	assert_events(&mock, expected, sizeof(expected) / sizeof(expected[0]));
 }
 
 static void test_reader_start_failure_is_all_or_nothing(void)
@@ -263,6 +288,7 @@ int main(void)
 {
 	test_successful_start_and_stop_order();
 	test_parameter_failure_has_no_reader_side_effect();
+	test_filter_prepare_failure_has_no_reader_side_effect();
 	test_reader_start_failure_is_all_or_nothing();
 	test_channel_start_failure_stops_reader();
 	test_filter_run_failure_stops_channel_then_reader();
