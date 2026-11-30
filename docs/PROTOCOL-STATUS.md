@@ -152,9 +152,10 @@ Only implement an operation after its direction, setup fields, payload, response
 pure, host-testable decision:
 
 - Device type other than `0x11` is rejected as unsupported.
-- A successful capability probe selects byte-for-byte record copying.
-- A failed capability probe selects the type-0x11 `0xC7` sync normalization
-  and AES transform.
+- A successful capability probe selects byte-for-byte packet copying after
+  the preceding sync-normalization stage.
+- A failed capability probe selects that same sync normalization followed by
+  the type-0x11 AES transform.
 - A nonzero separate stream-mode flag is rejected because its alternate
   packet routine is not reconstructed.
 
