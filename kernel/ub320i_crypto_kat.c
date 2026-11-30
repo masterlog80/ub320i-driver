@@ -431,8 +431,20 @@ static int __init ub320i_crypto_kat_init(void)
 	crypto_pipeline = NULL;
 	kfree_sensitive(pipeline_input);
 	pipeline_input = NULL;
-	ub320i_crypto_session_destroy(session);
 
+	/* Smoke-test the random-session path without exposing its key material. */
+	ret = ub320i_crypto_session_derive_random_from_config(
+		session, test_ap_key, captured_device_config);
+	if (ret || !session->initialized) {
+		ret = -EINVAL;
+		goto out_error;
+	}
+	ret = ub320i_crypto_session_parameter(session, 0, &first_parameter);
+	if (ret)
+		goto out_error;
+	ret = ub320i_crypto_session_repeat_parameter(session, &repeat_parameter);
+	if (ret)
+		goto out_error;
 	ub320i_crypto_session_destroy(session);
 
 	/*
@@ -478,7 +490,7 @@ static int __init ub320i_crypto_kat_init(void)
 	kfree_sensitive(pipeline_input);
 	kfree_sensitive(aes);
 	kfree_sensitive(packet_aes);
-	pr_info("UB320-i crypto KAT: PASS (AES-128, round-10, seed, session, framer, sync and 188-byte record transform)\n");
+	pr_info("UB320-i crypto KAT: PASS (AES-128, round-10, seed, deterministic/random sessions, parameter transport, framer and record transform)\n");
 	return 0;
 
 out_error:
