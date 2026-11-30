@@ -103,7 +103,7 @@ The supplied capture contains one request `0x06` at 17:54:11.139088 JST, after t
 
 The command helper is called by the teardown routine at VA `0x17698` immediately before the resource cleanup helper at VA `0x125F0`. It is also called at the beginning of the reconfiguration routine at VA `0x17758`, before the old stream resources are released and rebuilt. A further call site at VA `0x17B1B` issues request `0x07` before cleanup in a queue/error handling path.
 
-The capture contains three `0x07` submissions at 17:55:30.648, 17:55:31.117 and 17:55:31.134 JST, each returning `01`. Three request `0x13` operations with value `0x00FF` are interleaved in this shutdown/cleanup cluster.
+The capture contains three `0x07` submissions at 17:55:30.648, 17:55:31.117 and 17:55:31.134 JST, each returning `01`. Three request `0x13` operations with value `0x00FF` are interleaved in this shutdown/cleanup cluster. The capture also records `0x13=0xFFFF` while the stream is active. A host test now checks the exact vendor-IN setup shape for these two values through the generic parameter-write helper; it assigns no role to either value and adds no shutdown caller.
 
 This strongly supports interpreting request `0x07` as stop/disable for the stream-acquisition path. It does not prove that the USB device's endpoint is halted by this command or reveal whether it flushes a device-side FIFO, clears an internal pipe or merely gates a DMA engine.
 
