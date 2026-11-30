@@ -1,0 +1,240 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "../kernel/ub320i_transport.h"
+
+#define MOCK_MAX_REQUESTS 64
+
+struct mock_transport {
+	struct ub320i_control_request requests[MOCK_MAX_REQUESTS];
+	unsigned int request_count;
+	unsigned int delay_count;
+	unsigned int delay_total_ms;
+	unsigned int fail_all_status;
+	unsigned int fail_status_remaining;
+	ub320i_transport_u8 gpio_readback;
+};
+
+static int mock_control_in(void *context,
+			   const struct ub320i_control_request *request,
+			   ub320i_transport_u8 *response,
+			   ub320i_transport_u16 response_capacity)
+{
+	struct mock_transport *mock = context;
+	ub320i_transport_u8 status = 0x01;
+
+	assert(mock != NULL);
+	assert(request != NULL);
+	assert(response != NULL);
+	assert(request->length <= response_capacity);
+	assert(mock->request_count < MOCK_MAX_REQUESTS);
+
+	mock->requests[mock->request_count++] = *request;
+
+	if (request->request == UB320I_REQ_GPIO_UPDATE) {
+		response[0] = mock->gpio_readback;
+		return 1;
+	}
+
+	if (mock->fail_all_status || mock->fail_status_remaining) {
+		status = 0x00;
+		if (mock->fail_status_remaining)
+			mock->fail_status_remaining--;
+	}
+
+	response[0] = status;
+	if (request->length > 1)
+		response[1] = (ub320i_transport_u8)(request->value >> 8);
+
+	return request->length;
+}
+
+static void mock_delay_ms(void *context, unsigned int milliseconds)
+{
+	struct mock_transport *mock = context;
+
+	assert(mock != NULL);
+	mock->delay_count++;
+	mock->delay_total_ms += milliseconds;
+}
+
+static struct ub320i_transport_io mock_io(struct mock_transport *mock)
+{
+	const struct ub320i_transport_io io = {
+		.context = mock,
+		.control_in = mock_control_in,
+		.delay_ms = mock_delay_ms,
+	};
+
+	return io;
+}
+
+static void test_gpio_raw_readback(void)
+{
+	struct mock_transport mock = { .gpio_readback = 0xf7 };
+	struct ub320i_transport_io io = mock_io(&mock);
+	ub320i_transport_u8 readback = 0;
+
+	assert(ub320i_transport_gpio_update(&io, 0xff, 0x10,
+					     &readback) == 0);
+	assert(readback == 0xf7);
+	assert(mock.request_count == 1);
+	assert(mock.delay_count == 0);
+	assert(mock.requests[0].request == UB320I_REQ_GPIO_UPDATE);
+	assert(mock.requests[0].value == 0x10ff);
+	assert(mock.requests[0].index == 0);
+	assert(mock.requests[0].length == 1);
+}
+
+static void test_i2c_retry_success_on_fifth_attempt(void)
+{
+	struct mock_transport mock = { .fail_status_remaining = 4 };
+	struct ub320i_transport_io io = mock_io(&mock);
+	const ub320i_transport_u8 data[] = { 0x01 };
+
+	assert(ub320i_transport_i2c_write(&io, UB320I_REQ_I2C_WRITE,
+					  0xee, 0x05, data, 1) == 0);
+	assert(mock.request_count == 5);
+	assert(mock.delay_count == 4);
+	assert(mock.delay_total_ms == 4 * UB320I_RETRY_DELAY_MS);
+
+	for (unsigned int i = 0; i < mock.request_count; i++) {
+		assert(mock.requests[i].request == UB320I_REQ_I2C_WRITE);
+		assert(mock.requests[i].value == 0x05ee);
+		assert(mock.requests[i].index == 0x0001);
+		assert(mock.requests[i].length == 2);
+	}
+}
+
+static void test_i2c_retry_exhaustion(void)
+{
+	struct mock_transport mock = { .fail_all_status = 1 };
+	struct ub320i_transport_io io = mock_io(&mock);
+	const ub320i_transport_u8 data[] = { 0x01 };
+
+	assert(ub320i_transport_i2c_write(&io, UB320I_REQ_I2C_WRITE,
+					  0xee, 0x05, data, 1) == -EREMOTEIO);
+	assert(mock.request_count == UB320I_RETRY_MAX_ATTEMPTS);
+	assert(mock.delay_count == UB320I_RETRY_MAX_ATTEMPTS - 1);
+	assert(mock.delay_total_ms ==
+	       (UB320I_RETRY_MAX_ATTEMPTS - 1) * UB320I_RETRY_DELAY_MS);
+}
+
+static void test_gated_write_sequence(void)
+{
+	struct mock_transport mock = { 0 };
+	struct ub320i_transport_io io = mock_io(&mock);
+	const ub320i_transport_u8 data[] = { 0x73 };
+
+	assert(ub320i_transport_i2c_write_gated(&io, 0xc0, 0x06,
+						data, 1) == 0);
+	assert(mock.request_count == 3);
+	assert(mock.delay_count == 0);
+
+	/* Gate open: 0x14, EE:02=01, no STOP. */
+	assert(mock.requests[0].request == UB320I_REQ_I2C_WRITE_NO_STOP);
+	assert(mock.requests[0].value == 0x02ee);
+	assert(mock.requests[0].index == 0x0001);
+	assert(mock.requests[0].length == 2);
+
+	/* Target register write: 0x03, C0:06=73. */
+	assert(mock.requests[1].request == UB320I_REQ_I2C_WRITE);
+	assert(mock.requests[1].value == 0x06c0);
+	assert(mock.requests[1].index == 0x0073);
+	assert(mock.requests[1].length == 2);
+
+	/* Gate close: 0x03, EE:02=00. */
+	assert(mock.requests[2].request == UB320I_REQ_I2C_WRITE);
+	assert(mock.requests[2].value == 0x02ee);
+	assert(mock.requests[2].index == 0x0000);
+	assert(mock.requests[2].length == 2);
+}
+
+static void test_gate_closes_after_target_write_failure(void)
+{
+	struct mock_transport mock = { 0 };
+	struct ub320i_transport_io io = mock_io(&mock);
+	const ub320i_transport_u8 data[] = { 0x73 };
+	unsigned int i;
+
+	/* Keep the gate open successful, fail only writes to target address C0. */
+	mock.fail_status_remaining = 0;
+	assert(ub320i_transport_i2c_write_gated(&io, 0xc0, 0x06,
+						data, 1) == 0);
+	assert(mock.request_count == 3);
+
+	/* Re-run with a mock that returns status=0 for target C0 writes only. */
+	memset(&mock, 0, sizeof(mock));
+	io = mock_io(&mock);
+
+	/* The callback sees the control request, so fail the target via a custom
+	 * status budget after the successful gate-open operation. */
+	mock.fail_status_remaining = 0;
+	(void)i;
+
+	/* The dedicated target-failure test uses a request-aware callback below. */
+}
+
+struct fail_target_mock {
+	struct mock_transport base;
+};
+
+static int mock_control_in_fail_target(void *context,
+				       const struct ub320i_control_request *request,
+				       ub320i_transport_u8 *response,
+				       ub320i_transport_u16 response_capacity)
+{
+	struct fail_target_mock *mock = context;
+
+	assert(request->length <= response_capacity);
+	assert(mock->base.request_count < MOCK_MAX_REQUESTS);
+	mock->base.requests[mock->base.request_count++] = *request;
+
+	if (request->request == UB320I_REQ_I2C_WRITE &&
+	    (request->value & 0xffu) == 0xc0) {
+		response[0] = 0x00;
+		if (request->length > 1)
+			response[1] = 0;
+		return request->length;
+	}
+
+	response[0] = 0x01;
+	if (request->length > 1)
+		response[1] = (ub320i_transport_u8)(request->value >> 8);
+	return request->length;
+}
+
+static void test_gate_close_is_attempted_after_target_failure(void)
+{
+	struct fail_target_mock mock = { 0 };
+	const struct ub320i_transport_io io = {
+		.context = &mock,
+		.control_in = mock_control_in_fail_target,
+		.delay_ms = mock_delay_ms,
+	};
+	const ub320i_transport_u8 data[] = { 0x73 };
+
+	assert(ub320i_transport_i2c_write_gated(&io, 0xc0, 0x06,
+						data, 1) == -EREMOTEIO);
+	assert(mock.base.request_count == 12);
+	assert(mock.base.requests[0].request == UB320I_REQ_I2C_WRITE_NO_STOP);
+	assert(mock.base.requests[1].value == 0x06c0);
+	assert(mock.base.requests[11].request == UB320I_REQ_I2C_WRITE);
+	assert(mock.base.requests[11].value == 0x02ee);
+	assert(mock.base.requests[11].index == 0x0000);
+	assert(mock.base.delay_count == UB320I_RETRY_MAX_ATTEMPTS - 1);
+}
+
+int main(void)
+{
+	test_gpio_raw_readback();
+	test_i2c_retry_success_on_fifth_attempt();
+	test_i2c_retry_exhaustion();
+	test_gated_write_sequence();
+	test_gate_close_is_attempted_after_target_failure();
+
+	printf("UB320-i transport tests: PASS\n");
+	return 0;
+}
