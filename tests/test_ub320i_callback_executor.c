@@ -332,10 +332,7 @@ static void test_validation_and_initial_ownership(void)
 
         init_mock(&mock);
         assert(ub320i_callback_executor_init(&executor, &mock_ops, &mock,
-                                              0, 0) == 0);
-        assert(ub320i_callback_executor_run(
-                &executor, 1, mock.expected_snapshot,
-                UB320I_CALLBACK_SNAPSHOT_SIZE) == -EINVAL);
+                                              0, 0) == -EINVAL);
         assert(mock.count == 0);
 
         assert(ub320i_callback_executor_init(&executor, &mock_ops, &mock,
