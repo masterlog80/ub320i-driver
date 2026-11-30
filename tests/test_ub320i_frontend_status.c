@@ -110,32 +110,32 @@ static void test_lock_indicator_read_failure(void)
                (UB320I_RETRY_MAX_ATTEMPTS - 1u) * UB320I_RETRY_DELAY_MS);
 }
 
-static void test_strength_lookup_mode0_boundaries(void)
+static void test_quality_lookup_mode0_boundaries(void)
 {
-        assert(ub320i_frontend_strength_from_raw(false, 0x31) == 100);
-        assert(ub320i_frontend_strength_from_raw(false, 0x32) == 0x58);
-        assert(ub320i_frontend_strength_from_raw(false, 0x36) == 0x58);
-        assert(ub320i_frontend_strength_from_raw(false, 0x37) == 0x52);
-        assert(ub320i_frontend_strength_from_raw(false, 0xbc) == 0x02);
-        assert(ub320i_frontend_strength_from_raw(false, 0xbd) == 0);
-        assert(ub320i_frontend_strength_from_raw(false, 0x3e) == 0x46);
+        assert(ub320i_frontend_quality_from_raw(false, 0x31) == 100);
+        assert(ub320i_frontend_quality_from_raw(false, 0x32) == 0x58);
+        assert(ub320i_frontend_quality_from_raw(false, 0x36) == 0x58);
+        assert(ub320i_frontend_quality_from_raw(false, 0x37) == 0x52);
+        assert(ub320i_frontend_quality_from_raw(false, 0xbc) == 0x02);
+        assert(ub320i_frontend_quality_from_raw(false, 0xbd) == 0);
+        assert(ub320i_frontend_quality_from_raw(false, 0x3e) == 0x46);
 }
 
-static void test_strength_lookup_mode1_boundaries(void)
+static void test_quality_lookup_mode1_boundaries(void)
 {
-        assert(ub320i_frontend_strength_from_raw(true, 0x20) == 100);
-        assert(ub320i_frontend_strength_from_raw(true, 0x21) == 0x58);
-        assert(ub320i_frontend_strength_from_raw(true, 0x23) == 0x58);
-        assert(ub320i_frontend_strength_from_raw(true, 0x24) == 0x52);
-        assert(ub320i_frontend_strength_from_raw(true, 0x39) == 0x05);
-        assert(ub320i_frontend_strength_from_raw(true, 0x3a) == 0);
+        assert(ub320i_frontend_quality_from_raw(true, 0x20) == 100);
+        assert(ub320i_frontend_quality_from_raw(true, 0x21) == 0x58);
+        assert(ub320i_frontend_quality_from_raw(true, 0x23) == 0x58);
+        assert(ub320i_frontend_quality_from_raw(true, 0x24) == 0x52);
+        assert(ub320i_frontend_quality_from_raw(true, 0x39) == 0x05);
+        assert(ub320i_frontend_quality_from_raw(true, 0x3a) == 0);
 }
 
-static void test_strength_reads_exact_register_order(void)
+static void test_quality_reads_exact_register_order(void)
 {
         struct mock_frontend mock = { 0 };
         struct ub320i_transport_io io = mock_io(&mock);
-        ub320i_frontend_u8 strength = 0xff;
+        ub320i_frontend_u8 quality = 0xff;
         static const ub320i_frontend_u8 expected[] = {
                 0x32, 0x20, 0x21, 0x22, 0xd8, 0xd9,
         };
@@ -148,8 +148,8 @@ static void test_strength_reads_exact_register_order(void)
         mock.registers[0xd8] = 0xfc; /* Only low two bits are used. */
         mock.registers[0xd9] = 0x32;
 
-        assert(ub320i_transport_frontend_read_strength(&io, 0, &strength) == 0);
-        assert(strength == 0x58);
+        assert(ub320i_transport_frontend_read_quality(&io, 0, &quality) == 0);
+        assert(quality == 0x58);
         assert(mock.request_count == sizeof(expected));
         for (i = 0; i < sizeof(expected); i++) {
                 assert((mock.requests[i].value >> 8) == expected[i]);
@@ -158,52 +158,52 @@ static void test_strength_reads_exact_register_order(void)
         }
 }
 
-static void test_strength_mode_bit_and_channel_gate(void)
+static void test_quality_mode_bit_and_channel_gate(void)
 {
         struct mock_frontend mock = { 0 };
         struct ub320i_transport_io io = mock_io(&mock);
-        ub320i_frontend_u8 strength = 0xff;
+        ub320i_frontend_u8 quality = 0xff;
 
         mock.registers[0x32] = 0x0a;
         mock.registers[0x21] = 0x04;
         mock.registers[0xd8] = 0xfc;
         mock.registers[0xd9] = 0x21;
-        assert(ub320i_transport_frontend_read_strength(&io, 0, &strength) == 0);
-        assert(strength == 0x58);
+        assert(ub320i_transport_frontend_read_quality(&io, 0, &quality) == 0);
+        assert(quality == 0x58);
         assert(mock.request_count == 6);
 
         mock.request_count = 0;
-        strength = 0xff;
-        assert(ub320i_transport_frontend_read_strength(&io, 1, &strength) == 0);
-        assert(strength == 0);
+        quality = 0xff;
+        assert(ub320i_transport_frontend_read_quality(&io, 1, &quality) == 0);
+        assert(quality == 0);
         assert(mock.request_count == 0);
 }
 
-static void test_strength_zero_when_not_locked(void)
+static void test_quality_zero_when_not_locked(void)
 {
         struct mock_frontend mock = { 0 };
         struct ub320i_transport_io io = mock_io(&mock);
-        ub320i_frontend_u8 strength = 0xff;
+        ub320i_frontend_u8 quality = 0xff;
 
         mock.registers[0x32] = 0x08;
-        assert(ub320i_transport_frontend_read_strength(&io, 0, &strength) == 0);
-        assert(strength == 0);
+        assert(ub320i_transport_frontend_read_quality(&io, 0, &quality) == 0);
+        assert(quality == 0);
         assert(mock.request_count == 1);
 }
 
-static void test_strength_read_error_preserves_output(void)
+static void test_quality_read_error_preserves_output(void)
 {
         struct mock_frontend mock = {
-                .fail_register = UB320I_FRONTEND_STATUS_STRENGTH_HIGH_REGISTER,
+                .fail_register = UB320I_FRONTEND_STATUS_QUALITY_HIGH_REGISTER,
                 .fail_remaining = UB320I_RETRY_MAX_ATTEMPTS,
         };
         struct ub320i_transport_io io = mock_io(&mock);
-        ub320i_frontend_u8 strength = 0xa5;
+        ub320i_frontend_u8 quality = 0xa5;
 
         mock.registers[0x32] = 0x0a;
-        assert(ub320i_transport_frontend_read_strength(&io, 0, &strength) ==
+        assert(ub320i_transport_frontend_read_quality(&io, 0, &quality) ==
                -EREMOTEIO);
-        assert(strength == 0xa5);
+        assert(quality == 0xa5);
         assert(mock.request_count == 4u + UB320I_RETRY_MAX_ATTEMPTS);
         assert(mock.delay_count == UB320I_RETRY_MAX_ATTEMPTS - 1u);
 }
@@ -212,12 +212,12 @@ int main(void)
 {
         test_lock_indicator_predicate();
         test_lock_indicator_read_failure();
-        test_strength_lookup_mode0_boundaries();
-        test_strength_lookup_mode1_boundaries();
-        test_strength_reads_exact_register_order();
-        test_strength_mode_bit_and_channel_gate();
-        test_strength_zero_when_not_locked();
-        test_strength_read_error_preserves_output();
+        test_quality_lookup_mode0_boundaries();
+        test_quality_lookup_mode1_boundaries();
+        test_quality_reads_exact_register_order();
+        test_quality_mode_bit_and_channel_gate();
+        test_quality_zero_when_not_locked();
+        test_quality_read_error_preserves_output();
         puts("UB320-i frontend status tests: PASS");
         return 0;
 }
