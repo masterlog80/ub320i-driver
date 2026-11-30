@@ -27,7 +27,7 @@ USB identifiers and descriptors are useful for identifying the device. They do n
 | Operational commands | DMA-safe, mockable GPIO/I²C transport and the captured type-0x11/type-0x16 startup branch are implemented | Startup is opt-in and unvalidated on hardware; GPIO pin roles/polarity and the later bridge/stream commands remain open |
 | Startup | Two complete 19-write `0xEE` + eight-write `0xC0` groups captured; one earlier helper call aborts after ten failures, then recovery succeeds on attempt five; second run succeeds on attempt ten | Hardware validation; GPIO pin mapping/polarity; Windows state-byte mapping for final failure path |
 | Tuning | 56-entry channels 13–68 table; three-register selector sequence; 22 captured I²C gate-open/write/close triplets | Device identities behind encoded address bytes `EE`/`C0`, electrical I²C behavior, demodulator lock checks and Linux hardware validation |
-| Streaming | Channel-0 filter semantics cross-checked (`0x40`: TS input bits, reset mode, filter-run bit); request `0x06`/`0x07` and endpoint `0x81` mapped; eight-slot / `0x0FA0` lifecycle model tested; dormant real USB URB adapter plus ordered process-context worker handoff implemented | Target build validation of the worker-handoff revision; live URB/hardware validation; framing/AES integration, dynamic AES context, decrypted packet validation, bridge filter words, PAT/PMT/PES/adaptation fields |
+| Streaming | Channel-0 filter semantics cross-checked (`0x40`: TS input bits, reset mode, filter-run bit); request `0x06`/`0x07` and endpoint `0x81` mapped; eight-slot / `0x0FA0` lifecycle model tested; dormant real USB URB adapter, ordered worker handoff and byte-to-record pipeline helper pass target build and host regression tests | Live URB/hardware validation; connecting the pipeline to an instantiated stream; dynamic AES context, decrypted packet validation, bridge filter words, PAT/PMT/PES/adaptation fields |
 | Linux DVB | Ubuntu 24.04.5 VM reports DVB core, DVB-USB v1/v2 and matching 6.8.0-151-generic headers | Verify the framework API/exported symbols against the target build tree, then integrate only after the operational path is validated |
 
 A first Windows USBPcap session was collected on 2026-11-29. It confirms the four firmware OUT transfers, warm-device enumeration, vendor control traffic and sustained reads from endpoint `0x81`. The user confirmed that the official KWorld application displayed actual live, moving TV video during this capture. This is now the successful end-to-end reference session. The capture confirms the driver's alternate `0xC7` marker at 188-byte spacing, except for one 16-byte discontinuity. The `bRequest=0x02` capability probe returned `00 11` on all 20 index-0 attempts; because the driver expects a leading `01`, its alternate AES transform path is selected. The AES context is dynamically derived from two 16-byte blocks supplied through Kernel Streaming property ID 9 (a 32-byte property payload), plus device-state bytes. USBPcap does not contain that upper-layer property payload, so packet decryption and full TS validation remain outstanding. Details and unresolved fields are in [the capture analysis](docs/USBPCAP-ANALYSIS-2026-11-29.md). See [the Windows capture guide](docs/WINDOWS-USBCAP-CAPTURE.md) for repeat captures.
@@ -86,16 +86,29 @@ DMA-coherent transfer buffers for endpoint `0x81`. Each non-empty completion
 copies its data into a per-slot staging buffer and queues it on a dedicated
 ordered workqueue. The consumer callback therefore runs serially in
 process/workqueue context and may sleep; the corresponding URB is re-submitted
-only after that callback has finished using the staging buffer. Stop/rollback
+only after that callback has finished using the staging buffer. A negative
+callback return marks the reader failed and stops further re-submission;
+queued work skips consumption after stop or terminal failure. Stop/rollback
 first prevent re-arming, synchronously kill submitted URBs, cancel outstanding
 work, and only then release buffers.
 
 The adapter and worker are compile-checked but remain disconnected from
 probe/startup/disconnect. No request `0x06`/ `0x07`, filter-run change, live
-USB streaming, framing/AES consumer or DVB registration is enabled by this
-code. The target-kernel build has passed for the base URB adapter; the new
-worker-handoff revision still requires target-build validation. No hardware
-streaming test is claimed.
+USB streaming or DVB registration is enabled by this code. The worker-handoff
+revision has passed the target-kernel build and existing host regression suite.
+
+The reusable `ub320i_bulk_pipeline.h` helper now adapts the worker's byte-chunk
+callback to the existing stateful `0xC7` / 188-byte record framer. It preserves
+records split across completions, handles the one captured duplicate-tail
+pattern, and sends complete raw device records to a downstream callback in
+order. The downstream callback must consume or copy each record before
+returning because the pointer refers to the framer's internal buffer. These
+records remain encrypted/device-format records; no AES context or decrypted
+MPEG-TS output is inferred. The adapter callback returns framing errors to the
+URB worker, which treats a negative result as terminal. This pipeline revision
+still requires target build and regression validation, and is not wired into
+probe or live streaming.
+No hardware streaming test is claimed.
 
 The 3,545,088-byte endpoint `0x81` payload contains `0xC7` at successive 188-byte boundaries except for one 16-byte discontinuity. The 16-byte block begins at raw offset 2,369,928 inside a 4096-byte completion at local offset 392. Diagnostic removal of those 16 bytes yields 18,856 candidate packets plus 144 trailing bytes. The capture's 20 capability probes (`0x02`, `wValue=0x095A`, `wIndex=0`) all return `00 11`; the driver expects status byte `01`, so the type-0x11 AES path is active. Header checks show no TEI but also 85 adaptation-field violations, no PID0/PAT, and no PES start codes. The dynamic AES context comes from a 32-byte Kernel Streaming property-ID-9 payload (two 16-byte inputs) plus device-state fields; this upper-layer property is not present in USBPcap. This is not yet a validated TS stream. See [the capture analysis](docs/USBPCAP-ANALYSIS-2026-11-29.md) and [the static driver analysis](docs/WINDOWS-DRIVER-STATIC-ANALYSIS-2026-11-29.md).
 
