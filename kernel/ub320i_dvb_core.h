@@ -5,11 +5,12 @@
 /*
  * Public DVB-core adapter/demux composition.
  *
- * Device-specific feed start/stop operations are injected by the caller.
- * A shared control mutex serializes each complete feed operation with
- * frontend tuning/status transactions, preventing I2C gate sequences from
- * being interleaved by concurrent DVB callbacks. The callbacks run with this
- * mutex held and must not try to acquire it recursively.
+ * Feed start/stop operations may be injected by the caller, or the optional
+ * all-PID software-feed manager may start the shared stream on the first feed
+ * and stop it after the last. The latter must only be used after full-TS
+ * output is confirmed. A shared control mutex serializes each complete feed
+ * operation with frontend tuning/status transactions; callbacks run with
+ * this mutex held and must not acquire it recursively.
  */
 #ifdef __KERNEL__
 #include <linux/device.h>
