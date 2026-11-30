@@ -126,6 +126,16 @@ ub320i_frontend_quality_from_raw(bool alternate_mode,
         return 0;
 }
 
+/* Convert BDA's 0..100 quality percentage to DVB's relative 0..65535 SNR. */
+static inline ub320i_frontend_u16
+ub320i_frontend_quality_to_snr(ub320i_frontend_u8 quality)
+{
+        if (quality > 100u)
+                quality = 100u;
+        return (ub320i_frontend_u16)(
+                ((ub320i_frontend_u32)quality * 65535u) / 100u);
+}
+
 /*
  * Read the vendor signal-quality percentage for channel zero. The Windows
  * BDA quality property first checks EE:32, then reads EE:20..22, EE:D8 and
