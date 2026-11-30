@@ -16,6 +16,32 @@ static struct ub320i_callback_recovery_input input_base(void)
         return input;
 }
 
+static void test_buffered_result_length_formula_and_caps(void)
+{
+        assert(ub320i_callback_buffered_result_length(0x00, 0x00, 1000) == 3);
+        assert(ub320i_callback_buffered_result_length(0x00, 0x01, 1000) == 4);
+        assert(ub320i_callback_buffered_result_length(0x00, 0xff, 1000) == 258);
+        assert(ub320i_callback_buffered_result_length(0x01, 0x00, 1000) == 259);
+        assert(ub320i_callback_buffered_result_length(0x0f, 0xff, 1000) ==
+               UB320I_CALLBACK_BUFFERED_RESULT_MAX);
+        /* Only the low nibble of the high byte contributes. */
+        assert(ub320i_callback_buffered_result_length(0xf1, 0x00, 1000) == 259);
+        /* The caller's requested length is an independent upper bound. */
+        assert(ub320i_callback_buffered_result_length(0x00, 0xff, 7) == 7);
+        assert(ub320i_callback_buffered_result_length(0x00, 0xff, 0) == 0);
+}
+
+static void test_channel_zero_predicate_requires_success_and_both_bits(void)
+{
+        assert(ub320i_callback_predicate_from_read(1, 0x0a) == 1);
+        assert(ub320i_callback_predicate_from_read(1, 0x0b) == 1);
+        assert(ub320i_callback_predicate_from_read(1, 0x08) == 0);
+        assert(ub320i_callback_predicate_from_read(1, 0x02) == 0);
+        assert(ub320i_callback_predicate_from_read(1, 0x00) == 0);
+        /* A failed read is false even if stale/raw bits match. */
+        assert(ub320i_callback_predicate_from_read(0, 0x0a) == 0);
+}
+
 static void test_state_one_delivers_and_only_restarts_when_active(void)
 {
         struct ub320i_callback_recovery_input input = input_base();
@@ -177,6 +203,8 @@ static void test_invalid_inputs_leave_result_unchanged(void)
 
 int main(void)
 {
+        test_buffered_result_length_formula_and_caps();
+        test_channel_zero_predicate_requires_success_and_both_bits();
         test_state_one_delivers_and_only_restarts_when_active();
         test_state_two_equal_counters_returns_immediately();
         test_channel_zero_requests_predicate_for_changed_counter();
