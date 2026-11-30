@@ -262,6 +262,12 @@ registers and all eight gated `0xC0` registers. Every operation uses up to ten
 attempts with 10 ms intervals; a failed operation aborts its current group
 rather than replaying the whole group.
 
+A separate host test exercises two additional values seen in the capture:
+`0xFFFF` during active streaming and `0x00FF` during teardown. It checks
+only the request ID, `wValue`, `wIndex=0` and one-byte response shape through
+the generic parameter-write helper. It does not assign device-side meaning to
+these values or add a live-stream/shutdown caller.
+
 The later `0x13` parameter initialization is exposed separately as
 `ub320i_transport_parameter_initialize()`. It requires the 16 per-device
 high bytes and repeated high byte as caller inputs. The capture's values are
