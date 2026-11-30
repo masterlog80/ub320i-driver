@@ -66,18 +66,25 @@ The x64 startup flow recovered from VA `0x164DC` and helper VA `0x162C8` is as f
    - nonzero device index: `0x80FF`, 50 ms; `0x8000`, 50 ms; `0x80FF`, 50 ms.
 
    The capture records the index-zero GPIO reads as `10FF → F7`, `1000 → E7`, and `10FF → F7`. Other captured helper values include `0C00 → 03`, `F4F4 → F7`, `0400 → F3`, `F000 → 03`, and `0808 → 0B`. These are raw one-byte GPIO results, not a fixed success code.
-4. Run the capability probe (`bRequest=0x02`; index zero uses `wValue=0x095A`, nonzero uses `0x0900`), then the secondary startup helper at VA `0x1A6C4`.
-5. Invoke the mode-zero helper. For device index zero it emits `0x0400`, waits 30 ms, then emits `0xF000`; for a nonzero device index it performs no GPIO transfer. For device index zero, also issue `0x0808` and wait 200 ms.
-6. Invoke mode nonzero again, then mode zero again. As above, these helper calls emit their `0x0C00`/`0xF4F4` and `0x0400`/`0xF000` pairs only for device index zero.
-7. Additional `0x0808` / 1-second handling is conditional on device-configuration bits.
+4. Run the capability probe (`bRequest=0x02`; index zero uses `wValue=0x095A`, nonzero uses `0x0900`). It retries up to ten times and expects leading response status `0x01`. The supplied capture's twenty index-zero responses are all `00 11`; this is a protocol-level unsupported result, not a USB transfer failure.
+5. Call the secondary startup helper at VA `0x1A6C4`. If it succeeds, the main routine skips the fallback GPIO block and continues to its later initialization path.
+6. Only if that helper fails, run mode zero (`0x0400`, wait 30 ms, then `0xF000`); for device index zero, issue `0x0808`; wait 200 ms; run mode nonzero again (`0x0C00`, 80 ms, then `0xF4F4`, 100 ms); then call the secondary helper again at VA `0x16812`.
+7. If the second helper also fails, run mode zero again. A final `0x0808` / 1-second branch depends on state bits at Windows extension offset `+0x619`; Linux has no verified source for that state byte.
 
-The secondary startup helper is now reconstructed in [the startup-helper and power-callback note](STARTUP-HELPER-AND-POWER-CALLBACK-RECONSTRUCTION-2026-11-30.md): it performs two ordered programming groups against encoded address bytes `0xEE` and `0xC0`, and the main startup routine invokes it twice around additional GPIO phases. Individual vendor operations use up to 10 attempts with 10 ms intervals; a failed operation aborts its current group. The `0xFBxx` helper at VA `0x13240` is separately identified as the AVStream SetPower callback and must not be interpreted as a normal-startup step.
+The secondary helper is therefore called twice in the main routine's control flow, but the second call is conditional on the first call failing. Individual vendor operations use up to 10 attempts with 10 ms intervals; a failed operation aborts its current group. The `0xFBxx` helper at VA `0x13240` is separately identified as the AVStream SetPower callback and must not be interpreted as a normal-startup step.
 
 ## Capture corroboration of startup and power-control paths
 
-The original 2026-11-29 USBPcap capture confirms the secondary startup helper programming groups twice. The full 19-write sequence to encoded address byte 0xEE appears in order at 17:54:07.818–07.865 JST and again at 17:54:10.075–10.122 JST. The eight writes to encoded address byte 0xC0 appear immediately after each group at 17:54:07.867–07.888 and 17:54:10.124–10.144 JST. All these completed 0x03 operations returned leading status byte 0x01.
+The original 2026-11-29 USBPcap capture confirms two complete executions of the secondary helper's programming groups, but the first helper invocation of the first top-level run aborts before any group is completed:
 
-The same capture contains a separate 0xFB07 GPIO request at 17:53:31.908 JST with raw reply 0x07. Static registration in the KSDEVICE_DISPATCH SetPower slot identifies this as the Windows power callback path; it is not another item in the normal startup list.
+- At 17:54:07.028–17:54:07.277 JST, the first run's initial `0xEE:0x01=0x01` write is attempted ten times. All ten responses begin with `0x00`, so the helper aborts immediately.
+- The driver then executes the fallback GPIO sequence at 17:54:07.298–17:54:07.617: `0x0400`, `0xF000`, `0x0808`, a 200 ms wait, `0x0C00`, and `0xF4F4`.
+- The second helper invocation begins at 17:54:07.724. Its first `0xEE:0x01=0x01` write fails four times and succeeds on attempt five. The remaining 18 writes to `0xEE` follow at 17:54:07.834–07.865; the eight gate-wrapped writes to `0xC0` follow at 17:54:07.866–07.888.
+- A second top-level run begins with a fresh register-2 read at 17:54:09.190. Its first helper invocation starts at 17:54:09.841; the first `0xEE:0x01=0x01` write fails nine times and succeeds on attempt ten. The remaining 18 `0xEE` writes and eight gated `0xC0` writes complete at 17:54:10.091–10.144.
+
+In total, there are three helper invocations: one aborts on its first operation after ten failures, and two complete all 19 `0xEE` plus eight `0xC0` writes. The two capability-probe clusters each contain ten completed `0x02 / 0x095A` transfers returning `00 11`, not a USB transport error.
+
+The same capture contains a separate `0xFB07` GPIO request at 17:53:31.908 JST with raw reply `0x07`. Static registration in the KSDEVICE_DISPATCH SetPower slot identifies this as the Windows power callback path; it is not another item in the normal startup list.
 
 The capture confirms the USB request sequence and responses. It still does not reveal GPIO pin names, electrical polarity, physical reset role, or the Linux runtime-power-management equivalent.
 
