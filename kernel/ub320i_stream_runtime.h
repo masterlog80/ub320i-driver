@@ -56,6 +56,9 @@ ub320i_stream_runtime_bind(struct ub320i_stream_runtime *runtime,
 {
         int ret;
 
+        if (!runtime || !intf || !consume)
+                return -EINVAL;
+
         ret = ub320i_ts_sink_init(&runtime->sink, consume, consume_context);
         if (ret)
                 goto err_session;
