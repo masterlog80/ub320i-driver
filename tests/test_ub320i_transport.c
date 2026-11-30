@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "../kernel/ub320i_transport.h"
+#include "../kernel/ub320i_callback_predicate.h"
 
 #define MOCK_MAX_REQUESTS 64
 
@@ -15,6 +16,8 @@ struct mock_transport {
 	unsigned int fail_all_status;
 	unsigned int fail_status_remaining;
 	unsigned int short_read_remaining;
+	unsigned int read_data_override;
+	ub320i_transport_u8 read_data_value;
 	ub320i_transport_u8 gpio_readback;
 };
 
@@ -49,6 +52,9 @@ static int mock_control_in(void *context,
 	for (ub320i_transport_u16 i = 1; i < request->length; i++)
 		response[i] = (ub320i_transport_u8)(
 			(request->value >> 8) + (i - 1u));
+	if (request->request == UB320I_REQ_I2C_READ &&
+	    request->length > 1 && mock->read_data_override)
+		response[1] = mock->read_data_value;
 
 	if (request->request == UB320I_REQ_I2C_READ &&
 	    mock->short_read_remaining) {
@@ -94,6 +100,53 @@ static void test_gpio_raw_readback(void)
 	assert(mock.requests[0].value == 0x10ff);
 	assert(mock.requests[0].index == 0);
 	assert(mock.requests[0].length == 1);
+}
+
+static void test_callback_predicate_channel_zero_read(void)
+{
+        struct mock_transport mock = {
+                .read_data_override = 1,
+                .read_data_value = 0x0a,
+        };
+        struct ub320i_transport_io io = mock_io(&mock);
+
+        assert(ub320i_transport_callback_predicate(&io, 0) == 1);
+        assert(mock.request_count == 1);
+        assert(mock.delay_count == 0);
+        assert(mock.requests[0].request == UB320I_REQ_I2C_READ);
+        assert(mock.requests[0].value == 0x32ee);
+        assert(mock.requests[0].index == 0);
+        assert(mock.requests[0].length == 2);
+}
+
+static void test_callback_predicate_false_and_nonzero_channel(void)
+{
+        struct mock_transport mock = {
+                .read_data_override = 1,
+                .read_data_value = 0x08,
+        };
+        struct ub320i_transport_io io = mock_io(&mock);
+
+        assert(ub320i_transport_callback_predicate(&io, 0) == 0);
+        assert(mock.request_count == 1);
+
+        memset(&mock, 0, sizeof(mock));
+        io = mock_io(&mock);
+        assert(ub320i_transport_callback_predicate(&io, 1) == 0);
+        assert(mock.request_count == 0);
+        assert(mock.delay_count == 0);
+}
+
+static void test_callback_predicate_read_exhaustion_returns_false(void)
+{
+        struct mock_transport mock = { .fail_all_status = 1 };
+        struct ub320i_transport_io io = mock_io(&mock);
+
+        assert(ub320i_transport_callback_predicate(&io, 0) == 0);
+        assert(mock.request_count == UB320I_RETRY_MAX_ATTEMPTS);
+        assert(mock.delay_count == UB320I_RETRY_MAX_ATTEMPTS - 1);
+        assert(mock.delay_total_ms ==
+               (UB320I_RETRY_MAX_ATTEMPTS - 1) * UB320I_RETRY_DELAY_MS);
 }
 
 static void test_i2c_retry_success_on_fifth_attempt(void)
@@ -297,6 +350,9 @@ static void test_gate_close_is_attempted_after_target_failure(void)
 
 int main(void)
 {
+	test_callback_predicate_channel_zero_read();
+	test_callback_predicate_false_and_nonzero_channel();
+	test_callback_predicate_read_exhaustion_returns_false();
 	test_i2c_read_retry_success_on_fifth_attempt();
 	test_i2c_read_retry_exhaustion_preserves_output();
 	test_i2c_read_two_byte_result_and_validation();
