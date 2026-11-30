@@ -390,10 +390,15 @@ def validate_decrypted_capture(raw):
         )
 
     packets = []
-    for record in vendor_records:
-        packet = _parse_ts_packet(transform_type11_record(record, key_words))
+    for record_index, record in enumerate(vendor_records):
+        transformed = transform_type11_record(record, key_words)
+        packet = _parse_ts_packet(transformed)
         if packet is None:
-            raise AssertionError("decrypted record failed MPEG-TS structure validation")
+            raise AssertionError(
+                "decrypted record failed MPEG-TS structure validation at "
+                f"index {record_index}: raw={record[:8].hex()} "
+                f"decrypted={transformed[:8].hex()}"
+            )
         packets.append(packet)
 
     pid_counts = Counter(packet["pid"] for packet in packets)
