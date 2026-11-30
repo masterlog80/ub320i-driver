@@ -344,6 +344,33 @@ a caveat. A random Linux session value is a static-code-flow-based design
 proposal, not a hardware-validated equivalent of the Windows viewer key.
 Keep `enable_startup=false` and the URB reader dormant.
 
+## Type-0x11 framed decrypt pipeline (CPU-tested; not connected to USB)
+
+`ub320i_crypto_pipeline.h` composes the existing incremental record framer,
+the captured sync-marker normalization and the mode-0 AES transform. Its
+input is arbitrary-sized endpoint data chunks. It confirms three `0xC7`
+markers at 188-byte spacing, clears bit 7 of each record's first byte
+(`C7 → 47`), applies the twelve-block overlapping AES transform in place,
+then synchronously calls a record consumer.
+
+The pipeline is compatible with the dormant ordered bulk-URB worker callback.
+The consumer runs in process context, must consume or copy the record before
+returning, and must not retain the internal buffer. The pipeline borrows the
+crypto session; the caller must stop the reader and destroy the pipeline
+before wiping the session.
+
+The expanded CPU-only KAT feeds three deterministic synthetic device records
+across a split chunk boundary and checks that all three records are emitted
+with the expected transformed bytes and normalized sync marker. This tests
+the software composition only. It does not establish valid MPEG-TS, and it
+does not parse PAT/PMT or continuity counters.
+
+**Not connected to probe, startup, the real URB adapter, or DVB.** The helper
+does not send request `0x13`, request `0x06`/`0x07`, or change filter
+register `0x40`. The random session key remains a static-code-flow-based
+proposal pending target-kernel and physical-device validation. Keep
+`enable_startup=false` and the URB reader dormant.
+
 ## Captured bulk device-record framing
 
 The USBPcap capture contains 188-byte vendor records marked with `0xC7`.
