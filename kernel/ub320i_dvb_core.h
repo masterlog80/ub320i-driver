@@ -25,12 +25,11 @@
 #include <media/dmxdev.h>
 
 #include "ub320i_dvb_frontend.h"
+#include "ub320i_feed_manager.h"
 #include "ub320i_stream_runtime.h"
 
 typedef int (*ub320i_dvb_feed_operation_fn)(
         void *context, struct dvb_demux_feed *feed);
-
-#define UB320I_DVB_SOFTWARE_FEED_COUNT 32u
 
 /*
  * Optional all-PID software-demux feed manager. It starts the device stream
@@ -43,8 +42,25 @@ typedef int (*ub320i_dvb_feed_operation_fn)(
  */
 struct ub320i_dvb_software_feed_manager {
         struct ub320i_stream_device *stream_device;
-        struct dvb_demux_feed *active[UB320I_DVB_SOFTWARE_FEED_COUNT];
-        unsigned int active_count;
+        struct ub320i_feed_manager feeds;
+};
+
+static inline int
+ub320i_dvb_software_stream_start(void *context)
+{
+        return ub320i_stream_device_start(context);
+}
+
+static inline int
+ub320i_dvb_software_stream_stop(void *context)
+{
+        return ub320i_stream_device_stop(context);
+}
+
+static const struct ub320i_feed_manager_ops
+ub320i_dvb_software_feed_ops = {
+        .start = ub320i_dvb_software_stream_start,
+        .stop = ub320i_dvb_software_stream_stop,
 };
 
 static inline int
@@ -52,72 +68,42 @@ ub320i_dvb_software_feed_manager_init(
                 struct ub320i_dvb_software_feed_manager *manager,
                 struct ub320i_stream_device *stream_device)
 {
+        int ret;
+
         if (!manager || !stream_device || !stream_device->runtime ||
             !stream_device->transport)
                 return -EINVAL;
 
         memset(manager, 0, sizeof(*manager));
         manager->stream_device = stream_device;
-        return 0;
+        ret = ub320i_feed_manager_init(&manager->feeds,
+                                       &ub320i_dvb_software_feed_ops,
+                                       stream_device);
+        if (ret)
+                memset(manager, 0, sizeof(*manager));
+        return ret;
 }
 
 static inline int
 ub320i_dvb_software_feed_start(void *context, struct dvb_demux_feed *feed)
 {
         struct ub320i_dvb_software_feed_manager *manager = context;
-        unsigned int i, free_slot = UB320I_DVB_SOFTWARE_FEED_COUNT;
-        int ret;
 
         if (!manager || !manager->stream_device || !feed)
                 return -EINVAL;
 
-        for (i = 0; i < UB320I_DVB_SOFTWARE_FEED_COUNT; i++) {
-                if (manager->active[i] == feed)
-                        return -EALREADY;
-                if (!manager->active[i] &&
-                    free_slot == UB320I_DVB_SOFTWARE_FEED_COUNT)
-                        free_slot = i;
-        }
-        if (free_slot == UB320I_DVB_SOFTWARE_FEED_COUNT)
-                return -ENOSPC;
-
-        if (!manager->active_count) {
-                ret = ub320i_stream_device_start(manager->stream_device);
-                if (ret)
-                        return ret;
-        }
-
-        manager->active[free_slot] = feed;
-        manager->active_count++;
-        return 0;
+        return ub320i_feed_manager_start(&manager->feeds, feed);
 }
 
 static inline int
 ub320i_dvb_software_feed_stop(void *context, struct dvb_demux_feed *feed)
 {
         struct ub320i_dvb_software_feed_manager *manager = context;
-        unsigned int i;
 
         if (!manager || !manager->stream_device || !feed)
                 return -EINVAL;
 
-        for (i = 0; i < UB320I_DVB_SOFTWARE_FEED_COUNT; i++) {
-                if (manager->active[i] == feed)
-                        break;
-        }
-        if (i == UB320I_DVB_SOFTWARE_FEED_COUNT)
-                return -ENOENT;
-
-        if (manager->active_count == 1) {
-                int ret = ub320i_stream_device_stop(manager->stream_device);
-
-                if (ret)
-                        return ret;
-        }
-
-        manager->active[i] = NULL;
-        manager->active_count--;
-        return 0;
+        return ub320i_feed_manager_stop(&manager->feeds, feed);
 }
 
 struct ub320i_dvb_core {
