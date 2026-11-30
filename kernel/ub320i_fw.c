@@ -19,6 +19,7 @@
 #include "ub320i_startup.h"
 #include "ub320i_bridge.h"
 #include "ub320i_tuner.h"
+#include "ub320i_frontend_status.h"
 #include "ub320i_stream_queue.h"
 #include "ub320i_bulk_urb.h"
 #include "ub320i_bulk_pipeline.h"
