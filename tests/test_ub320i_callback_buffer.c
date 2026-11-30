@@ -87,6 +87,39 @@ static void test_overlapping_source_and_destination(void)
         assert(buffer[11] == 0x19);
 }
 
+static void test_channel_layout_adapter(void)
+{
+        struct ub320i_callback_channel_state channel;
+        ub320i_callback_u8 destination[16] = { 0 };
+        ub320i_callback_u32 copied_length = 0;
+        unsigned int i;
+
+        memset(&channel, 0, sizeof(channel));
+        for (i = 0; i < sizeof(channel.buffered); i++)
+                channel.buffered[i] = (ub320i_callback_u8)(0x20u + i);
+        channel.buffered[1] = 0x00;
+        channel.buffered[2] = 0x07;
+        channel.buffered[3] = 0xd4;
+        channel.buffered[4] = 0xe3;
+
+        assert(ub320i_callback_channel_buffered_result_copy(
+                destination, sizeof(destination), &channel, 10,
+                &copied_length) == 0);
+        assert(copied_length == 10);
+        assert(destination[0] == 0x20);
+        assert(destination[1] == 0x07);
+        assert(destination[2] == 0x00);
+        assert(destination[3] == 0xe3);
+        assert(destination[4] == 0xd4);
+        assert(destination[5] == 0x25);
+
+        copied_length = 0x12345678u;
+        assert(ub320i_callback_channel_buffered_result_copy(
+                destination, sizeof(destination), NULL, 10,
+                &copied_length) == -EINVAL);
+        assert(copied_length == 0x12345678u);
+}
+
 static void test_invalid_capacities_leave_outputs_unchanged(void)
 {
         ub320i_callback_u8 source[8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
@@ -139,6 +172,7 @@ int main(void)
         test_short_copy_still_requires_five_overlay_bytes();
         test_zero_length_still_writes_overlay();
         test_overlapping_source_and_destination();
+        test_channel_layout_adapter();
         test_invalid_capacities_leave_outputs_unchanged();
         test_invalid_pointers();
 
