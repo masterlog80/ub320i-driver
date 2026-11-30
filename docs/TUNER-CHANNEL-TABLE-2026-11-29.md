@@ -8,7 +8,7 @@ Static analysis of the x64 `KWORLD_UB320i.sys` frequency-selection routine at VA
 - Record layout: 32-bit channel number, 32-bit frequency in kHz, two channel-specific bytes, two trailing zero bytes
 - The complete 672-byte table is byte-identical in the x86 and x64 driver binaries.
 
-The routine scans the records and selects a channel when the requested frequency is within 1,000 kHz of the stored center frequency. The table spans Japanese ISDB-T UHF channels 13–68, with 6 MHz spacing.
+The routine scans the records and selects a channel when the requested frequency is within 1,000 kHz of the stored center frequency. The table spans Japanese ISDB-T UHF channels 13–68, with 6 MHz spacing. It supplies the two bytes written to tuner registers 6 and 7; register 5 is always programmed with `0x70`.
 
 | Channel | Center frequency (kHz) | Byte A | Byte B |
 |---:|---:|---:|---:|
@@ -75,9 +75,21 @@ The x64 routine at VA `0x1A78C`:
 
 1. Searches the table for the requested frequency, accepting a difference of up to `±1000 kHz`.
 2. Loads the two channel-specific bytes from record offsets `+8` and `+9`.
-3. Calls a shared helper three times with register selectors `5`, `6`, and `7`. The first value is the constant `0x70`; the second and third values come from the selected table record.
-4. Serializes access with a global flag and uses a 30 ms delay in the sequence.
+3. Calls the tuner-write wrapper at VA `0x1A8E8` three times with register selectors `5`, `6`, and `7`. Register 5 always receives `0x70`; registers 6 and 7 receive the two bytes from the selected channel record.
+4. Serializes access with a global flag and waits 30 ms after the three writes.
 
-This is strong static evidence for a three-register tuner programming sequence and the exact 56-entry frequency table. The helper's USB control path is still being reconciled with the capture: the x64 disassembly's `bRequest=0x14` builder sets `wIndex=0`, while the captured `bRequest=0x14` packets reported earlier have `wIndex=1`. The shared control helper also marks its transfer as IN, so the table bytes' exact on-wire serialization must not yet be described as a proven OUT payload. Keep the channel table separate from any implementation until that direction/index discrepancy is resolved.
+The wrapper and USB capture now reconcile the on-wire format; see [I²C gate and tuner-write reconstruction](I2C-GATE-TUNER-WRITE-RECONSTRUCTION-2026-11-30.md). For device index zero, every tuner write is bracketed by a mode-4 `0x14` write of `1` to encoded address byte `0xEE`, register `0x02`, followed by the ordinary `0x03` write to encoded address byte `0xC0`, then an ordinary `0x03` write of `0` to `0xEE:0x02`. The capture contains 22 complete open/write/close triplets. This strongly supports a gate/repeater-enable function for `0xEE:0x02`, although its physical bridge role and bus-level electrical behavior have not been measured directly.
 
-No driver was executed and no hardware was accessed during this extraction.
+The captured tuner register values map exactly to this table:
+
+| Captured `0xC0` register values | Matching table record | Interpretation |
+|---|---|---|
+| `05=70, 06=67, 07=A0` | Channel 13, 473000 kHz | Initial/default table entry; appears in both eight-register initialization blocks |
+| `05=70, 06=73, 07=70` | Channel 22, 527000 kHz | First captured three-register frequency selection |
+| `05=70, 06=76, 07=10` | Channel 24, 539000 kHz | Second captured three-register frequency selection |
+
+The eight-register initialization block also writes `C0:00..04 = 10 F1 D8 9D 09`; the complete `C0:00..07` block is captured twice. The 6/7 values for all three frequency selections match the recovered table exactly.
+
+The USB transfers are vendor-IN control transfers. The tuner write bytes are carried in the setup packet's `wIndex`, not a USB OUT data stage. The vendor-encoded address bytes are retained as `0xEE` and `0xC0`; this note does not assume a physical 7-bit address mapping or claim to have captured electrical I²C waveforms.
+
+No kernel driver behavior was added and no USB command was sent during this offline reconstruction.
