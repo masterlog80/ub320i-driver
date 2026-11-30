@@ -4,7 +4,7 @@ CFLAGS ?= -O2 -std=c11 -Wall -Wextra -Werror -pedantic
 
 .PHONY: all test clean
 
-all: test_ub320i_protocol test_ub320i_transport test_ub320i_startup test_ub320i_crypto test_ub320i_stream test_ub320i_bulk_framer test_ub320i_bulk_framer_capture test_ub320i_bridge test_ub320i_tuner test_ub320i_stream_queue test_ub320i_bulk_pipeline test_ub320i_stream_lifecycle test_ub320i_pid_property test_ub320i_pid_list_property test_ub320i_callback_recovery test_ub320i_callback_executor test_ub320i_callback_buffer test_ub320i_callback_channel test_ub320i_callback_handler
+all: test_ub320i_protocol test_ub320i_transport test_ub320i_startup test_ub320i_crypto test_ub320i_stream test_ub320i_bulk_framer test_ub320i_bulk_framer_capture test_ub320i_bridge test_ub320i_tuner test_ub320i_stream_queue test_ub320i_bulk_pipeline test_ub320i_stream_lifecycle test_ub320i_pid_property test_ub320i_pid_list_property test_ub320i_callback_recovery test_ub320i_callback_executor test_ub320i_callback_buffer test_ub320i_callback_channel test_ub320i_callback_handler test_ub320i_ts_packet
 
 test_ub320i_protocol: test_ub320i_protocol.c ../kernel/ub320i_protocol.h
 	$(CC) $(CFLAGS) -o $@ test_ub320i_protocol.c
@@ -63,6 +63,9 @@ test_ub320i_callback_handler: test_ub320i_callback_handler.c ../kernel/ub320i_ca
 test_ub320i_callback_executor: test_ub320i_callback_executor.c ../kernel/ub320i_callback_executor.h
 	$(CC) $(CFLAGS) -o $@ test_ub320i_callback_executor.c
 
+test_ub320i_ts_packet: test_ub320i_ts_packet.c ../kernel/ub320i_ts_packet.h
+	$(CC) $(CFLAGS) -o $@ test_ub320i_ts_packet.c
+
 test: all
 	./test_ub320i_protocol
 	./test_ub320i_transport
@@ -80,8 +83,9 @@ test: all
 	./test_ub320i_callback_recovery
 	./test_ub320i_callback_buffer
 	./test_ub320i_callback_channel
-	./test_ub320i_callback_handler
+	./test_ub320i_callback_handler test_ub320i_ts_packet
 	./test_ub320i_callback_executor
+	./test_ub320i_ts_packet
 	$(PYTHON) test_ub320i_bulk_capture.py
 	$(PYTHON) test_ub320i_ts.py
 
