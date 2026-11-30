@@ -15,6 +15,7 @@
 #include <linux/usb.h>
 
 #include "ub320i_protocol.h"
+#include "ub320i_firmware.h"
 #include "ub320i_transport.h"
 #include "ub320i_startup.h"
 #include "ub320i_bridge.h"
@@ -52,8 +53,6 @@
 #define UB320I_REGISTER_TIMEOUT   1000
 
 #define UB320I_FIRMWARE_NAME      "ub320i.fw"
-#define UB320I_FIRMWARE_SIZE      0x4000
-#define UB320I_FIRMWARE_WINDEX    0x55dc
 #define UB320I_CONTROL_TIMEOUT   5000
 
 /*
@@ -64,12 +63,6 @@ static bool ub320i_enable_startup;
 module_param_named(enable_startup, ub320i_enable_startup, bool, 0444);
 MODULE_PARM_DESC(enable_startup,
 		 "Enable captured UB320-i GPIO/I2C startup sequence on the warm device (default: false)");
-
-struct ub320i_fw_segment {
-	u8 request;
-	u16 offset;
-	u16 length;
-};
 
 /*
  * Operational transport adapter.
@@ -168,18 +161,6 @@ ub320i_protocol_secondary_startup_helper(struct usb_device *udev)
 }
 
 /*
- * Exact segments recovered from the vendor AS11Loader.sys disassembly and
- * confirmed by successful OUT completions in the 2026-11-29 USBPcap capture.
- * The gaps in the 16 KiB image are intentional: only 10 KiB are transferred.
- */
-static const struct ub320i_fw_segment ub320i_fw_segments[] = {
-	{ .request = 0xab, .offset = 0x0000, .length = 0x0c00 },
-	{ .request = 0xab, .offset = 0x2000, .length = 0x0400 },
-	{ .request = 0xab, .offset = 0x2800, .length = 0x1000 },
-	{ .request = 0xac, .offset = 0x3800, .length = 0x0800 },
-};
-
-/*
  * usb_control_msg() requires a DMA-capable data buffer. request_firmware()
  * does not promise that fw->data is DMA-capable; for this image it can be
  * vmalloc-backed. Copy each (at most 4 KiB) segment into kmalloc memory
@@ -198,7 +179,7 @@ static int ub320i_upload_firmware(struct usb_device *udev,
 		return -EINVAL;
 	}
 
-	for (i = 0; i < ARRAY_SIZE(ub320i_fw_segments); i++) {
+	for (i = 0; i < UB320I_FW_SEGMENT_COUNT; i++) {
 		const struct ub320i_fw_segment *seg = &ub320i_fw_segments[i];
 		void *buf;
 
