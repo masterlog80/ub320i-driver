@@ -913,7 +913,7 @@ no USB I/O, but subsequent userspace tune/status operations invoke tuner
 writes and status reads. The caller must complete device startup first and
 keep the transport context alive until `dvb_unregister_frontend()` and
 `dvb_frontend_detach()` have completed. DVB adapter/demux registration and
-feed start/stop integration remain outstanding.
+an optional all-PID software feed manager is implemented, but full-PID output is not yet validated.
 
 ## DVB adapter and demux composition (not registered)
 
