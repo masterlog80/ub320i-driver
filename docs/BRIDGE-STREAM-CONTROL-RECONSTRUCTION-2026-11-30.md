@@ -151,11 +151,18 @@ This property path:
    through VA `0x16268` (reader allocation followed by request `0x06`).
 
 The 65-byte pre-change image is retained per channel and is later passed to
-the generic VA `0x15BD8` writer in a state/reconfiguration branch at VA
-`0x17960`. That later routine has additional counter/state checks that are
-not yet fully modeled. The original call site does not check every intermediate
-read/write return value, so a Linux implementation must not blindly copy this
-error-handling behavior without understanding the surrounding recovery logic.
+the generic VA `0x15BD8` writer in the callback/state branch at VA `0x17960`.
+That branch uses per-channel state `+0x3AC` and compares counters
+`+0x3BC`/`+0x3C0`. In state 2, if the counters differ it calls helper
+`0x1AEDC`. For channel zero this helper reads one byte through request
+`0x02` at encoded selector `0xEE`, register `0x32`, and tests whether
+`(value & 0x0A) == 0x0A`. The meaning of that bit predicate is unknown.
+
+When the predicate is false and the channel is marked active, the callback
+path stops the channel, releases the reader, issues `0x09`, restores the
+saved 65-byte image with the chunked writer, then calls `0x16268` to prepare
+a new reader and issue `0x06`. The full state/counter meaning remains
+unresolved.
 
 This path's ordering differs from the successful main initialization path:
 the single-PID property handler sets TS-input and run bits together before
