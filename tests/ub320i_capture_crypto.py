@@ -327,6 +327,74 @@ def _psi_section(packet, table_id):
     return section
 
 
+def _collect_psi_sections(packets):
+    """Reassemble PSI/private sections by PID, including pointer-field tails."""
+    partial = {}
+    sections = []
+
+    def consume_new(pid, data):
+        data = bytes(data)
+        while data:
+            if data[0] == 0xFF:
+                return
+            if len(data) < 3:
+                partial[pid] = bytearray(data)
+                return
+            section_length = ((data[1] & 0x0F) << 8) | data[2]
+            total_length = 3 + section_length
+            if total_length < 3 or total_length > 4096:
+                partial.pop(pid, None)
+                return
+            if len(data) < total_length:
+                partial[pid] = bytearray(data)
+                return
+            sections.append((pid, data[:total_length]))
+            data = data[total_length:]
+
+    for packet in packets:
+        if not packet["has_payload"]:
+            continue
+        pid = packet["pid"]
+        payload = packet["payload"]
+        if not payload:
+            continue
+
+        if packet["pusi"]:
+            pointer = payload[0]
+            if pointer > len(payload) - 1:
+                partial.pop(pid, None)
+                continue
+
+            prefix = payload[1:1 + pointer]
+            previous = partial.pop(pid, None)
+            if previous is not None and prefix:
+                previous.extend(prefix)
+                if len(previous) >= 3:
+                    previous_length = 3 + (
+                        ((previous[1] & 0x0F) << 8) | previous[2]
+                    )
+                    if previous_length <= 4096 and len(previous) >= previous_length:
+                        sections.append((pid, bytes(previous[:previous_length])))
+            consume_new(pid, payload[1 + pointer:])
+        elif pid in partial:
+            current = partial[pid]
+            current.extend(payload)
+            if len(current) >= 3:
+                total_length = 3 + (
+                    ((current[1] & 0x0F) << 8) | current[2]
+                )
+                if total_length > 4096:
+                    partial.pop(pid, None)
+                elif len(current) >= total_length:
+                    completed = bytes(current[:total_length])
+                    remainder = bytes(current[total_length:])
+                    partial.pop(pid, None)
+                    sections.append((pid, completed))
+                    consume_new(pid, remainder)
+
+    return sections
+
+
 def _parse_pat(section):
     if len(section) < 12 or section[0] != 0x00:
         return set()
@@ -478,60 +546,48 @@ def validate_decrypted_capture(raw):
             if stream_id is not None:
                 pes_stream_ids[stream_id] += 1
 
+    psi_sections = _collect_psi_sections(packets)
+    psi_crc_counts = Counter()
+    psi_bad_crc = 0
     pat_pids = set()
     pat_sections = 0
-    for packet in packets:
-        if packet["pid"] != 0:
-            continue
-        section = _psi_section(packet, 0x00)
-        if section is not None:
-            pat_sections += 1
-            pat_pids.update(_parse_pat(section))
-
     pmts = []
     pmt_sections = 0
-    for packet in packets:
-        if packet["pid"] not in pat_pids:
-            continue
-        section = _psi_section(packet, 0x02)
-        if section is not None:
-            parsed = _parse_pmt(section)
-            if parsed:
-                pmts.append(parsed)
-                pmt_sections += 1
 
-    if not pat_sections or not pat_pids:
-        pid0_packets = [
-            packet for packet in packets if packet["pid"] == 0
-        ]
-        pusi_packets = [
-            packet for packet in packets if packet["pusi"]
-        ]
+    for _pid, section in psi_sections:
+        table_id = section[0]
+        if section[1] & 0x80:
+            if _mpeg2_crc32(section) == 0:
+                psi_crc_counts[table_id] += 1
+                if table_id == 0x00:
+                    pat_sections += 1
+                    pat_pids.update(_parse_pat(section))
+                elif table_id == 0x02:
+                    parsed = _parse_pmt(section)
+                    if parsed:
+                        pmts.append(parsed)
+                        pmt_sections += 1
+            else:
+                psi_bad_crc += 1
+
+    if pat_sections and pat_pids and (not pmt_sections or not pmts):
+        raise AssertionError("PAT found but no CRC-valid PMT found in decrypted stream")
+    if not pes_stream_ids and not psi_crc_counts:
+        pid0_packets = [packet for packet in packets if packet["pid"] == 0]
+        pusi_packets = [packet for packet in packets if packet["pusi"]]
         pusi_samples = [
             (packet["pid"], packet["payload"][:16].hex())
             for packet in pusi_packets[:20]
         ]
-        pid0_samples = []
-        for packet in pid0_packets[:8]:
-            payload = packet["payload"]
-            if packet["pusi"] and payload:
-                pointer = payload[0]
-                start = 1 + pointer
-                if start + 3 <= len(payload):
-                    section_head = payload[start:start + 12]
-                    pid0_samples.append(section_head.hex())
-            else:
-                pid0_samples.append(payload[:12].hex())
-        if not pes_stream_ids:
-            raise AssertionError(
-                "no CRC-valid PAT/PMT or valid PES headers found in decrypted stream: "
-                f"valid={len(packets)}, invalid={invalid_records}, "
-                f"pid0={len(pid0_packets)}, pid0_samples={pid0_samples}, "
-                f"pusi={len(pusi_packets)}, pusi_samples={pusi_samples}, "
-                f"pes={dict(pes_stream_ids)}, top_pids={pid_counts.most_common(8)}"
-            )
-    if pat_sections and pat_pids and (not pmt_sections or not pmts):
-        raise AssertionError("PAT found but no CRC-valid PMT found in decrypted stream")
+        raise AssertionError(
+            "no CRC-valid PSI/private sections or valid PES headers found "
+            "in decrypted stream: "
+            f"valid={len(packets)}, invalid={invalid_records}, "
+            f"pid0={len(pid0_packets)}, pusi={len(pusi_packets)}, "
+            f"pusi_samples={pusi_samples}, pes={dict(pes_stream_ids)}, "
+            f"psi_crc={dict(psi_crc_counts)}, psi_bad_crc={psi_bad_crc}, "
+            f"top_pids={pid_counts.most_common(8)}"
+        )
     if tei_count:
         raise AssertionError(f"decrypted TS contains {tei_count} transport-error packets")
     if scrambled_count:
@@ -545,6 +601,9 @@ def validate_decrypted_capture(raw):
         "pids": len(pid_counts),
         "pat_sections": pat_sections,
         "pmt_sections": pmt_sections,
+        "psi_sections": len(psi_sections),
+        "psi_crc_counts": dict(psi_crc_counts),
+        "psi_bad_crc": psi_bad_crc,
         "pes_stream_ids": dict(pes_stream_ids),
         "programs": sorted({pmt["program_number"] for pmt in pmts}),
         "elementary_pids": sorted({
