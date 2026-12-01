@@ -1099,9 +1099,13 @@ a fresh CSPRNG-backed PC/session key.
 - `ub320i_dvb_core_register_managed_random()` adds the shared first/last-feed
 owner and a CSPRNG-backed session, with device stream callbacks supplied by
 the caller.
+- `ub320i_dvb_core_register_managed_random_from_key()` obtains the AP key from
+a retained `logon` key reference, copies it only for synchronous session
+derivation, and wipes the temporary key buffer on every return path.
 
 All forms require the validated 58-byte device configuration and explicit AP
-key selection. None silently selects the candidate default AP key. The
+key selection (the final form receives a retained logon-key reference). None
+silently selects the candidate default AP key. The
 software feed owner and 32-entry PID aggregation helper do not write the
 hardware PID table; unused-slot, wildcard and empty-table semantics remain
 unconfirmed. No production stream callbacks are wired, and none of these
