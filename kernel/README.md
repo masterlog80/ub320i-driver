@@ -1129,3 +1129,20 @@ Reference material:
   https://github.com/Till0196/coax/tree/v0.1.5/internal/coaxd/usb/board/px3
 - Package documentation:
   https://pkg.go.dev/github.com/Till0196/coax/internal/coaxd/usb/bridge/asv5211
+
+
+A second historical comparison is the
+[dvb-usb-mtvhd Linux driver](https://github.com/dtebbs/dvb-usb-mtvhd), which
+also contains an ASV5211 cold-loader implementation. Its Windows-loader
+variant uses the same four non-contiguous upload ranges (0x0000/0x0C00,
+0x2000/0x0400, 0x2800/0x1000, 0x3800/0x0800), independently corroborating
+the segment layout. However, that driver's accepted firmware indices are
+0x4D66 and 0x5121, not the UB320-i capture's 0x55DC. It targets SKNET
+MonsterTV devices with different tuner/demodulator and encryption hardware.
+This is further evidence that the transfer layout is shared across ASV5211
+bootloaders while the image and jump index remain build/device-specific; it
+does not justify changing the UB320-i firmware or its captured index.
+
+Reference:
+- https://github.com/dtebbs/dvb-usb-mtvhd/blob/master/asv5211.c
+- https://github.com/dtebbs/dvb-usb-mtvhd/blob/master/mtvhd-v1.c
