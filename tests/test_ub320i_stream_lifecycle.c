@@ -152,7 +152,7 @@ static void test_parameter_failure_has_no_reader_side_effect(void)
 
 static void test_filter_prepare_failure_has_no_reader_side_effect(void)
 {
-	static const int expected[] = { MOCK_FILTER_PREPARE, MOCK_PARAMETERS };
+	static const int expected[] = { MOCK_FILTER_PREPARE };
 	struct lifecycle_mock mock = {
 		.fail_event = MOCK_FILTER_PREPARE,
 		.fail_remaining = 1,
