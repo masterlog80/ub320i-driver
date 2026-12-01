@@ -336,6 +336,55 @@ ub320i_dvb_core_register_random(
  * state-changing requests. The caller provides the confirmed AP key, validated
  * read-only device configuration, and device stream callbacks.
  */
+/*
+ * Register managed DVB nodes from an already prepared software session.
+ * Session ownership transfers to the stream runtime and the caller's session
+ * is wiped. Registration creates software nodes only; feed callbacks are not
+ * invoked and no USB state-changing request or URB submission occurs here.
+ */
+static inline int
+ub320i_dvb_core_register_managed_from_session(
+                         struct ub320i_dvb_core *core,
+                         struct usb_interface *intf,
+                         struct device *parent,
+                         struct ub320i_crypto_session *session,
+                         const struct ub320i_transport_io *transport,
+                         const struct ub320i_dvb_feed_owner_ops *feed_ops,
+                         void *feed_context)
+{
+        int ret;
+
+        if (!core || !intf || !parent || !session || !session->initialized ||
+            !transport || !transport->control_in || !transport->delay_ms ||
+            !feed_ops || !feed_ops->start_stream || !feed_ops->stop_stream)
+                return -EINVAL;
+
+        memset(core, 0, sizeof(*core));
+        mutex_init(&core->control_lock);
+        ret = ub320i_dvb_feed_owner_init(&core->feed_owner, feed_ops,
+                                         feed_context);
+        if (ret)
+                goto err;
+        core->managed_feed_owner = true;
+        ret = ub320i_stream_runtime_init_from_session(
+                        &core->stream, intf, session,
+                        ub320i_dvb_core_consume_ts, core);
+        if (ret)
+                goto err;
+        core->stream_initialized = true;
+        return ub320i_dvb_core_register_nodes(core, parent, transport);
+err:
+        (void)ub320i_dvb_core_cleanup(core);
+        mutex_destroy(&core->control_lock);
+        memzero_explicit(core, sizeof(*core));
+        return ret;
+}
+
+/*
+ * Register managed DVB nodes with a fresh kernel-generated session. The
+ * caller provides the confirmed AP key, validated read-only device
+ * configuration, and device stream callbacks.
+ */
 static inline int
 ub320i_dvb_core_register_managed_random(
                          struct ub320i_dvb_core *core,
@@ -349,29 +398,20 @@ ub320i_dvb_core_register_managed_random(
                          const struct ub320i_dvb_feed_owner_ops *feed_ops,
                          void *feed_context)
 {
+        struct ub320i_crypto_session session = { 0 };
         int ret;
-        if (!core || !intf || !parent || !ap_key || !device_config ||
-            !transport || !transport->control_in || !transport->delay_ms ||
-            !feed_ops || !feed_ops->start_stream || !feed_ops->stop_stream)
+
+        if (!ap_key || !device_config)
                 return -EINVAL;
-        memset(core, 0, sizeof(*core));
-        mutex_init(&core->control_lock);
-        ret = ub320i_dvb_feed_owner_init(&core->feed_owner, feed_ops,
-                                         feed_context);
-        if (ret)
-                goto err;
-        core->managed_feed_owner = true;
-        ret = ub320i_stream_runtime_init_random(
-                        &core->stream, intf, ap_key, device_config,
-                        ub320i_dvb_core_consume_ts, core);
-        if (ret)
-                goto err;
-        core->stream_initialized = true;
-        return ub320i_dvb_core_register_nodes(core, parent, transport);
-err:
-        (void)ub320i_dvb_core_cleanup(core);
-        mutex_destroy(&core->control_lock);
-        memzero_explicit(core, sizeof(*core));
+
+        ret = ub320i_crypto_session_derive_random_from_config(
+                        &session, ap_key, device_config);
+        if (!ret)
+                ret = ub320i_dvb_core_register_managed_from_session(
+                        core, intf, parent, &session, transport, feed_ops,
+                        feed_context);
+
+        ub320i_crypto_session_destroy(&session);
         return ret;
 }
 
