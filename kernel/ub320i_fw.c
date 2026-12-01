@@ -210,7 +210,11 @@ struct ub320i_fw_context {
 	bool run_readonly_config_probe;
 	bool run_readonly_capability_probe;
 	bool run_startup;
-	struct mutex ap_key_lock;
+	struct mutex state_lock;
+	int firmware_status;
+	unsigned int firmware_attempts;
+	bool firmware_status_attr_created;
+	bool firmware_retry_attr_created;
 	struct key *ap_key_ref;
 	bool ap_key_attr_created;
 	bool state_attr_created;
@@ -220,6 +224,75 @@ struct ub320i_fw_context {
 	bool session_valid;
 	struct ub320i_crypto_session session;
 };
+
+static ssize_t firmware_status_show(struct device *dev,
+					 struct device_attribute *attr,
+					 char *buf)
+{
+	struct usb_interface *intf = to_usb_interface(dev);
+	struct ub320i_fw_context *context = usb_get_intfdata(intf);
+	int status;
+	unsigned int attempts;
+
+	(void)attr;
+	if (!context)
+		return -ENODEV;
+
+	mutex_lock(&context->state_lock);
+	status = context->firmware_status;
+	attempts = context->firmware_attempts;
+	mutex_unlock(&context->state_lock);
+
+	if (status == -EINPROGRESS)
+		return sysfs_emit(buf, "state=uploading attempts=%u\n",
+				  attempts);
+	if (!status)
+		return sysfs_emit(buf, "state=uploaded attempts=%u\n",
+				  attempts);
+	return sysfs_emit(buf, "state=failed error=%d attempts=%u\n",
+			  status, attempts);
+}
+static DEVICE_ATTR_RO(firmware_status);
+
+static ssize_t firmware_retry_store(struct device *dev,
+				    struct device_attribute *attr,
+				    const char *buf, size_t count)
+{
+	struct usb_interface *intf = to_usb_interface(dev);
+	struct ub320i_fw_context *context = usb_get_intfdata(intf);
+	int previous_status;
+	int ret = 0;
+
+	(void)attr;
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	if (!context)
+		return -ENODEV;
+	if (!sysfs_streq(buf, "retry"))
+		return -EINVAL;
+
+	mutex_lock(&context->state_lock);
+	previous_status = context->firmware_status;
+	if (previous_status == -EINPROGRESS)
+		ret = -EBUSY;
+	else if (!previous_status)
+		ret = -EALREADY;
+	else
+		context->firmware_status = -EINPROGRESS;
+	mutex_unlock(&context->state_lock);
+	if (ret)
+		return ret;
+
+	if (!queue_work(context->workqueue, &context->firmware_work)) {
+		mutex_lock(&context->state_lock);
+		if (context->firmware_status == -EINPROGRESS)
+			context->firmware_status = previous_status;
+		mutex_unlock(&context->state_lock);
+		return -EBUSY;
+	}
+	return count;
+}
+static DEVICE_ATTR_WO(firmware_retry);
 
 /*
  * Load a pre-provisioned logon key from the writing process's keyrings.
@@ -243,12 +316,12 @@ static ssize_t ap_key_store(struct device *dev,
 		return -ENODEV;
 
 	if (sysfs_streq(buf, "clear")) {
-		mutex_lock(&context->ap_key_lock);
+		mutex_lock(&context->state_lock);
 		key = context->ap_key_ref;
 		context->ap_key_ref = NULL;
 		ub320i_crypto_session_destroy(&context->session);
 		context->session_valid = false;
-		mutex_unlock(&context->ap_key_lock);
+		mutex_unlock(&context->state_lock);
 		if (key)
 			key_put(key);
 		return count;
@@ -260,14 +333,14 @@ static ssize_t ap_key_store(struct device *dev,
 	if (IS_ERR(key))
 		return PTR_ERR(key);
 
-	mutex_lock(&context->ap_key_lock);
+	mutex_lock(&context->state_lock);
 	if (context->ap_key_ref) {
 		ret = -EALREADY;
 	} else {
 		context->ap_key_ref = key;
 		key = NULL;
 	}
-	mutex_unlock(&context->ap_key_lock);
+	mutex_unlock(&context->state_lock);
 
 	if (key)
 		key_put(key);
@@ -291,12 +364,12 @@ static ssize_t state_show(struct device *dev,
 	if (!context)
 		return -ENODEV;
 
-	mutex_lock(&context->ap_key_lock);
+	mutex_lock(&context->state_lock);
 	have_key = context->ap_key_ref != NULL;
 	have_config = context->device_config_valid;
 	have_session = context->session_valid;
 	device_type = context->device_type;
-	mutex_unlock(&context->ap_key_lock);
+	mutex_unlock(&context->state_lock);
 
 	return sysfs_emit(buf,
 			  "device_type=0x%02x\nconfig=%s\nap_key=%s\nsession=%s\n",
@@ -328,16 +401,16 @@ static ssize_t session_store(struct device *dev,
 		return -ENODEV;
 
 	if (sysfs_streq(buf, "clear")) {
-		mutex_lock(&context->ap_key_lock);
+		mutex_lock(&context->state_lock);
 		ub320i_crypto_session_destroy(&context->session);
 		context->session_valid = false;
-		mutex_unlock(&context->ap_key_lock);
+		mutex_unlock(&context->state_lock);
 		return count;
 	}
 	if (!sysfs_streq(buf, "prepare"))
 		return -EINVAL;
 
-	mutex_lock(&context->ap_key_lock);
+	mutex_lock(&context->state_lock);
 	ub320i_crypto_session_destroy(&context->session);
 	context->session_valid = false;
 	if (!context->device_config_valid) {
@@ -359,7 +432,7 @@ static ssize_t session_store(struct device *dev,
 		context->session_valid = true;
 	}
 out_unlock:
-	mutex_unlock(&context->ap_key_lock);
+	mutex_unlock(&context->state_lock);
 	memzero_explicit(ap_key, sizeof(ap_key));
 	ub320i_crypto_session_destroy(&candidate);
 	if (ret)
@@ -447,12 +520,16 @@ static void ub320i_firmware_work(struct work_struct *work)
 	const struct firmware *fw;
 	int ret;
 
+	mutex_lock(&context->state_lock);
+	context->firmware_attempts++;
+	mutex_unlock(&context->state_lock);
+
 	ret = request_firmware(&fw, UB320I_FIRMWARE_NAME, &context->intf->dev);
 	if (ret) {
 		dev_err(&context->intf->dev,
 			"request_firmware(%s) failed in firmware worker: %d\n",
 			UB320I_FIRMWARE_NAME, ret);
-		return;
+		goto out_status;
 	}
 
 	ret = ub320i_upload_firmware(context->udev, fw);
@@ -460,6 +537,11 @@ static void ub320i_firmware_work(struct work_struct *work)
 	if (ret)
 		dev_err(&context->intf->dev,
 			"asynchronous firmware upload failed: %d\n", ret);
+
+out_status:
+	mutex_lock(&context->state_lock);
+	context->firmware_status = ret;
+	mutex_unlock(&context->state_lock);
 }
 
 /*
@@ -486,9 +568,9 @@ static void ub320i_warm_work(struct work_struct *work)
 				  &device_type);
 	if (ret)
 		return;
-	mutex_lock(&context->ap_key_lock);
+	mutex_lock(&context->state_lock);
 	context->device_type = device_type;
-	mutex_unlock(&context->ap_key_lock);
+	mutex_unlock(&context->state_lock);
 
 	if (context->run_readonly_config_probe) {
 		u8 config[UB320I_CRYPTO_DEVICE_CONFIG_SIZE] = { 0 };
@@ -496,12 +578,12 @@ static void ub320i_warm_work(struct work_struct *work)
 		ret = ub320i_read_device_config(context->intf, context->udev,
 					       config);
 		if (!ret) {
-			mutex_lock(&context->ap_key_lock);
+			mutex_lock(&context->state_lock);
 			memcpy(context->device_config, config, sizeof(config));
 			context->device_config_valid = true;
 			ub320i_crypto_session_destroy(&context->session);
 			context->session_valid = false;
-			mutex_unlock(&context->ap_key_lock);
+			mutex_unlock(&context->state_lock);
 		}
 		memzero_explicit(config, sizeof(config));
 	}
@@ -723,7 +805,7 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 				return -ENOMEM;
 
 			context->intf = intf;
-			mutex_init(&context->ap_key_lock);
+			mutex_init(&context->state_lock);
 			context->udev = usb_get_dev(udev);
 			context->run_readonly_config_probe =
 				ub320i_enable_readonly_config_probe;
@@ -796,8 +878,9 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 			return -ENOMEM;
 
 		context->intf = intf;
-		mutex_init(&context->ap_key_lock);
+		mutex_init(&context->state_lock);
 		context->udev = usb_get_dev(udev);
+		context->firmware_status = -EINPROGRESS;
 		context->workqueue = alloc_workqueue("ub320i_io",
 						     WQ_UNBOUND | WQ_MEM_RECLAIM,
 						     1);
@@ -814,6 +897,27 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 			usb_put_dev(context->udev);
 			return -EBUSY;
 		}
+
+		ret = device_create_file(&intf->dev, &dev_attr_firmware_status);
+		if (ret) {
+			cancel_work_sync(&context->firmware_work);
+			usb_set_intfdata(intf, NULL);
+			destroy_workqueue(context->workqueue);
+			usb_put_dev(context->udev);
+			return ret;
+		}
+		context->firmware_status_attr_created = true;
+		ret = device_create_file(&intf->dev, &dev_attr_firmware_retry);
+		if (ret) {
+			device_remove_file(&intf->dev, &dev_attr_firmware_status);
+			context->firmware_status_attr_created = false;
+			cancel_work_sync(&context->firmware_work);
+			usb_set_intfdata(intf, NULL);
+			destroy_workqueue(context->workqueue);
+			usb_put_dev(context->udev);
+			return ret;
+		}
+		context->firmware_retry_attr_created = true;
 	}
 	return 0;
 }
@@ -836,6 +940,14 @@ static void ub320i_fw_disconnect(struct usb_interface *intf)
 {
 	struct ub320i_fw_context *context = usb_get_intfdata(intf);
 
+	if (context && context->firmware_retry_attr_created) {
+		device_remove_file(&intf->dev, &dev_attr_firmware_retry);
+		context->firmware_retry_attr_created = false;
+	}
+	if (context && context->firmware_status_attr_created) {
+		device_remove_file(&intf->dev, &dev_attr_firmware_status);
+		context->firmware_status_attr_created = false;
+	}
 	if (context && context->session_attr_created) {
 		device_remove_file(&intf->dev, &dev_attr_session);
 		context->session_attr_created = false;
@@ -861,10 +973,10 @@ static void ub320i_fw_disconnect(struct usb_interface *intf)
 		cancel_work_sync(&context->warm_work);
 		destroy_workqueue(context->workqueue);
 
-		mutex_lock(&context->ap_key_lock);
+		mutex_lock(&context->state_lock);
 		key = context->ap_key_ref;
 		context->ap_key_ref = NULL;
-		mutex_unlock(&context->ap_key_lock);
+		mutex_unlock(&context->state_lock);
 		if (key)
 			key_put(key);
 		memzero_explicit(context->device_config,
