@@ -554,6 +554,27 @@ ub320i_dvb_core_unregister(struct ub320i_dvb_core *core)
         return 0;
 }
 
+
+/*
+ * USB-disconnect teardown. Quiesce the host reader and mark the device-side
+ * channel gone before DVB-core releases feeds; their stop callbacks then
+ * become no-ops instead of issuing control transfers to a vanished device.
+ */
+static inline int
+ub320i_dvb_core_unregister_disconnected(struct ub320i_dvb_core *core)
+{
+        int ret;
+
+        if (!core || !core->initialized)
+                return -EINVAL;
+        if (core->stream_device_initialized) {
+                ret = ub320i_stream_device_disconnect(&core->stream_device);
+                if (ret)
+                        return ret;
+        }
+        return ub320i_dvb_core_unregister(core);
+}
+
 #endif /* __KERNEL__ */
 
 #endif /* UB320I_DVB_CORE_H */
