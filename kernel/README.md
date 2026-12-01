@@ -58,6 +58,31 @@ It should read `N` by default. Keep the parameter disabled; do not enable
 startup until the outstanding GPIO/tuner and stream behavior has been
 validated on hardware.
 
+## Hardware validation record
+
+On 2026-12-01, the latest source revision was built with `W=1`, installed
+on Ubuntu 24.04.5 LTS x86_64 running kernel `6.8.0-151-generic`, and tested
+with the physical tuner. The freshly built and installed module reported the
+same `srcversion` (`34C23163BD826459D987FAE`). With
+`enable_startup=N`, a physical disconnect/reconnect produced this sequence:
+
+1. Cold bootloader enumerated as `1738:5211`.
+2. The driver completed four firmware transfers totaling 10,240 bytes.
+3. The cold USB interface disconnected.
+4. The device re-enumerated as `1b80:b320` on the same USB bus.
+5. The warm probe read register `0x02` and reported status `01`, ID
+   `11 52` (ASV5211 type `0x11`).
+6. The passive observer independently reported PASS for the cold-to-warm
+   transition.
+
+The installed firmware was 16,384 bytes with SHA-256
+`46d0b61554f436516445a8afbc7114de434cc7d13a8bc964cb870d68c090967`.
+The test validates firmware loading, USB re-enumeration and read-only chip
+identification on this host/kernel combination. It does **not** validate
+GPIO startup, tuner/demodulator initialization, channel lock, bulk streaming,
+decryption, MPEG-TS validity or TV reception. The `enable_startup` parameter
+was kept disabled throughout.
+
 ## Protocol request builders and host tests
 
 The shared pure builder in `ub320i_protocol.h` describes vendor-IN setup
