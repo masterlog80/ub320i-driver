@@ -2,7 +2,7 @@
 
 > **Status: native Linux USB bring-up verified; full DVB receiver still in development.** The out-of-tree kernel module uploads the verified firmware and performs a captured read-only chip-ID probe on the warm device. The exact KWorld startup, tuner, type-0x11 session-parameter, filter, channel and ordered USB-reader operations now have explicit mock-tested helpers and a dormant runtime/DVB composition. They are not activated by probe. GPIO pin roles/polarity, tuner/demodulator behavior, all-PID output and live decrypted TS reception remain unvalidated. The earlier Python tuner and DVB-USB prototype used an incorrect operational register protocol and remain archived as disabled historical references.
 
-The implementation strategy is **kernel-driver-first**, using the recovered vendor protocol as evidence, a custom ordered USB stream path, and the public Linux DVB-core APIs for eventual frontend/demux registration. The current kernel module handles the cold bootloader firmware upload and, after warm re-enumeration, one captured read-only chip-identification request. It does not issue unverified operational commands.
+The implementation strategy is **kernel-driver-first**, using the recovered vendor protocol as evidence, a custom ordered USB stream path, and the public Linux DVB-core APIs for eventual frontend/demux registration. The current kernel module schedules cold-bootloader firmware loading and upload on a separate system workqueue, allowing the USB probe callback to return promptly; after warm re-enumeration it performs one captured read-only chip-identification request. Disconnect synchronously drains the firmware worker before releasing its USB-device reference. It does not issue unverified operational commands.
 
 ## Hardware identity
 
