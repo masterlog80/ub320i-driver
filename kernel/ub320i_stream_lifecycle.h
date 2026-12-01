@@ -5,14 +5,14 @@
 /*
  * Mockable coordinator for the captured UB320-i stream activation order.
  *
- * The owner supplies operations for session-parameter initialization,
- * channel-zero filter preparation, reader start, channel start, filter-run
+ * The owner supplies operations for channel-zero filter preparation,
+ * session-parameter initialization, reader start, channel start, filter-run
  * enable, channel stop and reader stop.
  * This header performs no USB I/O and is not called from probe/startup.
  * The caller must complete GPIO/secondary startup, tuner/demodulator
  * initialization before invoking start(); PID-table programming remains
- * unresolved and is not represented. This coordinator models the captured
- * 0x13 -> channel-zero filter-preparation -> reader/channel/run-bit sequence,
+ * unresolved and is not represented. This coordinator models the capture's
+ * channel-zero filter preparation -> 0x13 -> reader/channel/run-bit sequence,
  * but not those other prerequisites or unexplained shutdown 0x13=0x00FF.
  *
  * The reader-start callback must be all-or-nothing: on error it must leave no
@@ -90,8 +90,8 @@ ub320i_stream_lifecycle_stop(struct ub320i_stream_lifecycle *lifecycle);
 
 /*
  * Start in the captured order:
- *   session-derived 0x13 parameters -> channel-zero filter preparation
- *   (0x09, 0x40 TS-input RMW, 0x41/0x43, opaque 0x0A) -> host reader ->
+ *   channel-zero filter preparation (0x09, 0x40 TS-input RMW, 0x41/0x43,
+ *   opaque 0x0A) -> session-derived 0x13 parameters -> host reader ->
  *   request 0x06 -> filter register 0x40 run bit.
  *
  * On a post-reader failure, unwind acquired resources and any device
@@ -120,11 +120,17 @@ ub320i_stream_lifecycle_start(struct ub320i_stream_lifecycle *lifecycle)
 	lifecycle->last_start_error = 0;
 	lifecycle->last_cleanup_error = 0;
 
-	ret = lifecycle->ops->initialize_parameters(lifecycle->context);
+	/*
+	 * The USB capture places filter reset/input setup, the 0x41/0x43
+	 * writes and opaque 0x0A query before the 20 session-derived 0x13
+	 * writes. Keep this ordering explicit; the separate 0x12 call's
+	 * exact position remains unresolved and is not guessed here.
+	 */
+	ret = lifecycle->ops->prepare_filter(lifecycle->context);
 	if (ret)
 		goto start_failed;
 
-	ret = lifecycle->ops->prepare_filter(lifecycle->context);
+	ret = lifecycle->ops->initialize_parameters(lifecycle->context);
 	if (ret)
 		goto start_failed;
 
