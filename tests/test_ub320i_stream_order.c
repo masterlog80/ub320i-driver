@@ -192,6 +192,111 @@ static void test_all_eight_slot_completion_permutations(void)
         assert(exhaustive_permutations == 40320u);
 }
 
+
+/*
+ * Explore every placement of the drain worker between the eight completion
+ * events. A set bit runs the worker to exhaustion after that completion;
+ * an unset bit lets more completions accumulate. The final drain is always
+ * run. Across all 8! completion orders and 2^7 worker-placement masks this
+ * checks 5,160,960 schedules, including both sides of the worker/completion
+ * lost-wakeup boundary protected by the caller's state lock.
+ */
+static unsigned int interleaved_schedules;
+
+static void drain_ready_sequences(
+        struct ub320i_stream_order *order,
+        struct ub320i_stream_order_slot slots[EXHAUSTIVE_SLOT_COUNT],
+        unsigned int *next_expected)
+{
+        unsigned int index;
+        size_t length;
+
+        while (ub320i_stream_order_take_next(
+                       order, slots, EXHAUSTIVE_SLOT_COUNT,
+                       &index, &length)) {
+                assert(index == *next_expected);
+                assert(length == (size_t)(index + 1u) * 188u);
+                ub320i_stream_order_consumed(order);
+                (*next_expected)++;
+        }
+}
+
+static void check_interleaved_schedule(
+        const unsigned int completion_order[EXHAUSTIVE_SLOT_COUNT],
+        unsigned int worker_mask)
+{
+        struct ub320i_stream_order order;
+        struct ub320i_stream_order_slot slots[EXHAUSTIVE_SLOT_COUNT] = { 0 };
+        unsigned int next_expected = 0;
+        unsigned int i;
+
+        ub320i_stream_order_init(&order);
+        for (i = 0; i < EXHAUSTIVE_SLOT_COUNT; i++)
+                ub320i_stream_order_assign(&order, &slots[i]);
+
+        for (i = 0; i < EXHAUSTIVE_SLOT_COUNT; i++) {
+                unsigned int slot = completion_order[i];
+                int ret;
+
+                ret = ub320i_stream_order_complete(
+                        &order, &slots[slot], (size_t)(slot + 1u) * 188u);
+                assert(ret >= 0);
+
+                /* The worker may start between this completion and the next. */
+                if (i + 1u < EXHAUSTIVE_SLOT_COUNT &&
+                    (worker_mask & (1u << i)))
+                        drain_ready_sequences(&order, slots, &next_expected);
+        }
+
+        drain_ready_sequences(&order, slots, &next_expected);
+        assert(next_expected == EXHAUSTIVE_SLOT_COUNT);
+        assert(order.next_consume == EXHAUSTIVE_SLOT_COUNT);
+        assert(!order.drain_scheduled);
+        interleaved_schedules++;
+}
+
+static void enumerate_interleaved_schedules(
+        const unsigned int completion_order[EXHAUSTIVE_SLOT_COUNT])
+{
+        unsigned int mask;
+
+        for (mask = 0; mask < (1u << (EXHAUSTIVE_SLOT_COUNT - 1u)); mask++)
+                check_interleaved_schedule(completion_order, mask);
+}
+
+static void enumerate_interleaved_completion_permutations(
+        unsigned int depth,
+        unsigned int order[EXHAUSTIVE_SLOT_COUNT],
+        bool used[EXHAUSTIVE_SLOT_COUNT])
+{
+        unsigned int i;
+
+        if (depth == EXHAUSTIVE_SLOT_COUNT) {
+                enumerate_interleaved_schedules(order);
+                return;
+        }
+
+        for (i = 0; i < EXHAUSTIVE_SLOT_COUNT; i++) {
+                if (used[i])
+                        continue;
+                used[i] = true;
+                order[depth] = i;
+                enumerate_interleaved_completion_permutations(
+                        depth + 1u, order, used);
+                used[i] = false;
+        }
+}
+
+static void test_all_completion_and_worker_interleavings(void)
+{
+        unsigned int order[EXHAUSTIVE_SLOT_COUNT] = { 0 };
+        bool used[EXHAUSTIVE_SLOT_COUNT] = { false };
+
+        interleaved_schedules = 0;
+        enumerate_interleaved_completion_permutations(0, order, used);
+        assert(interleaved_schedules == 5160960u);
+}
+
 int main(void)
 {
         test_out_of_order_completions_are_drained_in_submit_order();
@@ -199,6 +304,7 @@ int main(void)
         test_duplicate_completion_is_rejected();
         test_slot_reuse_gets_a_new_sequence();
         test_all_eight_slot_completion_permutations();
-        puts("UB320-i stream completion ordering tests: PASS (40320 permutations)");
+        test_all_completion_and_worker_interleavings();
+        puts("UB320-i stream completion ordering tests: PASS (40320 permutations, 5160960 worker schedules)");
         return 0;
 }
