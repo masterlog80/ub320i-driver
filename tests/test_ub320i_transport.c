@@ -26,6 +26,8 @@ struct mock_transport {
 	unsigned int config_short_response;
 	unsigned int parameter_fail_at;
 	unsigned int parameter_short_at;
+	/* When nonzero, every control_in() call returns this (negative) errno. */
+	int return_error;
 };
 
 static int mock_control_in(void *context,
@@ -43,6 +45,9 @@ static int mock_control_in(void *context,
 	assert(mock->request_count < MOCK_MAX_REQUESTS);
 
 	mock->requests[mock->request_count++] = *request;
+
+	if (mock->return_error)
+		return mock->return_error;
 
 	if (request->request == UB320I_REQ_DEVICE_CONFIG_READ) {
 		if (mock->config_response_override)
@@ -593,6 +598,101 @@ static void test_gated_write_stops_when_gate_open_fails(void)
         }
 }
 
+/*
+ * A removed device (-ENODEV/-ESHUTDOWN) cannot recover, so retry loops must
+ * give up on the first attempt without sleeping. Any other errno keeps the
+ * full retry budget.
+ */
+static void test_device_gone_stops_retries_for_error(int err)
+{
+	const ub320i_transport_u8 data[] = { 0x01 };
+	ub320i_transport_u8 value = 0xa5;
+	struct ub320i_startup_report report;
+
+	{
+		struct mock_transport mock = { .return_error = err };
+		struct ub320i_transport_io io = mock_io(&mock);
+
+		assert(ub320i_transport_i2c_write(&io, UB320I_REQ_I2C_WRITE,
+						  0xee, 0x05, data, 1) == err);
+		assert(mock.request_count == 1);
+		assert(mock.delay_count == 0);
+	}
+	{
+		struct mock_transport mock = { .return_error = err };
+		struct ub320i_transport_io io = mock_io(&mock);
+
+		assert(ub320i_transport_i2c_read_retry(&io, 0xee, 0x32, 0,
+						       &value, 1) == err);
+		assert(value == 0xa5);
+		assert(mock.request_count == 1);
+		assert(mock.delay_count == 0);
+	}
+	{
+		struct mock_transport mock = { .return_error = err };
+		struct ub320i_transport_io io = mock_io(&mock);
+
+		assert(ub320i_transport_parameter_write(&io, 0x391e) == err);
+		assert(mock.request_count == 1);
+		assert(mock.delay_count == 0);
+	}
+	{
+		struct mock_transport mock = { .return_error = err };
+		struct ub320i_transport_io io = mock_io(&mock);
+
+		/* Device removal is not a "capability absent" result. */
+		assert(ub320i_transport_capability_probe(&io, &report) == err);
+		assert(report.capability_supported == 0);
+		assert(report.capability_attempts == 1);
+		assert(mock.request_count == 1);
+		assert(mock.delay_count == 0);
+	}
+}
+
+static void test_device_gone_stops_retries(void)
+{
+	test_device_gone_stops_retries_for_error(-ENODEV);
+	test_device_gone_stops_retries_for_error(-ESHUTDOWN);
+}
+
+static void test_other_errors_keep_full_retry_budget(void)
+{
+	const ub320i_transport_u8 data[] = { 0x01 };
+	ub320i_transport_u8 value = 0;
+	struct ub320i_startup_report report;
+	const int errors[] = { -EIO, -ETIMEDOUT, -EPIPE };
+	unsigned int i;
+
+	for (i = 0; i < sizeof(errors) / sizeof(errors[0]); i++) {
+		struct mock_transport mock = { .return_error = errors[i] };
+		struct ub320i_transport_io io = mock_io(&mock);
+
+		assert(ub320i_transport_i2c_write(&io, UB320I_REQ_I2C_WRITE,
+						  0xee, 0x05, data, 1) == errors[i]);
+		assert(mock.request_count == UB320I_RETRY_MAX_ATTEMPTS);
+		assert(mock.delay_count == UB320I_RETRY_MAX_ATTEMPTS - 1);
+
+		memset(&mock, 0, sizeof(mock));
+		mock.return_error = errors[i];
+		assert(ub320i_transport_i2c_read_retry(&io, 0xee, 0x32, 0,
+						       &value, 1) == errors[i]);
+		assert(mock.request_count == UB320I_RETRY_MAX_ATTEMPTS);
+
+		memset(&mock, 0, sizeof(mock));
+		mock.return_error = errors[i];
+		assert(ub320i_transport_parameter_write(&io, 0x391e) == errors[i]);
+		assert(mock.request_count == UB320I_RETRY_MAX_ATTEMPTS);
+
+		/* Non-fatal transport errors still mean "capability absent". */
+		memset(&mock, 0, sizeof(mock));
+		mock.return_error = errors[i];
+		assert(ub320i_transport_capability_probe(&io, &report) == 0);
+		assert(report.capability_supported == 0);
+		assert(report.capability_attempts == UB320I_RETRY_MAX_ATTEMPTS);
+		assert(report.capability_last_error == errors[i]);
+	}
+}
+
 int main(void)
 {
 	test_callback_predicate_channel_zero_read();
@@ -613,6 +713,8 @@ int main(void)
 	test_gate_close_is_attempted_after_target_failure();
 	test_gate_close_failure_is_reported_after_successful_target_write();
 	test_gated_write_stops_when_gate_open_fails();
+	test_device_gone_stops_retries();
+	test_other_errors_keep_full_retry_budget();
 
 	printf("UB320-i transport tests: PASS\n");
 	return 0;
