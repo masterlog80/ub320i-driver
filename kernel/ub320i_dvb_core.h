@@ -567,6 +567,8 @@ ub320i_dvb_core_unregister_disconnected(struct ub320i_dvb_core *core)
 
         if (!core || !core->initialized)
                 return -EINVAL;
+        /* Stop frontend polling before the USB transport disappears. */
+        ub320i_dvb_frontend_mark_disconnected(&core->frontend);
         if (core->stream_device_initialized) {
                 ret = ub320i_stream_device_disconnect(&core->stream_device);
                 if (ret)
