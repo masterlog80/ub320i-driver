@@ -65,6 +65,17 @@ MODULE_PARM_DESC(enable_startup,
 		 "Enable captured UB320-i GPIO/I2C startup sequence on the warm device (default: false)");
 
 /*
+ * Optional read-only EEPROM identity check. This uses only the captured 0x0C
+ * vendor-IN request and validates the status, magic, VID and PID before
+ * reporting success. The EEPROM payload and derived device-information bytes
+ * are never logged. Disabled by default so ordinary binding remains minimal.
+ */
+static bool ub320i_enable_readonly_config_probe;
+module_param_named(readonly_config_probe, ub320i_enable_readonly_config_probe, bool, 0444);
+MODULE_PARM_DESC(readonly_config_probe,
+		 "Read and validate the warm-device EEPROM identity using read-only request 0x0C (default: false)");
+
+/*
  * Operational transport adapter.
  *
  * These functions are used only after the explicit enable_startup parameter
@@ -295,6 +306,35 @@ out:
 	return ret;
 }
 
+static int ub320i_read_device_config(struct usb_interface *intf,
+				     struct usb_device *udev)
+{
+	const struct ub320i_transport_io io = {
+		.context = udev,
+		.control_in = ub320i_usb_control_in,
+		.delay_ms = ub320i_usb_delay_ms,
+	};
+	u8 config[UB320I_DEVICE_CONFIG_SIZE] = { 0 };
+	u8 device_info[UB320I_CRYPTO_AES128_KEY_SIZE] = { 0 };
+	int ret;
+
+	ret = ub320i_transport_read_device_config(&io, config);
+	if (!ret)
+		ret = ub320i_crypto_build_device_info_from_config(config,
+							  device_info);
+	if (!ret)
+		dev_info(&intf->dev,
+			 "read-only EEPROM identity validated (magic and warm VID/PID match)\n");
+	else
+		dev_warn(&intf->dev,
+			 "read-only EEPROM identity check failed: %d\n", ret);
+
+	/* Do not retain or print EEPROM-derived identity/crypto material. */
+	memzero_explicit(device_info, sizeof(device_info));
+	memzero_explicit(config, sizeof(config));
+	return ret;
+}
+
 static int ub320i_fw_probe(struct usb_interface *intf,
 			   const struct usb_device_id *id)
 {
@@ -311,8 +351,14 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 
 		dev_info(&intf->dev, "UB320-i warm device detected\n");
 		ret = ub320i_read_chip_id(intf, udev, &device_type);
-		if (ret || !ub320i_enable_startup)
+		if (ret)
 			return ret;
+
+		if (ub320i_enable_readonly_config_probe)
+			(void)ub320i_read_device_config(intf, udev);
+
+		if (!ub320i_enable_startup)
+			return 0;
 
 		io.context = udev;
 		io.control_in = ub320i_usb_control_in;
