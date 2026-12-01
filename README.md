@@ -146,11 +146,12 @@ USB chunks -> ordered drain -> vendor-record framing -> sync normalization -> se
 Runtime initialization has explicit-key forms: a deterministic helper
 accepting AP/PC keys and the 58-byte status-prefixed EEPROM response, and a
 CSPRNG-backed helper accepting an AP key and EEPROM response. A convenience
-device helper also exists for the candidate normal/default AP-key branch,
-but it is **offline-only**: the supplied NsDEV.INI says
+device helper also exists for the candidate normal/default AP-key branch.
+It performs only read-only device inspection and host-side derivation; its AES
+context remains provisional because the supplied NsDEV.INI says
 DisableEncryption=0, while HPVR's effective resolution of that relative
-filename remains unconfirmed. Do not use that convenience helper for a
-physical session until the effective profile is verified. The parser
+filename remains unconfirmed. Do not program request 0x13 or start the reader
+or channel from that context until the effective profile is verified. The parser
 validates status, EEPROM magic and warm VID/PID before extracting the three
 extension fields used by Windows. The random input is wiped immediately
 after session derivation.
