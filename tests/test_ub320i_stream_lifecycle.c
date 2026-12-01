@@ -97,9 +97,20 @@ static void assert_events(const struct lifecycle_mock *mock,
 {
 	unsigned int i;
 
+	if (mock->event_count != count) {
+		fprintf(stderr, "event count mismatch: got %u expected %u; events:",
+			mock->event_count, count);
+		for (i = 0; i < mock->event_count; i++)
+			fprintf(stderr, " %d", mock->events[i]);
+		fprintf(stderr, "\\n");
+	}
 	assert(mock->event_count == count);
-	for (i = 0; i < count; i++)
+	for (i = 0; i < count; i++) {
+		if (mock->events[i] != expected[i])
+			fprintf(stderr, "event[%u] mismatch: got %d expected %d\\n",
+				i, mock->events[i], expected[i]);
 		assert(mock->events[i] == expected[i]);
+	}
 }
 
 static void test_successful_start_and_stop_order(void)
