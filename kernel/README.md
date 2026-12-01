@@ -1077,3 +1077,55 @@ the capture and exercise retry exhaustion.
 The runtime exposes an explicit wrapper for this operation, but neither the
 wrapper nor the transport helper is called by probe/startup. These requests
 change device state and remain dormant pending a controlled hardware test.
+
+
+## Independent ASV5211 reference cross-check (comparison only)
+
+A separate open-source project, [Till0196/coax](https://github.com/Till0196/coax),
+contains an independently implemented ASV5211 bridge package and a PLEX PX3
+board backend. It is useful as a cross-check for bridge-level concepts, but
+it is **not a UB320-i driver** and its board-specific protocol must not be
+copied into this project without matching evidence.
+
+The reference documents several bridge-level behaviors consistent with the
+UB320-i reverse engineering:
+
+- Vendor control commands share a firmware mailbox and must be serialized;
+  bulk stream reads can proceed independently.
+- The ASV5211 bridge exposes channel stream start/stop and filter control
+  operations, including the 0x06/0x07 commands and filter control register
+  0x40.
+- Its channel-zero stream uses bulk endpoint 0x81.
+
+The same reference also documents important differences that must remain
+explicit:
+
+- Its PX3 board family is a dual-tuner ASV5211/ASV5212 design (ISDB-S and
+  ISDB-T), with two stream endpoints (0x81 and 0x82). The UB320-i work here
+  is based on the KWorld single-device capture and currently uses only the
+  confirmed endpoint 0x81.
+- The reference recognizes firmware images with jump indices 0x5399, 0x55D6
+  and 0x55D8. The UB320-i capture independently establishes 0x55DC for its
+  recovered image. Do not substitute a PX3 firmware index or image.
+- The PX3 implementation uses a different set of bridge I2C operations
+  (including 0x0D/0x0E/0x19), an extended GPIO request 0x10, and a guarded
+  card-register write mechanism. The KWorld UB320-i Windows driver/capture
+  instead establishes the request families currently modeled here. Do not
+  import those PX3 request encodings or its tuner/demodulator assumptions.
+- The PX3 board is documented with a TC90522 demodulator and NM120/TDA20142
+  tuner components. Those components have not been identified on the UB320-i
+  and must not be assumed to match.
+
+This comparison is documentation only. No source code or firmware was copied
+from the reference project, and it causes no hardware I/O or driver behavior
+change. The reference project is licensed Apache-2.0 OR GPL-2.0-or-later;
+the UB320-i implementation continues to rely on its own KWorld binary
+analysis, captures and tests for device-specific behavior.
+
+Reference material:
+- ASV5211 bridge implementation:
+  https://github.com/Till0196/coax/blob/v0.1.5/internal/coaxd/usb/bridge/asv5211/asv5211.go
+- PLEX PX3 board description:
+  https://github.com/Till0196/coax/tree/v0.1.5/internal/coaxd/usb/board/px3
+- Package documentation:
+  https://pkg.go.dev/github.com/Till0196/coax/internal/coaxd/usb/bridge/asv5211
