@@ -29,10 +29,10 @@ root login shell so the sysfs store searches that shell's session keyring:
 sudo -i
 /path/to/ub320i-driver/scripts/provision_ap_key.sh /secure/path/ap-key.bin
 # Locate the warm interface's sysfs files.
-find /sys/bus/usb/devices -maxdepth 2 \\( -name ap_key -o -name state -o -name session \\)
-printf 'load\\n' > /sys/bus/usb/devices/DEVICE/ap_key
+find /sys/bus/usb/devices -maxdepth 2 \( -name ap_key -o -name state -o -name session \)
+printf 'load\n' > /sys/bus/usb/devices/DEVICE/ap_key
 cat /sys/bus/usb/devices/DEVICE/state
-printf 'prepare\\n' > /sys/bus/usb/devices/DEVICE/session
+printf 'prepare\n' > /sys/bus/usb/devices/DEVICE/session
 cat /sys/bus/usb/devices/DEVICE/state
 ```
 
