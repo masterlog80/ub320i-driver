@@ -626,9 +626,12 @@ ub320i_stream_device_destroy(struct ub320i_stream_device *device)
         (void)ub320i_bulk_urb_set_error_handler(&device->runtime->bulk,
                                                 NULL, NULL);
         cancel_work_sync(&device->error_teardown_work);
+        if (ret)
+                return ret; /* Keep ownership state so destroy can be retried. */
+
         device->initialized = false;
         mutex_destroy(&device->lifecycle_lock);
-        return ret;
+        return 0;
 }
 
 #endif /* __KERNEL__ */
