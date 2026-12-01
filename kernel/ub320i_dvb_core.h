@@ -6,11 +6,15 @@
  * Public DVB-core adapter/demux composition.
  *
  * Feed start/stop operations are injected by the caller and remain
- * device-specific. Registration requires explicit AP/PC session inputs and
- * validated device configuration; no helper silently selects the provisional
- * default AP key. A shared control mutex serializes each complete feed
- * operation with frontend tuning/status transactions; callbacks run with
- * this mutex held and must not acquire it recursively.
+ * device-specific. feed_start must return success only after the stream is
+ * fully active; on any partial/ambiguous failure it must unwind or retain
+ * retryable ownership and report failure. feed_stop must synchronously stop
+ * the device channel and quiesce the host reader before returning, so demux
+ * teardown cannot race the TS consumer. Registration requires explicit AP/PC
+ * session inputs and validated device configuration; no helper silently
+ * selects the provisional default AP key. A shared control mutex serializes
+ * each complete feed operation with frontend tuning/status transactions;
+ * callbacks run with this mutex held and must not acquire it recursively.
  */
 #ifdef __KERNEL__
 #include <linux/device.h>
