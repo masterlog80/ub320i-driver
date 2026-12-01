@@ -86,6 +86,9 @@ ub320i_feed_manager_start(struct ub320i_feed_manager *manager, void *feed)
 }
 
 static inline int
+ub320i_feed_manager_retry_stop(struct ub320i_feed_manager *manager);
+
+static inline int
 ub320i_feed_manager_stop(struct ub320i_feed_manager *manager, void *feed)
 {
         unsigned int i;
