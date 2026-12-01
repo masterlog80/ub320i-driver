@@ -573,6 +573,26 @@ static void test_gate_close_failure_is_reported_after_successful_target_write(vo
                (UB320I_RETRY_MAX_ATTEMPTS - 1u) * UB320I_RETRY_DELAY_MS);
 }
 
+
+static void test_gated_write_stops_when_gate_open_fails(void)
+{
+        struct mock_transport mock = { .fail_all_status = 1 };
+        struct ub320i_transport_io io = mock_io(&mock);
+        const ub320i_transport_u8 data[] = { 0x73 };
+        unsigned int i;
+
+        assert(ub320i_transport_i2c_write_gated(
+                       &io, 0xc0, 0x06, data, 1) == -EREMOTEIO);
+        assert(mock.request_count == UB320I_RETRY_MAX_ATTEMPTS);
+        assert(mock.delay_count == UB320I_RETRY_MAX_ATTEMPTS - 1u);
+        for (i = 0; i < mock.request_count; i++) {
+                assert(mock.requests[i].request ==
+                       UB320I_REQ_I2C_WRITE_NO_STOP);
+                assert(mock.requests[i].value == 0x02ee);
+                assert(mock.requests[i].index == 0x0001);
+        }
+}
+
 int main(void)
 {
 	test_callback_predicate_channel_zero_read();
@@ -592,6 +612,7 @@ int main(void)
 	test_gated_write_rejects_invalid_data_before_open();
 	test_gate_close_is_attempted_after_target_failure();
 	test_gate_close_failure_is_reported_after_successful_target_write();
+	test_gated_write_stops_when_gate_open_fails();
 
 	printf("UB320-i transport tests: PASS\n");
 	return 0;
