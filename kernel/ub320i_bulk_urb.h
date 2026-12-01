@@ -386,7 +386,7 @@ ub320i_bulk_urb_set_error_handler(struct ub320i_bulk_urb *stream,
 
         mutex_lock(&stream->lifecycle_lock);
         spin_lock_irqsave(&stream->state_lock, flags);
-        if (stream->started || stream->stopping)
+        if (stream->started)
                 ret = -EBUSY;
         else {
                 stream->error = error;
