@@ -89,7 +89,7 @@ test_ub320i_feed_manager: test_ub320i_feed_manager.c ../kernel/ub320i_feed_manag
 	$(CC) $(CFLAGS) -o $@ test_ub320i_feed_manager.c
 
 
-test_ub320i_dvb_feed_owner: test_ub320i_dvb_feed_owner.c ../kernel/ub320i_dvb_feed_owner.h ../kernel/ub320i_feed_manager.h
+test_ub320i_dvb_feed_owner: test_ub320i_dvb_feed_owner.c ../kernel/ub320i_dvb_feed_owner.h ../kernel/ub320i_feed_manager.h ../kernel/ub320i_pid_filter_set.h
 	$(CC) $(CFLAGS) -o $@ test_ub320i_dvb_feed_owner.c
 
 test_ub320i_stream_mode: test_ub320i_stream_mode.c ../kernel/ub320i_stream_mode.h
