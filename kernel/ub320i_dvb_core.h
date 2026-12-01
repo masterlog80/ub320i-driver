@@ -248,6 +248,58 @@ err:
 }
 
 /*
+ * Linux-native session registration. The caller supplies only the AP key
+ * selected from the confirmed effective HPVR profile and the validated
+ * read-only device configuration. A fresh PC/session input is generated
+ * inside the crypto helper and wiped after derivation; it is not supplied by
+ * userspace and is never exposed through a module parameter. This API still
+ * does not issue request 0x13, start the channel, or submit bulk URBs.
+ *
+ * The caller must keep feed_context, transport->context and the AP-key/config
+ * buffers valid for the duration of this synchronous registration call.
+ */
+static inline int
+ub320i_dvb_core_register_random(
+                          struct ub320i_dvb_core *core,
+                          struct usb_interface *intf,
+                          struct device *parent,
+                          const ub320i_crypto_u8 ap_key[
+                                  UB320I_CRYPTO_AES128_KEY_SIZE],
+                          const ub320i_crypto_u8 device_config[
+                                  UB320I_CRYPTO_DEVICE_CONFIG_SIZE],
+                          const struct ub320i_transport_io *transport,
+                          ub320i_dvb_feed_operation_fn feed_start,
+                          ub320i_dvb_feed_operation_fn feed_stop,
+                          void *feed_context)
+{
+        int ret;
+
+        if (!core || !intf || !parent || !ap_key || !device_config ||
+            !transport || !transport->control_in || !transport->delay_ms ||
+            !feed_start || !feed_stop)
+                return -EINVAL;
+
+        memset(core, 0, sizeof(*core));
+        mutex_init(&core->control_lock);
+        core->feed_start = feed_start;
+        core->feed_stop = feed_stop;
+        core->feed_context = feed_context;
+
+        ret = ub320i_stream_runtime_init_random(
+                        &core->stream, intf, ap_key, device_config,
+                        ub320i_dvb_core_consume_ts, core);
+        if (ret) {
+                ub320i_dvb_core_cleanup(core);
+                mutex_destroy(&core->control_lock);
+                memzero_explicit(core, sizeof(*core));
+                return ret;
+        }
+        core->stream_initialized = true;
+
+        return ub320i_dvb_core_register_nodes(core, parent, transport);
+}
+
+/*
  * Release DVB nodes before the stream runtime and demux storage. dmxdev
  * teardown closes active feeds, allowing the injected stop_feed operation to
  * stop the device before the host-side URBs/workqueue are destroyed.
