@@ -50,6 +50,7 @@ struct ub320i_stream_lifecycle {
 	void *context;
 	enum ub320i_stream_lifecycle_state state;
 	bool reader_started;
+	/* May be active once start was attempted; clear only after stop succeeds. */
 	bool channel_started;
 	int last_start_error;
 	int last_cleanup_error;
@@ -86,7 +87,8 @@ ub320i_stream_lifecycle_stop(struct ub320i_stream_lifecycle *lifecycle);
  *   (0x09, 0x40 TS-input RMW, 0x41/0x43, opaque 0x0A) -> host reader ->
  *   request 0x06 -> filter register 0x40 run bit.
  *
- * On a post-reader failure, unwind only operations known to have succeeded.
+ * On a post-reader failure, unwind acquired resources and any device
+ * operation whose control transfer may have taken effect despite an error.
  * If cleanup itself fails, retain the corresponding ownership flag so a
  * later stop() call can retry cleanup; start() will refuse to reuse the owner.
  */
@@ -117,10 +119,16 @@ ub320i_stream_lifecycle_start(struct ub320i_stream_lifecycle *lifecycle)
 		goto start_failed;
 	lifecycle->reader_started = true;
 
+	/*
+	 * A failed control transfer does not prove that the device rejected the
+	 * command: it may have acted before the host observed a timeout or short
+	 * response. Track the channel as potentially active before issuing start,
+	 * so rollback always attempts the captured stop command.
+	 */
+	lifecycle->channel_started = true;
 	ret = lifecycle->ops->start_channel(lifecycle->context);
 	if (ret)
 		goto rollback;
-	lifecycle->channel_started = true;
 
 	ret = lifecycle->ops->enable_filter_run(lifecycle->context, true);
 	if (ret)
