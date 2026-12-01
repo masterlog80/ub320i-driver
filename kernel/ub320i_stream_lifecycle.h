@@ -117,10 +117,16 @@ ub320i_stream_lifecycle_start(struct ub320i_stream_lifecycle *lifecycle)
 		goto start_failed;
 	lifecycle->reader_started = true;
 
+	/*
+	 * A failed control transfer does not prove that the device rejected the
+	 * command: it may have acted before the host observed a timeout or short
+	 * response. Track the channel as potentially active before issuing start,
+	 * so rollback always attempts the captured stop command.
+	 */
+	lifecycle->channel_started = true;
 	ret = lifecycle->ops->start_channel(lifecycle->context);
 	if (ret)
 		goto rollback;
-	lifecycle->channel_started = true;
 
 	ret = lifecycle->ops->enable_filter_run(lifecycle->context, true);
 	if (ret)
