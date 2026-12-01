@@ -27,6 +27,7 @@
 #include "ub320i_stream_mode.h"
 #include "ub320i_dvb_frontend.h"
 #include "ub320i_dvb_core.h"
+#include "ub320i_dvb_gate.h"
 #include "ub320i_stream_queue.h"
 #include "ub320i_bulk_urb.h"
 #include "ub320i_bulk_pipeline.h"
@@ -498,18 +499,14 @@ static ssize_t dvb_store(struct device *dev,
 
         if (sysfs_streq(buf, "register")) {
                 mutex_lock(&context->state_lock);
-                if (context->dvb_registered) {
-                        ret = -EALREADY;
-                } else if (!context->startup_complete) {
-                        ret = -EAGAIN;
-                } else if (!context->device_config_valid ||
-                           !context->session_valid ||
-                           !context->session.initialized) {
-                        ret = -ENOKEY;
-                } else if (context->device_type !=
-                           UB320I_STARTUP_DEVICE_TYPE_11) {
-                        ret = -EOPNOTSUPP;
-                } else {
+                ret = ub320i_dvb_registration_gate(
+                                ub320i_enable_dvb, context->dvb_registered,
+                                context->startup_complete,
+                                context->device_config_valid,
+                                context->session_valid &&
+                                context->session.initialized,
+                                context->device_type);
+                if (!ret) {
                         ret = ub320i_dvb_core_register_operational_from_session(
                                         &context->dvb_core, intf, &intf->dev,
                                         &context->session,
