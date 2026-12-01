@@ -130,7 +130,9 @@ static void test_successful_start_and_stop_order(void)
 
 static void test_parameter_failure_has_no_reader_side_effect(void)
 {
-	static const int expected[] = { MOCK_FILTER_PREPARE, MOCK_PARAMETERS };
+	static const int expected[] = {
+                MOCK_FILTER_PREPARE, MOCK_OPAQUE_12, MOCK_PARAMETERS
+        };
 	struct lifecycle_mock mock = {
 		.fail_event = MOCK_PARAMETERS,
 		.fail_remaining = 1,
@@ -171,7 +173,7 @@ static void test_filter_prepare_failure_has_no_reader_side_effect(void)
 
 static void test_reader_start_failure_is_all_or_nothing(void)
 {
-	static const int expected[] = { MOCK_FILTER_PREPARE, MOCK_PARAMETERS, MOCK_READER_START };
+	static const int expected[] = { MOCK_FILTER_PREPARE, MOCK_OPAQUE_12, MOCK_PARAMETERS, MOCK_READER_START };
 	struct lifecycle_mock mock = {
 		.fail_event = MOCK_READER_START,
 		.fail_remaining = 1,
@@ -191,7 +193,7 @@ static void test_reader_start_failure_is_all_or_nothing(void)
 static void test_channel_start_failure_stops_possible_channel_then_reader(void)
 {
 	static const int expected[] = {
-		MOCK_FILTER_PREPARE, MOCK_PARAMETERS, MOCK_READER_START, MOCK_CHANNEL_START,
+		MOCK_FILTER_PREPARE, MOCK_OPAQUE_12, MOCK_PARAMETERS, MOCK_READER_START, MOCK_CHANNEL_START,
 		MOCK_CHANNEL_STOP, MOCK_READER_STOP,
 	};
 	struct lifecycle_mock mock = {
@@ -213,7 +215,7 @@ static void test_channel_start_failure_stops_possible_channel_then_reader(void)
 static void test_failed_channel_start_retains_uncertain_channel_for_retry(void)
 {
 	static const int expected[] = {
-		MOCK_FILTER_PREPARE, MOCK_PARAMETERS, MOCK_READER_START,
+		MOCK_FILTER_PREPARE, MOCK_OPAQUE_12, MOCK_PARAMETERS, MOCK_READER_START,
 		MOCK_CHANNEL_START, MOCK_CHANNEL_STOP, MOCK_READER_STOP,
 		MOCK_CHANNEL_STOP,
 	};

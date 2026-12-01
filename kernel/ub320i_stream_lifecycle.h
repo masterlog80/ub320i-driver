@@ -35,6 +35,8 @@
 struct ub320i_stream_lifecycle_ops {
 	int (*initialize_parameters)(void *context);
 	int (*prepare_filter)(void *context);
+	/* Optional captured type-0x11 request 0x12, conditional on failed capability. */
+	int (*pre_parameter_control)(void *context);
 	int (*start_reader)(void *context);
 	int (*start_channel)(void *context);
 	int (*enable_filter_run)(void *context, bool enabled);
@@ -91,7 +93,8 @@ ub320i_stream_lifecycle_stop(struct ub320i_stream_lifecycle *lifecycle);
 /*
  * Start in the captured order:
  *   channel-zero filter preparation (0x09, 0x40 TS-input RMW, 0x41/0x43,
- *   opaque 0x0A) -> session-derived 0x13 parameters -> host reader ->
+ *   opaque 0x0A) -> optional opaque 0x12 -> session-derived 0x13 parameters
+ *   -> host reader ->
  *   request 0x06 -> filter register 0x40 run bit.
  *
  * On a post-reader failure, unwind acquired resources and any device
@@ -123,12 +126,18 @@ ub320i_stream_lifecycle_start(struct ub320i_stream_lifecycle *lifecycle)
 	/*
 	 * The USB capture places filter reset/input setup, the 0x41/0x43
 	 * writes and opaque 0x0A query before the 20 session-derived 0x13
-	 * writes. Keep this ordering explicit; the separate 0x12 call's
-	 * exact position remains unresolved and is not guessed here.
+	 * writes. The conditional opaque 0x12 call, when enabled by the caller
+	 * after a failed type-0x11 capability probe, belongs between these stages.
 	 */
 	ret = lifecycle->ops->prepare_filter(lifecycle->context);
 	if (ret)
 		goto start_failed;
+
+	if (lifecycle->ops->pre_parameter_control) {
+		ret = lifecycle->ops->pre_parameter_control(lifecycle->context);
+		if (ret)
+			goto start_failed;
+	}
 
 	ret = lifecycle->ops->initialize_parameters(lifecycle->context);
 	if (ret)
