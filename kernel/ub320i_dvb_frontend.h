@@ -11,6 +11,7 @@
  * when userspace asks the DVB frontend to tune or query status.
  */
 #ifdef __KERNEL__
+#include <linux/compiler.h>
 #include <linux/errno.h>
 #include <linux/jiffies.h>
 #include <linux/mutex.h>
