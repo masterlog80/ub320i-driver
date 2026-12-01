@@ -13,7 +13,12 @@
  * activation order through injected transport callbacks. Neither runtime nor
  * lifecycle is called from probe. PID-table programming, GPIO startup and
  * tuner/demodulator initialization remain caller preconditions. The caller
- * owns the consumer context and must keep it alive until destroy.
+ * owns the consumer context and must keep it alive until destroy. The consumer
+ * runs synchronously on the bulk drain work item and must not call stream
+ * stop/destroy, directly or indirectly: those paths synchronously cancel that
+ * same work item and would self-deadlock. Queue lifecycle requests to a
+ * separate work item or owner thread instead. The consumer must not retain
+ * the record pointer after returning.
  */
 #ifdef __KERNEL__
 #include <linux/compiler.h>
