@@ -51,9 +51,10 @@ the key itself.
 The warm interface exposes a read-only `state` attribute and a write-only
 `ap_key` attribute. `ap_key` accepts `load` to retain the `ub320i:ap-key`
 logon-key reference from the writing process's keyrings, or `clear` to release
-it. `state` reports only the device type and whether validated EEPROM
-configuration and an AP-key reference are present; it never exposes key or
-EEPROM bytes. EEPROM configuration is cached only when
+it. `state` reports the device type, chip-ID and EEPROM probe errno values,
+configuration-cache readiness, and AP-key/session readiness; it never exposes
+key or EEPROM bytes. A zero status means success; negative values are Linux
+errno codes, including `-EOPNOTSUPP` when the optional EEPROM read is disabled. EEPROM configuration is cached only when
 `readonly_config_probe=1` validates the identity, and is wiped on disconnect.
 `session` accepts `prepare` to derive a fresh CSPRNG-backed type-0x11 session
 from the cached configuration and retained AP-key reference, or `clear` to
