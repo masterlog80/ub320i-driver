@@ -29,11 +29,12 @@ struct ub320i_crypto_session {
 };
 
 /*
- * Normal/default AP key recovered from the supplied NsDev2.dll. The
- * accompanying NsDEV.INI reports DisableEncryption=0. The application's
- * working-directory resolution of that relative INI path was not confirmed;
- * callers that need the alternate test branch can continue using the
- * explicit-key initializer instead.
+ * Candidate normal/default AP key recovered from the supplied NsDev2.dll.
+ * The supplied NsDEV.INI reports DisableEncryption=0, but HPVR's effective
+ * resolution of that relative path has not been confirmed. Treat this key as
+ * provisional: do not use the default-key initializer for a physical session
+ * until the effective profile is verified. A caller with a verified AP key
+ * must use the explicit-key initializer below.
  */
 static const ub320i_crypto_u8 ub320i_crypto_default_ap_key[
         UB320I_CRYPTO_AES128_KEY_SIZE] = {
@@ -173,7 +174,11 @@ ub320i_crypto_session_derive_random_from_config(
         return ret;
 }
 
-/* Use the confirmed normal/default AP-key branch and a fresh PC key. */
+/*
+ * Candidate-only convenience initializer. The effective HPVR profile is
+ * unresolved; this helper is for offline derivation checks only and is not
+ * evidence that the physical device uses this AP-key branch.
+ */
 static inline int
 ub320i_crypto_session_derive_default_random_from_config(
                 struct ub320i_crypto_session *session,
