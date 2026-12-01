@@ -375,7 +375,7 @@ static void ub320i_readonly_capability_probe(struct usb_interface *intf,
 	for (attempt = 0; attempt < UB320I_RETRY_MAX_ATTEMPTS; attempt++) {
 		ret = ub320i_usb_control_in(udev, &request, response,
 					    sizeof(response));
-		if (ret == sizeof(response)) {
+		if (ret == (int)sizeof(response)) {
 			have_response = true;
 			last_status = response[0];
 			last_value = response[1];
