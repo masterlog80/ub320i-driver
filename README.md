@@ -180,7 +180,30 @@ The rules grant USB-device access only. They do not create DVB nodes or enable D
 
 The out-of-tree kernel component is in [`kernel/`](kernel/README.md). It matches cold bootloader ID `1738:5211`, requests the verified `ub320i.fw`, and performs the four captured control-OUT transfers. On warm ID `1b80:b320`, it performs the captured read-only register-2 request (`0x17`). By default, the GPIO/I²C startup state machine is disabled; the module parameter `enable_startup` defaults to `false` and is read-only at module load. When explicitly enabled, the warm-device probe runs the reconstructed GPIO/capability/conditional-helper recovery segment. This path is mock-tested but not validated on physical hardware. The `0x13` parameters are now derived from the EEPROM fields and an ephemeral session key, and the explicit stream-lifecycle adapter can send them before filter/reader/channel activation; this adapter is not called by probe. The optional software-feed DVB registration path is gated on confirmed all-PID output and is also not called by probe. GPIO startup, tuner initialization, live bulk-stream validation, decrypted TS validation and probe-time DVB registration remain incomplete.
 
-Build and installation instructions are in [kernel/README.md](kernel/README.md). **Binding the module to a cold device starts the firmware upload immediately**; binding to a warm device performs only the read-only chip-ID request. Do not treat this bring-up module as a working DVB receiver.
+From the repository root, the kernel module can be built, tested and installed with:
+
+```bash
+# Build the out-of-tree modules against the running kernel
+make kernel W=1
+
+# Run the host-side regression suite
+make test
+
+# Install the module and firmware (requires root)
+sudo make install
+
+# Refresh module dependencies
+sudo depmod -a
+```
+
+The equivalent direct kernel commands are `make -C kernel W=1` and
+`sudo make -C kernel install`. The top-level `make` command remains the
+userspace research setup/help target; it does not build the kernel module.
+The top-level `install` target delegates to the kernel Makefile.
+
+**Binding the module to a cold device starts the firmware upload immediately**;
+binding to a warm device performs only the read-only chip-ID request. Do not
+treat this bring-up module as a working DVB receiver.
 
 ## Offline MPEG-TS validation
 
