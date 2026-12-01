@@ -16,6 +16,8 @@
 #include <linux/key.h>
 #include <linux/string.h>
 
+#include "ub320i_crypto.h"
+
 #define UB320I_AP_KEY_DESCRIPTION "ub320i:ap-key"
 #define UB320I_AP_KEY_SIZE        16u
 
