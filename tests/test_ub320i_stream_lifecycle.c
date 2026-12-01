@@ -236,11 +236,12 @@ static void test_failed_channel_start_retains_uncertain_channel_for_retry(void)
 	assert(lifecycle.channel_started);
 	assert(!lifecycle.reader_started);
 
-	/* Do not allow reuse until the uncertain channel state is cleared. */
+	/* Retry cleanup, but retain the failed-start latch until device reset. */
 	assert(ub320i_stream_lifecycle_start(&lifecycle) == -EBUSY);
 	assert(ub320i_stream_lifecycle_stop(&lifecycle) == 0);
-	assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_STOPPED);
+	assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_FAILED);
 	assert(!lifecycle.channel_started && !lifecycle.reader_started);
+	assert(ub320i_stream_lifecycle_start(&lifecycle) == -EUCLEAN);
 	assert_events(&mock, expected, (sizeof(expected) / sizeof(expected[0])));
 }
 
@@ -355,8 +356,9 @@ static void test_start_rollback_cleanup_failure_is_retryable(void)
 	/* A later stop retries the still-owned reader resource. */
 	assert(ub320i_stream_lifecycle_start(&lifecycle) == -EBUSY);
 	assert(ub320i_stream_lifecycle_stop(&lifecycle) == 0);
-	assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_STOPPED);
+	assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_FAILED);
 	assert(!lifecycle.channel_started && !lifecycle.reader_started);
+	assert(ub320i_stream_lifecycle_start(&lifecycle) == -EUCLEAN);
 	assert_events(&mock, expected, sizeof(expected) / sizeof(expected[0]));
 }
 
