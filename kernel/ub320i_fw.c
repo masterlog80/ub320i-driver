@@ -200,12 +200,20 @@ ub320i_protocol_secondary_startup_helper(struct usb_device *udev)
  */
 struct ub320i_fw_context {
 	struct work_struct firmware_work;
-	struct work_struct startup_work;
+	struct work_struct warm_work;
 	struct workqueue_struct *workqueue;
 	struct usb_interface *intf;
 	struct usb_device *udev;
 	u8 device_type;
+	bool run_readonly_config_probe;
+	bool run_readonly_capability_probe;
+	bool run_startup;
 };
+
+static int ub320i_read_device_config(struct usb_interface *intf,
+				     struct usb_device *udev);
+static void ub320i_readonly_capability_probe(struct usb_interface *intf,
+					     struct usb_device *udev);
 
 static int ub320i_upload_firmware(struct usb_device *udev,
 				  const struct firmware *fw)
@@ -287,15 +295,15 @@ static void ub320i_firmware_work(struct work_struct *work)
 }
 
 /*
- * The opt-in GPIO/secondary-startup sequence can perform many retried USB
- * control transfers. Keep it off usbcore's probe/hub-event path just like
- * cold firmware I/O. The worker is drained by disconnect before its
- * devm-owned context or USB-device reference can be released.
+ * Optional EEPROM/capability diagnostics and the opt-in GPIO/secondary
+ * startup sequence can perform multiple retried USB control transfers.
+ * Keep all of them off usbcore's probe/hub-event path. Disconnect drains this
+ * worker before its devm-owned context or USB-device reference is released.
  */
-static void ub320i_startup_work(struct work_struct *work)
+static void ub320i_warm_work(struct work_struct *work)
 {
 	struct ub320i_fw_context *context =
-		container_of(work, struct ub320i_fw_context, startup_work);
+		container_of(work, struct ub320i_fw_context, warm_work);
 	struct ub320i_startup_report report;
 	struct ub320i_transport_io io = {
 		.context = context->udev,
@@ -305,6 +313,16 @@ static void ub320i_startup_work(struct work_struct *work)
 	unsigned int i;
 	int ret;
 
+	if (context->run_readonly_config_probe)
+		(void)ub320i_read_device_config(context->intf, context->udev);
+
+	if (context->run_readonly_capability_probe)
+		ub320i_readonly_capability_probe(context->intf, context->udev);
+
+	if (!context->run_startup)
+		return;
+
+	memset(&report, 0, sizeof(report));
 	ret = ub320i_transport_run_startup(&io, context->device_type, 0,
 					   &report);
 	dev_info(&context->intf->dev,
@@ -498,20 +516,20 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 		if (ret)
 			return ret;
 
-		if (ub320i_enable_readonly_config_probe)
-			(void)ub320i_read_device_config(intf, udev);
-
-		if (ub320i_enable_readonly_capability_probe)
-			ub320i_readonly_capability_probe(intf, udev);
-
-		if (!ub320i_enable_startup)
+		if (!ub320i_enable_readonly_config_probe &&
+		    !ub320i_enable_readonly_capability_probe &&
+		    !ub320i_enable_startup)
 			return 0;
 
 		{
 			struct ub320i_fw_context *context;
 
-			dev_warn(&intf->dev,
-				 "explicit startup enable is active; scheduling captured GPIO/I2C initialization on a dedicated worker\n");
+			if (ub320i_enable_startup)
+				dev_warn(&intf->dev,
+					 "explicit startup enable is active; scheduling captured GPIO/I2C initialization on a dedicated worker\n");
+			else
+				dev_info(&intf->dev,
+					 "scheduling optional read-only diagnostics on a dedicated worker\n");
 			context = devm_kzalloc(&intf->dev, sizeof(*context),
 					       GFP_KERNEL);
 			if (!context)
@@ -520,6 +538,11 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 			context->intf = intf;
 			context->udev = usb_get_dev(udev);
 			context->device_type = device_type;
+			context->run_readonly_config_probe =
+				ub320i_enable_readonly_config_probe;
+			context->run_readonly_capability_probe =
+				ub320i_enable_readonly_capability_probe;
+			context->run_startup = ub320i_enable_startup;
 			context->workqueue = alloc_workqueue("ub320i_io",
 							     WQ_UNBOUND |
 							     WQ_MEM_RECLAIM,
@@ -530,10 +553,10 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 			}
 
 			INIT_WORK(&context->firmware_work, ub320i_firmware_work);
-			INIT_WORK(&context->startup_work, ub320i_startup_work);
+			INIT_WORK(&context->warm_work, ub320i_warm_work);
 			usb_set_intfdata(intf, context);
 			if (!queue_work(context->workqueue,
-					&context->startup_work)) {
+					&context->warm_work)) {
 				usb_set_intfdata(intf, NULL);
 				destroy_workqueue(context->workqueue);
 				usb_put_dev(context->udev);
@@ -562,7 +585,7 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 			return -ENOMEM;
 		}
 		INIT_WORK(&context->firmware_work, ub320i_firmware_work);
-		INIT_WORK(&context->startup_work, ub320i_startup_work);
+		INIT_WORK(&context->warm_work, ub320i_warm_work);
 		usb_set_intfdata(intf, context);
 		if (!queue_work(context->workqueue, &context->firmware_work)) {
 			usb_set_intfdata(intf, NULL);
@@ -599,7 +622,7 @@ static void ub320i_fw_disconnect(struct usb_interface *intf)
 		 * devm releases the context or the USB-device reference.
 		 */
 		cancel_work_sync(&context->firmware_work);
-		cancel_work_sync(&context->startup_work);
+		cancel_work_sync(&context->warm_work);
 		destroy_workqueue(context->workqueue);
 		usb_put_dev(context->udev);
 	}
