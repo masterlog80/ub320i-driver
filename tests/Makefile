@@ -4,7 +4,7 @@ CFLAGS ?= -O2 -std=c11 -Wall -Wextra -Werror -pedantic
 
 .PHONY: all test clean
 
-all: test_ub320i_firmware test_ub320i_protocol test_ub320i_transport test_ub320i_startup test_ub320i_crypto test_ub320i_stream test_ub320i_bulk_framer test_ub320i_bulk_framer_capture test_ub320i_bridge test_ub320i_tuner test_ub320i_stream_queue test_ub320i_stream_order test_ub320i_frontend_status test_ub320i_bulk_pipeline test_ub320i_stream_lifecycle test_ub320i_pid_property test_ub320i_pid_list_property test_ub320i_callback_recovery test_ub320i_callback_executor test_ub320i_callback_buffer test_ub320i_callback_channel test_ub320i_callback_handler test_ub320i_ts_packet test_ub320i_ts_monitor test_ub320i_ts_sink test_ub320i_feed_manager test_ub320i_stream_mode
+all: test_ub320i_firmware test_ub320i_protocol test_ub320i_transport test_ub320i_startup test_ub320i_crypto test_ub320i_stream test_ub320i_bulk_framer test_ub320i_bulk_framer_capture test_ub320i_bridge test_ub320i_tuner test_ub320i_stream_queue test_ub320i_stream_order test_ub320i_frontend_status test_ub320i_bulk_pipeline test_ub320i_stream_lifecycle test_ub320i_pid_property test_ub320i_pid_list_property test_ub320i_callback_recovery test_ub320i_callback_executor test_ub320i_callback_buffer test_ub320i_callback_channel test_ub320i_callback_handler test_ub320i_ts_packet test_ub320i_ts_monitor test_ub320i_ts_sink test_ub320i_feed_manager test_ub320i_dvb_feed_owner test_ub320i_stream_mode
 
 test_ub320i_firmware: test_ub320i_firmware.c ../kernel/ub320i_firmware.h
 	$(CC) $(CFLAGS) -o $@ test_ub320i_firmware.c
@@ -84,6 +84,10 @@ test_ub320i_ts_sink: test_ub320i_ts_sink.c ../kernel/ub320i_ts_sink.h ../kernel/
 test_ub320i_feed_manager: test_ub320i_feed_manager.c ../kernel/ub320i_feed_manager.h
 	$(CC) $(CFLAGS) -o $@ test_ub320i_feed_manager.c
 
+
+test_ub320i_dvb_feed_owner: test_ub320i_dvb_feed_owner.c ../kernel/ub320i_dvb_feed_owner.h ../kernel/ub320i_feed_manager.h
+	$(CC) $(CFLAGS) -o $@ test_ub320i_dvb_feed_owner.c
+
 test_ub320i_stream_mode: test_ub320i_stream_mode.c ../kernel/ub320i_stream_mode.h
 	$(CC) $(CFLAGS) -o $@ test_ub320i_stream_mode.c
 
@@ -113,9 +117,10 @@ test: all
 	./test_ub320i_ts_monitor
 	./test_ub320i_ts_sink
 	./test_ub320i_feed_manager
+	./test_ub320i_dvb_feed_owner
 	./test_ub320i_stream_mode
 	$(PYTHON) test_ub320i_bulk_capture.py
 	$(PYTHON) test_ub320i_ts.py
 
 clean:
-	rm -f test_ub320i_firmware test_ub320i_protocol test_ub320i_transport test_ub320i_startup test_ub320i_crypto test_ub320i_stream test_ub320i_bulk_framer test_ub320i_bulk_framer_capture test_ub320i_bridge test_ub320i_tuner test_ub320i_stream_queue test_ub320i_stream_order test_ub320i_frontend_status test_ub320i_bulk_pipeline test_ub320i_stream_lifecycle test_ub320i_pid_property test_ub320i_pid_list_property test_ub320i_callback_recovery test_ub320i_callback_executor test_ub320i_callback_buffer test_ub320i_callback_channel test_ub320i_callback_handler test_ub320i_ts_packet test_ub320i_ts_monitor test_ub320i_ts_sink test_ub320i_feed_manager test_ub320i_stream_mode
+	rm -f test_ub320i_firmware test_ub320i_protocol test_ub320i_transport test_ub320i_startup test_ub320i_crypto test_ub320i_stream test_ub320i_bulk_framer test_ub320i_bulk_framer_capture test_ub320i_bridge test_ub320i_tuner test_ub320i_stream_queue test_ub320i_stream_order test_ub320i_frontend_status test_ub320i_bulk_pipeline test_ub320i_stream_lifecycle test_ub320i_pid_property test_ub320i_pid_list_property test_ub320i_callback_recovery test_ub320i_callback_executor test_ub320i_callback_buffer test_ub320i_callback_channel test_ub320i_callback_handler test_ub320i_ts_packet test_ub320i_ts_monitor test_ub320i_ts_sink test_ub320i_feed_manager test_ub320i_dvb_feed_owner test_ub320i_stream_mode
