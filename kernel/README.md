@@ -96,13 +96,16 @@ startup, tuner/demodulator initialization, channel lock, bulk streaming,
 decryption, MPEG-TS validity or TV reception. The `enable_startup`
 parameter was kept disabled throughout.
 
-The reconnect log also contained the generic kernel warning
-`workqueue: hub_event hogged CPU for >13333us` during USB re-enumeration.
-The cold probe previously performed firmware loading and four synchronous
-USB control transfers before returning. The implementation now moves those
-operations to a dedicated unbound workqueue; this removes that known
-blocking work from the hub-event callback, but the warning must be checked
-again on the physical host before claiming it is resolved.
+A follow-up physical reconnect after the asynchronous-workqueue change
+confirmed that the cold probe schedules firmware upload, all four firmware
+segments complete, and the device re-enumerates as `1b80:b320`. Warm
+chip identification and both read-only diagnostics also completed with the
+expected results. The supplied reconnect log contained no
+`workqueue: hub_event hogged CPU for >13333us` warning. This is positive
+hardware evidence that moving firmware I/O out of the hub-event callback
+addressed the earlier delay on this host; it is not a guarantee for every
+kernel or host controller. Startup remained disabled, and no tuner or stream
+operations were attempted.
 
 ## Protocol request builders and host tests
 
