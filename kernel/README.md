@@ -1031,8 +1031,10 @@ The registration helper is not called from probe. Registration itself sends
 no USB I/O, but subsequent userspace tune/status operations invoke tuner
 writes and status reads. The caller must complete device startup first and
 keep the transport context alive until `dvb_unregister_frontend()` and
-`dvb_frontend_detach()` have completed. DVB adapter/demux registration and
-an optional all-PID software feed manager is implemented, but full-PID output is not yet validated.
+`dvb_frontend_detach()` have completed. DVB adapter/demux registration
+composition remains compile-checked but is not connected to probe; the
+all-PID software-feed registration shortcut has been removed until full-TS
+output and the device-side session path are validated.
 
 ## DVB adapter and demux composition (not registered)
 
