@@ -143,6 +143,9 @@ static void test_parameter_failure_has_no_reader_side_effect(void)
 	assert(ub320i_stream_lifecycle_start(&lifecycle) == -EIO);
 	assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_FAILED);
 	assert(!lifecycle.reader_started && !lifecycle.channel_started);
+	/* A no-op stop cannot certify/reset partially written device state. */
+	assert(ub320i_stream_lifecycle_stop(&lifecycle) == 0);
+	assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_FAILED);
 	assert(ub320i_stream_lifecycle_start(&lifecycle) == -EUCLEAN);
 	assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_FAILED);
 	assert_events(&mock, expected, (sizeof(expected) / sizeof(expected[0])));
