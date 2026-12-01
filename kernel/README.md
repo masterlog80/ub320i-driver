@@ -783,19 +783,29 @@ work; the caller must invoke it before freeing the device context or destroying
 the borrowed runtime/transport.
 
 On shutdown it sends the channel stop operation (`0x07`) before stopping and
-freeing the host reader. On activation failures, it unwinds only operations
-whose callbacks reported success. It preserves ownership flags when cleanup
-fails so a later stop can retry, and refuses a new start while cleanup remains
-incomplete. The reader-start callback is required to roll back all partial
-resources when it reports failure.
+freeing the host reader. The channel is marked potentially active before
+request `0x06` is issued: a failed or incomplete USB control transfer cannot
+prove that the device rejected the command, so rollback still attempts `0x07`.
+It preserves ownership flags when cleanup fails so a later stop can retry.
+
+Any failed start latches the coordinator in `FAILED`, even when host cleanup
+succeeds. The earlier parameter and filter-preparation stages contain multiple
+state-changing transfers; a failure can leave a partially applied device
+configuration. Since no reset/rollback sequence for those writes is proven,
+another start returns `-EUCLEAN` until the owner independently resets the
+device and initializes a fresh lifecycle. A stop that merely finds no owned
+host/channel resources does not clear this failed-start latch. The reader-start
+callback is required to roll back all partial host resources when it reports
+failure.
 
 The host regression test injects mock callbacks and checks the exact success
-order, parameter/filter-preparation/reader/channel/filter failure branches, reverse cleanup,
-and retry after a failed channel stop. It does not instantiate URBs or issue
-USB requests. Filter-run disable is intentionally not added to shutdown
-because its teardown semantics are not established by the capture. The
-separate shutdown `0x13` requests with value `0x00FF` are also omitted; their
-role is still unknown.
+order, ambiguous channel-start rollback, retained ownership/retry after a
+failed stop, and fail-closed behavior after parameter/filter/reader/channel/
+filter-run failures. It does not instantiate URBs or issue USB requests.
+Filter-run disable is intentionally not added to shutdown because its
+teardown semantics are not established by the capture. The separate shutdown
+`0x13` requests with value `0x00FF` are also omitted; their role is still
+unknown.
 
 **This coordinator has no production call site.** The real bulk reader,
 channel commands and filter operations remain disconnected from probe,
