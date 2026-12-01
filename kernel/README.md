@@ -36,7 +36,7 @@ root login shell so the sysfs store searches that shell's session keyring:
 sudo -i
 /path/to/ub320i-driver/scripts/provision_ap_key.sh /secure/path/ap-key.bin
 # Locate the warm interface's sysfs files.
-find /sys/bus/usb/devices -maxdepth 2 \( -name ap_key -o -name state -o -name session \)
+find /sys/bus/usb/devices -maxdepth 2 \( -name ap_key -o -name state -o -name session -o -name dvb \)
 printf 'load\n' > /sys/bus/usb/devices/DEVICE/ap_key
 cat /sys/bus/usb/devices/DEVICE/state
 printf 'prepare\n' > /sys/bus/usb/devices/DEVICE/session
@@ -64,6 +64,43 @@ strategy remains unvalidated against the physical receiver.
 
 The separate `enable_startup=1` module parameter opts into the reconstructed
 GPIO/capability/secondary-helper segment after successful identification.
+
+## Experimental DVB registration (manual, disabled by default)
+
+To expose the DVB frontend/demux nodes for controlled testing, the module must
+be loaded with **both** `enable_startup=1` and `enable_dvb=1`. These parameters
+are read-only after module load. `enable_startup=1` sends the reconstructed
+GPIO/I2C startup sequence on the warm-device worker; do not enable it on a
+receiver in service or outside a controlled test.
+
+After startup completes and the AP key has been provisioned and the software
+session prepared, register the adapter explicitly:
+
+```sh
+# Load-time options (configure through your normal modprobe setup).
+# The module parameters default to false.
+cat /sys/bus/usb/devices/DEVICE/state
+printf 'register\n' > /sys/bus/usb/devices/DEVICE/dvb
+```
+
+The `dvb` attribute accepts `register` and `unregister`. Registration itself
+only creates the DVB adapter, frontend and demux nodes; it does not start USB
+streaming. A frontend tune request writes the tuner frequency. The first demux
+feed then invokes the managed stream lifecycle: filter preparation, the
+session-derived 20 request-`0x13` writes, host bulk reader, channel start
+request `0x06`, and filter-run enable. The last feed stops the channel and
+reader. USB disconnect has a separate teardown path that quiesces host URBs
+without trying to send a stop command to a vanished device.
+
+**Important limitations:** this is an experimental integration point, not a
+claim of reception. The conditional opaque request `0x12` is not issued because
+its exact ordering relative to request `0x13` remains unresolved. The PID-table
+writer and hardware wildcard/empty-table semantics are also not validated.
+The CSPRNG-generated session has not been accepted by the physical receiver,
+and no decrypted hardware MPEG-TS stream has been validated. Keep
+`enable_dvb=0` for normal use; do not use the experimental path for recording
+or production reception until these blockers are resolved and the staged
+hardware test passes.
 
 | Request | Firmware offset (`wValue`) | Length | `wIndex` |
 |---|---:|---:|---:|
