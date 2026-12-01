@@ -8,9 +8,13 @@
  * Feed start/stop operations are injected by the caller and remain
  * device-specific. feed_start must return success only after the stream is
  * fully active; on any partial/ambiguous failure it must unwind or retain
- * retryable ownership and report failure. feed_stop must synchronously stop
- * the device channel and quiesce the host reader before returning, so demux
- * teardown cannot race the TS consumer. Registration requires explicit AP/PC
+ * retryable ownership and report failure. feed_stop must always quiesce the
+ * host reader before returning, even if the device-channel stop fails. Linux
+ * 6.8 dmxdev feed-stop paths do not propagate stop_filtering() errors through
+ * final dmxdev release, so the callback's error is not a teardown veto. The
+ * owner must retain failed device-stop state and retry it outside demux
+ * teardown; host-reader quiescence must not depend on that retry. Registration
+ * requires explicit AP/PC
  * session inputs and validated device configuration; no helper silently
  * selects the provisional default AP key. A shared control mutex serializes
  * each complete feed operation with frontend tuning/status transactions;
