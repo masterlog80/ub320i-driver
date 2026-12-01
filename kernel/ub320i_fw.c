@@ -73,11 +73,11 @@ MODULE_PARM_DESC(enable_startup,
  * reporting success. The EEPROM payload and derived device-information bytes
  * are never logged. Disabled by default so ordinary binding remains minimal.
  */
-static bool ub320i_enable_readonly_config_probe;
+static bool ub320i_enable_readonly_config_probe = true;
 module_param_named(readonly_config_probe,
 		   ub320i_enable_readonly_config_probe, bool, 0444);
 MODULE_PARM_DESC(readonly_config_probe,
-		 "Read and validate the warm-device EEPROM identity using read-only request 0x0C (default: false)");
+		 "Read and validate the warm-device EEPROM identity using read-only request 0x0C (default: true)");
 
 /*
  * Optional read-only type-0x11 capability diagnostic. This repeats the

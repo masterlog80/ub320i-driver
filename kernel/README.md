@@ -36,9 +36,8 @@ printf 'prepare\n' > /sys/bus/usb/devices/DEVICE/session
 cat /sys/bus/usb/devices/DEVICE/state
 ```
 
-Replace `DEVICE` with the matching USB interface directory. The EEPROM read
-must have been enabled when the module was loaded (`readonly_config_probe=1`)
-for session preparation to succeed. Keep the key file protected and remove
+Replace `DEVICE` with the matching USB interface directory. The EEPROM read is enabled by default; it can be disabled at module load with
+`readonly_config_probe=0`. Session preparation requires the validated config. Keep the key file protected and remove
 temporary copies when no longer needed. The helper does not print or transmit
 the key itself.
 
@@ -69,10 +68,14 @@ The image must be exactly 16 KiB. Only 10 KiB are sent; the non-contiguous
 offsets are intentional and match the vendor loader and the successful
 2026-11-29 capture. Each transfer is checked for a complete byte count.
 
-By default, the warm probe sends only the captured read-only `0x17`
-register-2 request. It recognizes the observed device-type responses `11 52`
-and `16 52`; any other two-byte response is rejected. GPIO/I2C startup
-operations run only when the module is loaded with `enable_startup=1`.
+By default, the warm probe sends the captured read-only `0x17` register-2
+request and validates the EEPROM identity with read-only request `0x0C`.
+The latter caches the 58-byte configuration in kernel memory only after the
+magic and warm VID/PID checks pass; temporary and cached configuration are
+wiped on disconnect. Disable it with `readonly_config_probe=0` if desired.
+The probe recognizes the observed device-type responses `11 52` and `16 52`;
+any other two-byte response is rejected. GPIO/I2C startup operations run only
+when the module is loaded with `enable_startup=1`.
 The default is `false`, and the module parameter is read-only after load.
 The opt-in path is still mock-only; it has not been tested against physical
 hardware. The module does not yet issue bridge/pipe initialization, tuning
