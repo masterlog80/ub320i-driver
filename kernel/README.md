@@ -1058,7 +1058,9 @@ pre-provisioned Linux `logon` key with description `ub320i:ap-key` in the
 writing process's keyrings. The sysfs store calls `request_key()` synchronously
 in that process context; it does not search keyrings from USB probe or the
 asynchronous warm-device worker. This avoids depending on unrelated worker
-credentials.
+credentials. Ensure there is only one matching key visible in the caller's
+thread/process/session keyring search path; normal key search permissions and
+search order apply.
 
 The payload must be exactly 16 bytes. The driver retains a kernel key
 reference, not a copy of the key bytes. A future, explicitly reviewed stream
