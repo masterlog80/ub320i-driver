@@ -102,6 +102,13 @@ ub320i_stream_lifecycle_start(struct ub320i_stream_lifecycle *lifecycle)
 	if (lifecycle->state == UB320I_STREAM_LIFECYCLE_RUNNING ||
 	    lifecycle->reader_started || lifecycle->channel_started)
 		return -EBUSY;
+	/*
+	 * Earlier initialization callbacks may have changed device state before
+	 * returning an error. There is no proven reset/rollback for those writes;
+	 * require the owner to reset the device and initialize a fresh lifecycle.
+	 */
+	if (lifecycle->state == UB320I_STREAM_LIFECYCLE_FAILED)
+		return -EUCLEAN;
 
 	lifecycle->last_start_error = 0;
 	lifecycle->last_cleanup_error = 0;
@@ -139,12 +146,14 @@ ub320i_stream_lifecycle_start(struct ub320i_stream_lifecycle *lifecycle)
 
 rollback:
 	lifecycle->last_start_error = ret;
+	/* Preserve the failed-attempt state even if resource cleanup succeeds. */
+	lifecycle->state = UB320I_STREAM_LIFECYCLE_FAILED;
 	(void)ub320i_stream_lifecycle_stop(lifecycle);
 	return ret;
 
 start_failed:
 	lifecycle->last_start_error = ret;
-	lifecycle->state = UB320I_STREAM_LIFECYCLE_STOPPED;
+	lifecycle->state = UB320I_STREAM_LIFECYCLE_FAILED;
 	return ret;
 }
 
@@ -182,10 +191,10 @@ ub320i_stream_lifecycle_stop(struct ub320i_stream_lifecycle *lifecycle)
 	}
 
 	lifecycle->last_cleanup_error = first_error;
-	lifecycle->state = (lifecycle->channel_started ||
-			    lifecycle->reader_started) ?
-			   UB320I_STREAM_LIFECYCLE_FAILED :
-			   UB320I_STREAM_LIFECYCLE_STOPPED;
+	if (lifecycle->channel_started || lifecycle->reader_started)
+		lifecycle->state = UB320I_STREAM_LIFECYCLE_FAILED;
+	else if (lifecycle->state != UB320I_STREAM_LIFECYCLE_FAILED)
+		lifecycle->state = UB320I_STREAM_LIFECYCLE_STOPPED;
 	return first_error;
 }
 
