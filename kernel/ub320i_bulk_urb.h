@@ -479,6 +479,7 @@ rollback:
                         usb_kill_urb(stream->slots[i].urb);
         }
         cancel_work_sync(&stream->drain_work);
+        cancel_work_sync(&stream->error_work);
         ub320i_bulk_urb_release_slots(stream);
         stream->started = false;
 out_unlock:
