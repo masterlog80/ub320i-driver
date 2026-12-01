@@ -13,6 +13,7 @@
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/usb.h>
+#include <linux/workqueue.h>
 
 #include "ub320i_protocol.h"
 #include "ub320i_firmware.h"
@@ -191,6 +192,19 @@ ub320i_protocol_secondary_startup_helper(struct usb_device *udev)
  * vmalloc-backed. Copy each (at most 4 KiB) segment into kmalloc memory
  * before submitting it to the USB host controller.
  */
+/*
+ * The cold-device probe must not perform synchronous firmware I/O on the
+ * USB hub-event path. This per-interface context is devm-allocated and stays
+ * alive until disconnect has synchronously cancelled the worker. The USB
+ * device reference remains held for the same interval.
+ */
+struct ub320i_fw_context {
+	struct work_struct firmware_work;
+	struct workqueue_struct *workqueue;
+	struct usb_interface *intf;
+	struct usb_device *udev;
+};
+
 static int ub320i_upload_firmware(struct usb_device *udev,
 				  const struct firmware *fw)
 {
@@ -246,6 +260,28 @@ static int ub320i_upload_firmware(struct usb_device *udev,
 		 "verified firmware uploaded (4 segments, 10240 bytes); waiting for re-enumeration as %04x:%04x\n",
 		 UB320I_WARM_VENDOR_ID, UB320I_WARM_PRODUCT);
 	return 0;
+}
+
+static void ub320i_firmware_work(struct work_struct *work)
+{
+	struct ub320i_fw_context *context =
+		container_of(work, struct ub320i_fw_context, firmware_work);
+	const struct firmware *fw;
+	int ret;
+
+	ret = request_firmware(&fw, UB320I_FIRMWARE_NAME, &context->intf->dev);
+	if (ret) {
+		dev_err(&context->intf->dev,
+			"request_firmware(%s) failed in firmware worker: %d\n",
+			UB320I_FIRMWARE_NAME, ret);
+		return;
+	}
+
+	ret = ub320i_upload_firmware(context->udev, fw);
+	release_firmware(fw);
+	if (ret)
+		dev_err(&context->intf->dev,
+			"asynchronous firmware upload failed: %d\n", ret);
 }
 
 /*
@@ -407,7 +443,6 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 			   const struct usb_device_id *id)
 {
 	struct usb_device *udev = interface_to_usbdev(intf);
-	const struct firmware *fw;
 	int ret;
 
 	if (id->idVendor == UB320I_WARM_VENDOR_ID &&
@@ -458,18 +493,34 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 		return 0;
 	}
 
-	dev_info(&intf->dev, "UB320-i cold bootloader detected\n");
+	{
+		struct ub320i_fw_context *context;
 
-	ret = request_firmware(&fw, UB320I_FIRMWARE_NAME, &intf->dev);
-	if (ret) {
-		dev_err(&intf->dev, "request_firmware(%s) failed: %d\n",
-			UB320I_FIRMWARE_NAME, ret);
-		return ret;
+		dev_info(&intf->dev,
+			 "UB320-i cold bootloader detected; scheduling firmware upload\n");
+		context = devm_kzalloc(&intf->dev, sizeof(*context), GFP_KERNEL);
+		if (!context)
+			return -ENOMEM;
+
+		context->intf = intf;
+		context->udev = usb_get_dev(udev);
+		context->workqueue = alloc_workqueue("ub320i_fw",
+						     WQ_UNBOUND | WQ_MEM_RECLAIM,
+						     1);
+		if (!context->workqueue) {
+			usb_put_dev(context->udev);
+			return -ENOMEM;
+		}
+		INIT_WORK(&context->firmware_work, ub320i_firmware_work);
+		usb_set_intfdata(intf, context);
+		if (!queue_work(context->workqueue, &context->firmware_work)) {
+			usb_set_intfdata(intf, NULL);
+			destroy_workqueue(context->workqueue);
+			usb_put_dev(context->udev);
+			return -EBUSY;
+		}
 	}
-
-	ret = ub320i_upload_firmware(udev, fw);
-	release_firmware(fw);
-	return ret;
+	return 0;
 }
 
 static const struct usb_device_id ub320i_fw_id_table[] = {
@@ -488,6 +539,18 @@ MODULE_DEVICE_TABLE(usb, ub320i_fw_id_table);
  */
 static void ub320i_fw_disconnect(struct usb_interface *intf)
 {
+	struct ub320i_fw_context *context = usb_get_intfdata(intf);
+
+	usb_set_intfdata(intf, NULL);
+	if (context) {
+		/*
+		 * Wait for an in-flight request_firmware()/USB transfer before
+		 * devm releases the context or the USB-device reference.
+		 */
+		cancel_work_sync(&context->firmware_work);
+		destroy_workqueue(context->workqueue);
+		usb_put_dev(context->udev);
+	}
 	dev_dbg(&intf->dev, "UB320-i USB interface disconnected\n");
 }
 
