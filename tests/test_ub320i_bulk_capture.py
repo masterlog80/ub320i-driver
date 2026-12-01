@@ -103,7 +103,7 @@ def iter_pcapng(path: pathlib.Path):
             block_index += 1
 
 
-def extract_bulk_payload(path: pathlib.Path) -> tuple[bytes, int, int]:
+def extract_bulk_payload(path: pathlib.Path) -> tuple[bytes, int, int, dict[int, int]]:
     raw = bytearray()
     completion_count = 0
     lengths: dict[int, int] = {}
