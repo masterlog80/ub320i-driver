@@ -1070,14 +1070,25 @@ The caller-provided `feed_start` callback must report success only after the
 stream is fully active. If any part of activation fails or its outcome is
 ambiguous, the callback must unwind what it can, retain ownership of anything
 that still needs cleanup, and return an error. The `feed_stop` callback must
-synchronously stop the device channel and quiesce the host reader before it
-returns. This is required because DVB demux teardown closes feeds before the
-stream runtime and demux storage are destroyed; a producer still delivering
-packets must not race demux teardown. Both callbacks execute with
-`core->control_lock` held and must not recursively acquire it. The caller
-must also handle first-feed/last-feed policy and multiple simultaneous feeds;
-the core deliberately does not assume that every feed starts or stops the
-physical stream independently.
+always quiesce the host reader before returning, even when the device-channel
+stop request fails. This is required because DVB demux teardown closes feeds
+before the stream runtime and demux storage are destroyed; a producer still
+delivering packets must not race demux teardown.
+
+There is an important teardown detail in the Linux 6.8 DVB core: dmxdev's
+feed-stop path invokes the demux feed's `stop_filtering()` operation but does
+not propagate its return value through `dvb_dmxdev_release()`. A failed
+device-channel stop therefore cannot veto final demux teardown. The callback
+must preserve the failed hardware-stop state in caller-owned storage, while
+still synchronously stopping the host reader. The outer device owner must
+retry or otherwise resolve that device-side stop before releasing its
+transport/device ownership; it must not rely on the dmxdev release return
+value to report the failure.
+
+Both callbacks execute with `core->control_lock` held and must not recursively
+acquire it. The caller must also handle first-feed/last-feed policy and
+multiple simultaneous feeds; the core deliberately does not assume that every
+feed starts or stops the physical stream independently.
 
 Teardown unregisters the frontend, closes demux feeds, destroys the stream
 runtime, releases the demux, and finally unregisters the adapter.
