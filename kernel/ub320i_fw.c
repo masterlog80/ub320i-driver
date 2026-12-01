@@ -287,16 +287,6 @@ static void ub320i_firmware_work(struct work_struct *work)
 }
 
 /*
- * The vendor BDA driver reads register 2 first to distinguish ASV5211
- * device variants. The captured UB320-i returns status 0x01 and data 0x11,
- * 0x52. Keep this as a single read-only transaction; no GPIO or write
- * operation is attempted in this stage.
- *
- * The request builder is shared with host-side serialization tests. Using
- * kmalloc memory is required because usb_control_msg() needs a DMA-capable
- * data buffer; a stack array is not a suitable general USB transfer buffer.
- */
-/*
  * The opt-in GPIO/secondary-startup sequence can perform many retried USB
  * control transfers. Keep it off usbcore's probe/hub-event path just like
  * cold firmware I/O. The worker is drained by disconnect before its
@@ -338,6 +328,16 @@ static void ub320i_startup_work(struct work_struct *work)
 		 "UB320-i captured GPIO/capability/secondary-helper segment completed asynchronously; later bridge and stream initialization is not run\n");
 }
 
+/*
+ * The vendor BDA driver reads register 2 first to distinguish ASV5211
+ * device variants. The captured UB320-i returns status 0x01 and data 0x11,
+ * 0x52. Keep this as a single read-only transaction; no GPIO or write
+ * operation is attempted in this stage.
+ *
+ * The request builder is shared with host-side serialization tests. Using
+ * kmalloc memory is required because usb_control_msg() needs a DMA-capable
+ * data buffer; a stack array is not a suitable general USB transfer buffer.
+ */
 static int ub320i_read_chip_id(struct usb_interface *intf,
 			       struct usb_device *udev,
 			       u8 *device_type)
@@ -582,11 +582,11 @@ static const struct usb_device_id ub320i_fw_id_table[] = {
 MODULE_DEVICE_TABLE(usb, ub320i_fw_id_table);
 
 /*
- * usbcore invokes disconnect() unconditionally when an interface that
- * successfully bound to this driver is removed. The firmware upload causes
- * the cold device to disconnect and re-enumerate, so even this early-stage
- * driver must provide the callback. There are no persistent URBs or
- * interface-private allocations to release at this stage.
+ * usbcore invokes disconnect() for every successfully bound interface.
+ * Both the cold firmware worker and the optional warm startup worker use
+ * devm-owned context plus an explicit USB-device reference. Drain both work
+ * items before releasing that context/reference; the current driver has no
+ * active bulk URBs or registered DVB objects to tear down here.
  */
 static void ub320i_fw_disconnect(struct usb_interface *intf)
 {
