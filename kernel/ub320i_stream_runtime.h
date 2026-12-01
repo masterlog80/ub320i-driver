@@ -299,6 +299,11 @@ ub320i_stream_runtime_destroy(struct ub320i_stream_runtime *runtime)
  * 0x0A response is retained as an opaque byte only. Stop sends 0x07 before
  * quiescing the host reader; it deliberately does not guess whether the
  * filter-run bit or 0x13 state needs a separate shutdown write.
+ *
+ * The owner must serialize explicit start(), stop(), and destroy() calls.
+ * destroy() is terminal: it must not race an explicit operation, and no new
+ * operation may begin once destroy starts. The borrowed runtime and transport
+ * must remain alive until destroy() returns successfully.
  */
 struct ub320i_stream_device {
         struct ub320i_stream_lifecycle lifecycle;
