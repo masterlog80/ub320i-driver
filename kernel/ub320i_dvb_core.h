@@ -74,7 +74,8 @@ ub320i_dvb_core_start_feed(struct dvb_demux_feed *feed)
 
         mutex_lock(&core->control_lock);
         if (core->managed_feed_owner)
-                ret = ub320i_dvb_feed_owner_start(&core->feed_owner, feed);
+                ret = ub320i_dvb_feed_owner_start(&core->feed_owner, feed,
+                                                       feed->pid);
         else
                 ret = core->feed_start(core->feed_context, feed);
         mutex_unlock(&core->control_lock);
