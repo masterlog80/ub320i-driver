@@ -1049,6 +1049,38 @@ composition remains compile-checked but is not connected to probe; the
 all-PID software-feed registration shortcut has been removed until full-TS
 output and the device-side session path are validated.
 
+
+## AP-key provisioning through the kernel keyring (not consumed by hardware yet)
+
+The warm-device interface exposes a root-only, write-only sysfs attribute named
+`ap_key`. Writing the literal command `load` asks the driver to find the
+pre-provisioned Linux `logon` key with description `ub320i:ap-key` in the
+writing process's keyrings. The sysfs store calls `request_key()` synchronously
+in that process context; it does not search keyrings from USB probe or the
+asynchronous warm-device worker. This avoids depending on unrelated worker
+credentials.
+
+The payload must be exactly 16 bytes. The driver retains a kernel key
+reference, not a copy of the key bytes. A future, explicitly reviewed stream
+initializer can copy the payload under the key semaphore when it is ready to
+use it; that copy must be wiped after session initialization. Revoking the
+logon key causes later copies to fail with `-EKEYREVOKED`. Disconnect drops
+the retained reference. Neither the payload nor derived key material is
+printed or exposed through a read interface. The attribute accepts no raw key
+bytes and does not activate startup, tuner programming, request `0x13`, channel
+start, bulk URBs or DVB registration.
+
+A privileged provisioning helper should add the 16-byte payload using the
+kernel keyring API, for example `add_key("logon", "ub320i:ap-key", payload,
+16, KEY_SPEC_SESSION_KEYRING)`, then write `load\n` to the warm interface's
+`ap_key` sysfs attribute from the same process/session. Keep the payload out
+of command-line arguments and logs. This path requires `CONFIG_KEYS`; if key
+support is disabled, the store returns `-EOPNOTSUPP`.
+
+The Linux 6.8 implementation uses the exported GPL `key_type_logon` and
+`request_key()` interfaces and reads the payload only while holding the key's
+read semaphore. This follows the kernel's own logon-key consumer pattern.
+
 ## DVB adapter and demux composition (not registered)
 
 `ub320i_dvb_core.h` composes the public DVB-core adapter, demux, dmxdev,
