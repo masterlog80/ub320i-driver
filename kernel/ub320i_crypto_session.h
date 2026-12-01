@@ -29,20 +29,6 @@ struct ub320i_crypto_session {
 };
 
 /*
- * Candidate normal/default AP key recovered from the supplied NsDev2.dll.
- * The supplied NsDEV.INI reports DisableEncryption=0, but HPVR's effective
- * resolution of that relative path has not been confirmed. Treat this key as
- * provisional: do not use the default-key initializer for a physical session
- * until the effective profile is verified. A caller with a verified AP key
- * must use the explicit-key initializer below.
- */
-static const ub320i_crypto_u8 ub320i_crypto_default_ap_key[
-        UB320I_CRYPTO_AES128_KEY_SIZE] = {
-        0x07, 0x44, 0xb8, 0x6e, 0xbf, 0x99, 0x46, 0x72,
-        0xbd, 0xcb, 0x76, 0x38, 0xd9, 0x86, 0xf0, 0x98,
-};
-
-/*
  * Deterministic initializer used by the CPU-only KAT. pc_session_key is
  * borrowed for this call only; it is not copied into the session object.
  */
@@ -172,20 +158,6 @@ ub320i_crypto_session_derive_random_from_config(
                 session, ap_key, pc_session_key, config);
         memzero_explicit(pc_session_key, sizeof(pc_session_key));
         return ret;
-}
-
-/*
- * Candidate-only convenience initializer. The effective HPVR profile is
- * unresolved; this helper is for offline derivation checks only and is not
- * evidence that the physical device uses this AP-key branch.
- */
-static inline int
-ub320i_crypto_session_derive_default_random_from_config(
-                struct ub320i_crypto_session *session,
-                const ub320i_crypto_u8 config[UB320I_CRYPTO_DEVICE_CONFIG_SIZE])
-{
-        return ub320i_crypto_session_derive_random_from_config(
-                session, ub320i_crypto_default_ap_key, config);
 }
 
 /* Retrieve one of the 16 derived high/low parameter words for request 0x13. */
