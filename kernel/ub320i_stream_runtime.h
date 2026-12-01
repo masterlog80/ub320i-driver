@@ -195,10 +195,11 @@ ub320i_stream_runtime_init_copy(
  * capability probe. The separate stream-mode byte is explicit because its
  * nonzero branch is not reconstructed. AES mode reads the validated EEPROM
  * block and derives a fresh Linux session using the candidate normal/default
- * AP key below. The effective HPVR NsDEV.ini profile is unresolved, so this
- * convenience initializer is offline-only and must not be used for a
- * physical session until that profile is confirmed. Copy mode needs no AES
- * session. This performs only read-only control requests and host allocation.
+ * AP key below. The effective HPVR NsDEV.ini profile is unresolved, so the
+ * resulting AES context is provisional: do not program 0x13 or start the
+ * reader/channel until the effective profile is confirmed. Copy mode needs no
+ * AES session. This performs only read-only control requests and host
+ * allocation.
  */
 static inline int
 ub320i_stream_runtime_init_default_from_device_mode(
@@ -258,12 +259,13 @@ ub320i_stream_runtime_init_default_from_device_mode(
 /*
  * Candidate-only AES-path convenience initializer for the presumed
  * normal/default AP-key branch. The effective HPVR NsDEV.ini profile has not
- * been confirmed, so this helper is offline-only and must not be used for a
- * physical session yet. Unlike the mode-aware initializer above, it does not
- * probe the capability branch; use it only when AES mode is already
- * established. It performs the read-only 0x0C configuration request and
- * derives a fresh random PC/session input. It does not send 0x13, initialize
- * GPIO, submit URBs, or start the channel.
+ * been confirmed, so the resulting AES context is provisional: do not program
+ * 0x13 or start the reader/channel until the effective profile is confirmed.
+ * Unlike the mode-aware initializer above, it does not probe the capability
+ * branch; use it only when AES mode is already established. It performs the
+ * read-only 0x0C configuration request and derives a fresh random PC/session
+ * input. It does not send 0x13, initialize GPIO, submit URBs, or start the
+ * channel.
  */
 static inline int
 ub320i_stream_runtime_init_default_from_device(
