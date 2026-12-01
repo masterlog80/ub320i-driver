@@ -19,6 +19,29 @@ Firmware loading/upload errors are reported asynchronously in the kernel
 log because probe has already returned success. On the warm device, the default behavior is one read-only register-2
 identification request (`bRequest=0x17`, vendor IN, `wValue=0x0002`,
 `wIndex=0`, `wLength=3`) with the status byte and two returned ID bytes logged.
+The helper `scripts/provision_ap_key.sh` provisions a 16-byte raw AP-key
+file as a kernel `logon` key named `ub320i:ap-key`. It passes the file on
+stdin to `keyctl padd`, never puts the bytes in process arguments, and
+suppresses the returned key serial. Run it and the sysfs writes from the same
+root login shell so the sysfs store searches that shell's session keyring:
+
+```sh
+sudo -i
+/path/to/ub320i-driver/scripts/provision_ap_key.sh /secure/path/ap-key.bin
+# Locate the warm interface's sysfs files.
+find /sys/bus/usb/devices -maxdepth 2 \( -name ap_key -o -name state -o -name session \)
+printf 'load\n' > /sys/bus/usb/devices/DEVICE/ap_key
+cat /sys/bus/usb/devices/DEVICE/state
+printf 'prepare\n' > /sys/bus/usb/devices/DEVICE/session
+cat /sys/bus/usb/devices/DEVICE/state
+```
+
+Replace `DEVICE` with the matching USB interface directory. The EEPROM read
+must have been enabled when the module was loaded (`readonly_config_probe=1`)
+for session preparation to succeed. Keep the key file protected and remove
+temporary copies when no longer needed. The helper does not print or transmit
+the key itself.
+
 The warm interface exposes a read-only `state` attribute and a write-only
 `ap_key` attribute. `ap_key` accepts `load` to retain the `ub320i:ap-key`
 logon-key reference from the writing process's keyrings, or `clear` to release
