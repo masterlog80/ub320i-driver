@@ -49,6 +49,7 @@ jobs:
           echo "Building against $KDIR"
           make -C kernel clean KDIR="$KDIR"
           make -C kernel W=1 KDIR="$KDIR"
-      - name: Verify startup parameter is present in built module
+      - name: Verify hardware-operation gates are present in built module
         run: |
           modinfo -p kernel/ub320i_fw.ko | grep -q '^enable_startup:'
+          modinfo -p kernel/ub320i_fw.ko | grep -q '^enable_dvb:'
