@@ -21,9 +21,9 @@ USB identifiers and descriptors are useful for identifying the device. They do n
 
 | Area | What is known | What remains |
 |---|---|---|
-| USB identity | Cold ID `1738:5211` and warm ID `1b80:b320` both observed on Ubuntu; Proxmox physical-port passthrough (`host=1-6`) follows the product-ID change | Repeat enumeration after a clean power-cycle |
-| Firmware upload | Verified 16 KiB image; DMA-safe upload path completed all four captured OUT transfers (10,240 bytes) and the tuner re-enumerated as `1b80:b320` | Repeat the complete cold-to-warm test with the final disconnect-callback revision |
-| Warm chip identification | Read-only register-2 probe returns status `01`, ID `11 52`, on Ubuntu 6.8.0-151-generic | Default probe stays read-only; opt-in startup state-machine revision awaits target-VM validation |
+| USB identity | Cold ID `1738:5211` and warm ID `1b80:b320` observed on Ubuntu; the latest module completed cold-to-warm re-enumeration on USB bus 002 | Further validation across other host controllers/kernels is optional |
+| Firmware upload | Verified 16 KiB image; latest source-built module completed all four captured OUT transfers (10,240 bytes) and the tuner re-enumerated as `1b80:b320` on Ubuntu 24.04.5 / kernel `6.8.0-151-generic` | Broader kernel/host-controller coverage remains optional |
+| Warm chip identification | Read-only register-2 probe returns status `01`, ID `11 52`, on Ubuntu 24.04.5 / kernel `6.8.0-151-generic`, both after initial bind and after firmware re-enumeration | Default probe stays read-only; opt-in startup remains disabled and unvalidated |
 | Operational commands | DMA-safe GPIO/I²C helpers, captured type-0x11 startup flow, EEPROM read, type-0x11 session parameters, filter preparation, channel start/stop and register-0x40 run-bit helpers are implemented | Startup remains opt-in and unvalidated; GPIO pin roles/polarity and tuner/demodulator electrical behavior remain open |
 | Startup | Exact two-stage GPIO/capability/secondary-helper control flow is mock-tested; captured helper runs include 19 `0xEE` writes and eight gated `0xC0` writes | Hardware validation; GPIO pin mapping/polarity; Windows state-byte mapping for final failure path |
 | Tuning | 56-entry channels 13–68 table; three-register selector sequence; 22 captured I²C gate-open/write/close triplets | Device identities behind encoded address bytes `EE`/`C0`, electrical I²C behavior, demodulator lock checks and Linux hardware validation |
@@ -307,7 +307,7 @@ The installed Presto! PVR 8.21.00 binaries identify the property-ID-9 applicatio
 
 The remaining work should be completed in evidence-backed kernel-driver stages:
 
-1. Repeat the confirmed cold-to-warm firmware upload using the final disconnect-callback revision after a clean power-cycle; retain the observed firmware digest, four segment lengths and warm ID as the baseline.
+1. **Complete:** the current source-built module passed a cold-to-warm test after a physical disconnect/reconnect on Ubuntu 24.04.5 / kernel `6.8.0-151-generic`. The passive observer saw cold `1738:5211` then warm `1b80:b320` on the same USB bus. Kernel logs confirmed four firmware segments / 10,240 bytes, followed by warm chip ID `11 52`. The installed and freshly built module `srcversion` values matched (`34C23163BD826459D987FAE`); `enable_startup` remained `N.
 2. Reconstruct the warm-device GPIO/startup state machine. Implement only operations whose request direction, setup fields, payload, response semantics and sequencing are established.
 3. Resolve the demodulator-gate and tuner I²C transaction serialization for selectors 5/6/7, then implement channel tuning using the recovered 56-entry table.
 4. Determine bridge and pipe/PID configuration and preserve the observed endpoint framing and packet boundaries.
