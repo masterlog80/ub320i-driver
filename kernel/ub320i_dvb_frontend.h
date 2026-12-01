@@ -206,8 +206,18 @@ ub320i_dvb_frontend_register(struct ub320i_dvb_frontend *state,
 static inline void
 ub320i_dvb_frontend_mark_disconnected(struct ub320i_dvb_frontend *state)
 {
-        if (state)
-                WRITE_ONCE(state->disconnected, true);
+        if (!state)
+                return;
+
+        /*
+         * Serialize with in-flight tune/status operations. Once this returns,
+         * no frontend callback can still be using the borrowed USB transport.
+         */
+        if (state->control_lock)
+                mutex_lock(state->control_lock);
+        WRITE_ONCE(state->disconnected, true);
+        if (state->control_lock)
+                mutex_unlock(state->control_lock);
 }
 
 /* Caller-owned state; unregister before freeing its transport context. */
