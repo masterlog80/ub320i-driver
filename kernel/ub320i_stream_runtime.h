@@ -546,8 +546,43 @@ ub320i_stream_device_stop(struct ub320i_stream_device *device)
                 return -EINVAL;
 
         mutex_lock(&device->lifecycle_lock);
-        ret = ub320i_stream_lifecycle_stop(&device->lifecycle);
+        if (device->shutting_down)
+                ret = 0; /* Disconnect path: never send control requests. */
+        else
+                ret = ub320i_stream_lifecycle_stop(&device->lifecycle);
         mutex_unlock(&device->lifecycle_lock);
+        return ret;
+}
+
+/*
+ * Begin terminal teardown after USB disconnect. Stop host URBs while their
+ * owner is still alive, detach the asynchronous error callback, and cancel
+ * any queued teardown. Do not issue request 0x07 to a vanished device.
+ */
+static inline int
+ub320i_stream_device_disconnect(struct ub320i_stream_device *device)
+{
+        int ret = 0;
+
+        if (!device || !device->initialized || !device->runtime)
+                return -EINVAL;
+
+        mutex_lock(&device->lifecycle_lock);
+        device->shutting_down = true;
+        if (device->lifecycle.reader_started) {
+                ret = ub320i_stream_runtime_stop_reader(device->runtime);
+                if (!ret)
+                        ub320i_stream_lifecycle_mark_disconnected(
+                                &device->lifecycle);
+        } else {
+                ub320i_stream_lifecycle_mark_disconnected(
+                        &device->lifecycle);
+        }
+        mutex_unlock(&device->lifecycle_lock);
+
+        (void)ub320i_bulk_urb_set_error_handler(&device->runtime->bulk,
+                                                NULL, NULL);
+        cancel_work_sync(&device->error_teardown_work);
         return ret;
 }
 
@@ -567,7 +602,16 @@ ub320i_stream_device_destroy(struct ub320i_stream_device *device)
 
         mutex_lock(&device->lifecycle_lock);
         device->shutting_down = true;
-        ret = ub320i_stream_lifecycle_stop(&device->lifecycle);
+        if (device->lifecycle.reader_started) {
+                ret = ub320i_stream_runtime_stop_reader(device->runtime);
+                if (!ret && device->lifecycle.channel_started)
+                        device->lifecycle.reader_started = false;
+        } else {
+                ret = 0;
+        }
+        if (device->shutting_down && !ret)
+                ub320i_stream_lifecycle_mark_disconnected(
+                        &device->lifecycle);
         mutex_unlock(&device->lifecycle_lock);
 
         /* The reader is quiesced; detach its callback before owner memory dies. */

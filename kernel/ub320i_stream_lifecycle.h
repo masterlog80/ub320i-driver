@@ -214,4 +214,25 @@ ub320i_stream_lifecycle_stop(struct ub320i_stream_lifecycle *lifecycle)
 	return first_error;
 }
 
+
+/*
+ * The USB interface has disappeared: device-side stop commands can no longer
+ * be relied upon. The stream-device owner must first quiesce host URBs, then
+ * use this terminal transition to discard channel ownership without sending
+ * another control request to a disconnected device.
+ */
+static inline void
+ub320i_stream_lifecycle_mark_disconnected(
+		struct ub320i_stream_lifecycle *lifecycle)
+{
+	if (!lifecycle || !lifecycle->ops)
+		return;
+
+	lifecycle->reader_started = false;
+	lifecycle->channel_started = false;
+	lifecycle->start_failed = false;
+	lifecycle->last_cleanup_error = 0;
+	lifecycle->state = UB320I_STREAM_LIFECYCLE_STOPPED;
+}
+
 #endif /* UB320I_STREAM_LIFECYCLE_H */
