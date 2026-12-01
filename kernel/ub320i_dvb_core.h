@@ -35,6 +35,7 @@
 #include "ub320i_dvb_frontend.h"
 #include "ub320i_dvb_feed_owner.h"
 #include "ub320i_stream_runtime.h"
+#include "ub320i_keyring.h"
 
 typedef int (*ub320i_dvb_feed_operation_fn)(
         void *context, struct dvb_demux_feed *feed);
@@ -370,6 +371,42 @@ err:
         (void)ub320i_dvb_core_cleanup(core);
         mutex_destroy(&core->control_lock);
         memzero_explicit(core, sizeof(*core));
+        return ret;
+}
+
+/*
+ * Register the managed DVB path using a previously provisioned logon-key
+ * reference. The reference must remain held by the caller for this call.
+ * AP-key bytes are copied only for synchronous session derivation and wiped
+ * on every return path; the runtime retains only derived session state.
+ * This registers software nodes only and does not start USB operations or
+ * invoke the injected stream callbacks.
+ */
+static inline int
+ub320i_dvb_core_register_managed_random_from_key(
+                         struct ub320i_dvb_core *core,
+                         struct usb_interface *intf,
+                         struct device *parent,
+                         struct key *ap_key_ref,
+                         const ub320i_crypto_u8 device_config[
+                                 UB320I_CRYPTO_DEVICE_CONFIG_SIZE],
+                         const struct ub320i_transport_io *transport,
+                         const struct ub320i_dvb_feed_owner_ops *feed_ops,
+                         void *feed_context)
+{
+        ub320i_crypto_u8 ap_key[UB320I_CRYPTO_AES128_KEY_SIZE] = { 0 };
+        int ret;
+
+        if (!ap_key_ref || !device_config)
+                return -EINVAL;
+
+        ret = ub320i_keyring_copy_ap_key(ap_key_ref, ap_key);
+        if (!ret)
+                ret = ub320i_dvb_core_register_managed_random(
+                        core, intf, parent, ap_key, device_config, transport,
+                        feed_ops, feed_context);
+
+        memzero_explicit(ap_key, sizeof(ap_key));
         return ret;
 }
 
