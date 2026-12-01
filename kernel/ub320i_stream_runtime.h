@@ -16,10 +16,13 @@
  * owns the consumer context and must keep it alive until destroy.
  */
 #ifdef __KERNEL__
+#include <linux/compiler.h>
 #include <linux/errno.h>
+#include <linux/mutex.h>
 #include <linux/usb.h>
 #include <linux/types.h>
 #include <linux/string.h>
+#include <linux/workqueue.h>
 
 #include "ub320i_bulk_urb.h"
 #include "ub320i_bridge.h"
