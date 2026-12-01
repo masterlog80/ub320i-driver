@@ -36,7 +36,7 @@ root login shell so the sysfs store searches that shell's session keyring:
 sudo -i
 /path/to/ub320i-driver/scripts/provision_ap_key.sh /secure/path/ap-key.bin
 # Locate the warm interface's sysfs files.
-find /sys/bus/usb/devices -maxdepth 2 \( -name ap_key -o -name state -o -name session \)
+find /sys/bus/usb/devices -maxdepth 2 \( -name ap_key -o -name state -o -name session -o -name dvb \)
 printf 'load\n' > /sys/bus/usb/devices/DEVICE/ap_key
 cat /sys/bus/usb/devices/DEVICE/state
 printf 'prepare\n' > /sys/bus/usb/devices/DEVICE/session
@@ -51,9 +51,10 @@ the key itself.
 The warm interface exposes a read-only `state` attribute and a write-only
 `ap_key` attribute. `ap_key` accepts `load` to retain the `ub320i:ap-key`
 logon-key reference from the writing process's keyrings, or `clear` to release
-it. `state` reports only the device type and whether validated EEPROM
-configuration and an AP-key reference are present; it never exposes key or
-EEPROM bytes. EEPROM configuration is cached only when
+it. `state` reports the device type, chip-ID and EEPROM probe errno values,
+configuration-cache readiness, and AP-key/session readiness; it never exposes
+key or EEPROM bytes. A zero status means success; negative values are Linux
+errno codes, including `-EOPNOTSUPP` when the optional EEPROM read is disabled. EEPROM configuration is cached only when
 `readonly_config_probe=1` validates the identity, and is wiped on disconnect.
 `session` accepts `prepare` to derive a fresh CSPRNG-backed type-0x11 session
 from the cached configuration and retained AP-key reference, or `clear` to
@@ -63,6 +64,43 @@ strategy remains unvalidated against the physical receiver.
 
 The separate `enable_startup=1` module parameter opts into the reconstructed
 GPIO/capability/secondary-helper segment after successful identification.
+
+## Experimental DVB registration (manual, disabled by default)
+
+To expose the DVB frontend/demux nodes for controlled testing, the module must
+be loaded with **both** `enable_startup=1` and `enable_dvb=1`. These parameters
+are read-only after module load. `enable_startup=1` sends the reconstructed
+GPIO/I2C startup sequence on the warm-device worker; do not enable it on a
+receiver in service or outside a controlled test.
+
+After startup completes and the AP key has been provisioned and the software
+session prepared, register the adapter explicitly:
+
+```sh
+# Load-time options (configure through your normal modprobe setup).
+# The module parameters default to false.
+cat /sys/bus/usb/devices/DEVICE/state
+printf 'register\n' > /sys/bus/usb/devices/DEVICE/dvb
+```
+
+The `dvb` attribute accepts `register` and `unregister`. Registration itself
+only creates the DVB adapter, frontend and demux nodes; it does not start USB
+streaming. A frontend tune request writes the tuner frequency. The first demux
+feed then invokes the managed stream lifecycle: filter preparation, the
+session-derived 20 request-`0x13` writes, host bulk reader, channel start
+request `0x06`, and filter-run enable. The last feed stops the channel and
+reader. USB disconnect has a separate teardown path that quiesces host URBs
+without trying to send a stop command to a vanished device.
+
+**Important limitations:** this is an experimental integration point, not a
+claim of reception. The conditional opaque request `0x12` is not issued because
+its exact ordering relative to request `0x13` remains unresolved. The PID-table
+writer and hardware wildcard/empty-table semantics are also not validated.
+The CSPRNG-generated session has not been accepted by the physical receiver,
+and no decrypted hardware MPEG-TS stream has been validated. Keep
+`enable_dvb=0` for normal use; do not use the experimental path for recording
+or production reception until these blockers are resolved and the staged
+hardware test passes.
 
 | Request | Firmware offset (`wValue`) | Length | `wIndex` |
 |---|---:|---:|---:|
@@ -690,13 +728,14 @@ query. The `0x1FFF` values are retained as capture-backed writes; their
 board-specific functional purpose is still unknown.
 
 **This helper has no production caller.** The stream lifecycle coordinator
-now places this filter-preparation stage before the 20 session-derived
-request-0x13 writes, matching the captured USB chronology. It does not issue
-request `0x12`; its exact relative ordering remains unresolved. The coordinator
-then starts the host reader, issues channel-start `0x06`, and enables the
-filter-run bit. It remains dormant and is not called by probe or DVB feeds.
-It does not tune the tuner or establish the prerequisite GPIO/secondary
-startup state.
+places this filter-preparation stage before the 20 session-derived request-0x13
+writes. When the caller explicitly indicates that the type-0x11 capability
+probe failed, the coordinator can issue the captured opaque request `0x12`
+between those stages; its one-byte response is ignored as in the Windows
+caller. It then starts the host reader, issues channel-start `0x06`, and
+enables the filter-run bit. The coordinator remains dormant and is not called
+by probe or DVB feeds. It does not tune the tuner or establish the prerequisite
+GPIO/secondary startup state.
 Do not interpret the `0x0A` reply as readiness or tuner lock.
 
 ## Single-PID property payload parser (host-tested; not connected)
@@ -809,12 +848,14 @@ sub-sequence through injected callbacks. The owner must still complete the
 GPIO/secondary startup and tuner/demodulator initialization first. PID-table
 programming is not represented because its full setup remains unresolved.
 
-1. Initialize the session-derived `0x13` parameter sequence.
-2. Prepare channel zero: request `0x09`, register `0x40` TS-input RMW,
+1. Prepare channel zero: request `0x09`, register `0x40` TS-input RMW,
    filter-word writes to `0x41`/`0x43`, then opaque request `0x0A`.
-3. Start the host bulk reader.
-4. Start channel zero with request `0x06`.
-5. Set filter register `0x40` run bit 3.
+2. Optionally issue opaque request `0x12` when the caller explicitly reports
+   that the type-0x11 capability probe failed; its one-byte response is ignored.
+3. Initialize the 20 session-derived request-`0x13` parameters.
+4. Start the host bulk reader.
+5. Start channel zero with request `0x06`.
+6. Set filter register `0x40` run bit 3.
 
 The kernel-only `ub320i_stream_device` adapter at the end of
 `ub320i_stream_runtime.h` now binds those callbacks to the existing concrete
@@ -830,6 +871,15 @@ and drains asynchronous reader-error cleanup before a new start. A terminal
 reader error queues owner teardown on the system workqueue; that worker sends
 the captured channel-stop operation and then synchronously stops the host
 reader. The reader callback never stops itself.
+
+For normal unregister while USB is live, `destroy()` sends channel stop
+(`0x07`) before quiescing the reader. For physical USB disconnect, use
+`ub320i_dvb_core_unregister_disconnected()`: it first drains in-flight
+frontend tune/status operations, then stops host URBs without sending a
+control request to the vanished device. Feed-stop callbacks become no-ops
+after this terminal transition, allowing DVB core to release feed objects
+safely. If host-reader quiescence fails, the disconnected unregister returns
+the error and retains owner state for retry.
 
 The owner must serialize explicit `start()`, `stop()`, and `destroy()` calls:
 `destroy()` is terminal, must not race an explicit operation, and no new
