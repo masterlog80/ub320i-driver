@@ -369,6 +369,7 @@ static ssize_t state_show(struct device *dev,
 	struct usb_interface *intf = to_usb_interface(dev);
 	struct ub320i_fw_context *context = usb_get_intfdata(intf);
 	bool have_key, have_config, have_session;
+	bool startup_complete, dvb_registered;
 	u8 device_type;
 
 	(void)attr;
@@ -379,14 +380,20 @@ static ssize_t state_show(struct device *dev,
 	have_key = context->ap_key_ref != NULL;
 	have_config = context->device_config_valid;
 	have_session = context->session_valid;
+	startup_complete = context->startup_complete;
+	dvb_registered = context->dvb_registered;
 	device_type = context->device_type;
 	mutex_unlock(&context->state_lock);
 
 	return sysfs_emit(buf,
-			  "device_type=0x%02x\nconfig=%s\nap_key=%s\nsession=%s\n",
+			  "device_type=0x%02x\nconfig=%s\nap_key=%s\nsession=%s\nstartup=%s\ndvb=%s\n",
 			  device_type, have_config ? "ready" : "not-read",
 			  have_key ? "provisioned" : "not-provisioned",
-			  have_session ? "prepared" : "not-prepared");
+			  dvb_registered ? "owned-by-dvb" :
+			  (have_session ? "prepared" : "not-prepared"),
+			  startup_complete ? "complete" : "not-complete",
+			  dvb_registered ? "registered" :
+			  (ub320i_enable_dvb ? "available" : "disabled"));
 }
 static DEVICE_ATTR_RO(state);
 
@@ -413,6 +420,10 @@ static ssize_t session_store(struct device *dev,
 
 	if (sysfs_streq(buf, "clear")) {
 		mutex_lock(&context->state_lock);
+		if (context->dvb_registered) {
+			mutex_unlock(&context->state_lock);
+			return -EBUSY;
+		}
 		ub320i_crypto_session_destroy(&context->session);
 		context->session_valid = false;
 		mutex_unlock(&context->state_lock);
@@ -422,6 +433,10 @@ static ssize_t session_store(struct device *dev,
 		return -EINVAL;
 
 	mutex_lock(&context->state_lock);
+	if (context->dvb_registered) {
+		mutex_unlock(&context->state_lock);
+		return -EBUSY;
+	}
 	ub320i_crypto_session_destroy(&context->session);
 	context->session_valid = false;
 	if (!context->device_config_valid) {
