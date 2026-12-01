@@ -1089,21 +1089,28 @@ validated 188-byte packet to `dvb_dmx_swfilter_packets()`. The demux exposes
 32 feeds and 32 filters, matching the Windows driver's confirmed maximum of
 32 PID-list entries.
 
-Only `ub320i_dvb_core_register()` remains as a registration entry point. It
-requires the caller to supply explicit AP/PC session inputs, the validated
-58-byte device configuration, and device-specific feed start/stop callbacks.
-The helpers that silently selected the candidate default AP key and the
-optional built-in all-PID software-feed registration path have been removed.
-This prevents an unconfirmed profile or unverified full-TS assumption from
-being converted into a registered frontend whose first feed can issue
-state-changing USB operations.
+The registration API now has three caller-controlled forms:
 
-The remaining explicit-key registration form is not called from probe.
-Registration itself prepares host-side state and DVB nodes; the injected feed
-callbacks and frontend tune/status operations can cause hardware I/O. The
-caller must therefore verify the effective AP-key profile, complete
-board-specific startup/tuner initialization, and establish the required
-stream/PID behavior before exposing the frontend.
+- `ub320i_dvb_core_register()` accepts explicit AP and PC/session keys.
+- `ub320i_dvb_core_register_random()` accepts an explicit AP key and creates
+a fresh CSPRNG-backed PC/session key.
+- `ub320i_dvb_core_register_managed_random()` adds the shared first/last-feed
+owner and a CSPRNG-backed session, with device stream callbacks supplied by
+the caller.
+
+All forms require the validated 58-byte device configuration and explicit AP
+key selection. None silently selects the candidate default AP key. The
+software feed owner and 32-entry PID aggregation helper do not write the
+hardware PID table; unused-slot, wildcard and empty-table semantics remain
+unconfirmed. No production stream callbacks are wired, and none of these
+registration entry points is called from probe.
+
+The registration forms are not called from probe. Registration itself prepares
+host-side state and DVB nodes; the injected feed callbacks and frontend
+tune/status operations can cause hardware I/O. The caller must therefore
+verify the effective AP-key profile, complete board-specific startup/tuner
+initialization, and establish the required stream/PID behavior before exposing
+the frontend.
 
 The caller-provided `feed_start` callback must report success only after the
 stream is fully active. If any part of activation fails or its outcome is
