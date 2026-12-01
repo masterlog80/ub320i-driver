@@ -33,6 +33,7 @@
 #include <media/dmxdev.h>
 
 #include "ub320i_dvb_frontend.h"
+#include "ub320i_dvb_feed_owner.h"
 #include "ub320i_stream_runtime.h"
 
 typedef int (*ub320i_dvb_feed_operation_fn)(
@@ -48,6 +49,8 @@ struct ub320i_dvb_core {
         ub320i_dvb_feed_operation_fn feed_start;
         ub320i_dvb_feed_operation_fn feed_stop;
         void *feed_context;
+        struct ub320i_dvb_feed_owner feed_owner;
+        bool managed_feed_owner;
         bool adapter_registered;
         bool demux_initialized;
         bool dmxdev_initialized;
@@ -65,11 +68,14 @@ ub320i_dvb_core_start_feed(struct dvb_demux_feed *feed)
                 return -EINVAL;
 
         core = feed->demux->priv;
-        if (!core || !core->feed_start)
+        if (!core || (!core->managed_feed_owner && !core->feed_start))
                 return -EOPNOTSUPP;
 
         mutex_lock(&core->control_lock);
-        ret = core->feed_start(core->feed_context, feed);
+        if (core->managed_feed_owner)
+                ret = ub320i_dvb_feed_owner_start(&core->feed_owner, feed);
+        else
+                ret = core->feed_start(core->feed_context, feed);
         mutex_unlock(&core->control_lock);
         return ret;
 }
@@ -84,11 +90,14 @@ ub320i_dvb_core_stop_feed(struct dvb_demux_feed *feed)
                 return -EINVAL;
 
         core = feed->demux->priv;
-        if (!core || !core->feed_stop)
+        if (!core || (!core->managed_feed_owner && !core->feed_stop))
                 return -EOPNOTSUPP;
 
         mutex_lock(&core->control_lock);
-        ret = core->feed_stop(core->feed_context, feed);
+        if (core->managed_feed_owner)
+                ret = ub320i_dvb_feed_owner_stop(&core->feed_owner, feed);
+        else
+                ret = core->feed_stop(core->feed_context, feed);
         mutex_unlock(&core->control_lock);
         return ret;
 }
@@ -106,9 +115,21 @@ ub320i_dvb_core_consume_ts(void *context,
         dvb_dmx_swfilter_packets(&core->demux, packet, 1);
 }
 
-static inline void
+static inline int
+ub320i_dvb_core_retry_feed_stop(struct ub320i_dvb_core *core)
+{
+        int ret;
+        if (!core || !core->managed_feed_owner)
+                return -EINVAL;
+        mutex_lock(&core->control_lock);
+        ret = ub320i_dvb_feed_owner_retry_stop(&core->feed_owner);
+        mutex_unlock(&core->control_lock);
+        return ret;
+}
+static inline int
 ub320i_dvb_core_cleanup(struct ub320i_dvb_core *core)
 {
+        int ret;
         /* Stop frontend polling/tuning before feed teardown can stop the RF path. */
         if (core->frontend.registered)
                 ub320i_dvb_frontend_unregister(&core->frontend);
@@ -125,6 +146,12 @@ ub320i_dvb_core_cleanup(struct ub320i_dvb_core *core)
                 core->demux.dmx.close(&core->demux.dmx);
         }
 
+        /* Retry a failed final stop before destroying its stream runtime. */
+        if (core->managed_feed_owner) {
+                ret = ub320i_dvb_core_retry_feed_stop(core);
+                if (ret)
+                        return ret;
+        }
         if (core->stream_initialized) {
                 ub320i_stream_runtime_destroy(&core->stream);
                 core->stream_initialized = false;
@@ -139,6 +166,7 @@ ub320i_dvb_core_cleanup(struct ub320i_dvb_core *core)
                 dvb_unregister_adapter(&core->adapter);
                 core->adapter_registered = false;
         }
+        return 0;
 }
 
 /*
@@ -299,20 +327,69 @@ ub320i_dvb_core_register_random(
         return ub320i_dvb_core_register_nodes(core, parent, transport);
 }
 
+
+/*
+ * Register DVB nodes with the shared feed owner and a fresh kernel-generated
+ * crypto session. Registration does not invoke start_stream or send USB
+ * state-changing requests. The caller provides the confirmed AP key, validated
+ * read-only device configuration, and device stream callbacks.
+ */
+static inline int
+ub320i_dvb_core_register_managed_random(
+                         struct ub320i_dvb_core *core,
+                         struct usb_interface *intf,
+                         struct device *parent,
+                         const ub320i_crypto_u8 ap_key[
+                                 UB320I_CRYPTO_AES128_KEY_SIZE],
+                         const ub320i_crypto_u8 device_config[
+                                 UB320I_CRYPTO_DEVICE_CONFIG_SIZE],
+                         const struct ub320i_transport_io *transport,
+                         const struct ub320i_dvb_feed_owner_ops *feed_ops,
+                         void *feed_context)
+{
+        int ret;
+        if (!core || !intf || !parent || !ap_key || !device_config ||
+            !transport || !transport->control_in || !transport->delay_ms ||
+            !feed_ops || !feed_ops->start_stream || !feed_ops->stop_stream)
+                return -EINVAL;
+        memset(core, 0, sizeof(*core));
+        mutex_init(&core->control_lock);
+        ret = ub320i_dvb_feed_owner_init(&core->feed_owner, feed_ops,
+                                         feed_context);
+        if (ret)
+                goto err;
+        core->managed_feed_owner = true;
+        ret = ub320i_stream_runtime_init_random(
+                        &core->stream, intf, ap_key, device_config,
+                        ub320i_dvb_core_consume_ts, core);
+        if (ret)
+                goto err;
+        core->stream_initialized = true;
+        return ub320i_dvb_core_register_nodes(core, parent, transport);
+err:
+        (void)ub320i_dvb_core_cleanup(core);
+        mutex_destroy(&core->control_lock);
+        memzero_explicit(core, sizeof(*core));
+        return ret;
+}
+
 /*
  * Release DVB nodes before the stream runtime and demux storage. dmxdev
  * teardown closes active feeds, allowing the injected stop_feed operation to
  * stop the device before the host-side URBs/workqueue are destroyed.
  */
-static inline void
+static inline int
 ub320i_dvb_core_unregister(struct ub320i_dvb_core *core)
 {
+        int ret;
         if (!core || !core->initialized)
-                return;
-
-        ub320i_dvb_core_cleanup(core);
+                return -EINVAL;
+        ret = ub320i_dvb_core_cleanup(core);
+        if (ret)
+                return ret;
         mutex_destroy(&core->control_lock);
         memzero_explicit(core, sizeof(*core));
+        return 0;
 }
 
 #endif /* __KERNEL__ */
