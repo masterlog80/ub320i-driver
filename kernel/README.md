@@ -773,14 +773,21 @@ operations: `ub320i_crypto_session_initialize_parameters()`,
 interpretation. Its `start()` and `stop()` methods are explicit caller
 operations; neither is invoked from probe, and the adapter does not provide
 the missing PID-table setup, GPIO startup or tuner/demodulator initialization.
-The adapter serializes start/stop and asynchronous reader-error cleanup with
-its lifecycle mutex. A terminal reader error queues owner teardown on the
-system workqueue; that worker sends the captured channel-stop operation and
-then synchronously stops the host reader. The reader callback never stops
-itself. `ub320i_stream_device_destroy()` marks the owner as shutting down,
-stops the lifecycle, detaches the reader callback and drains pending owner
-work; the caller must invoke it before freeing the device context or destroying
-the borrowed runtime/transport.
+The adapter serializes lifecycle transitions with its lifecycle mutex
+and drains asynchronous reader-error cleanup before a new start. A terminal
+reader error queues owner teardown on the system workqueue; that worker sends
+the captured channel-stop operation and then synchronously stops the host
+reader. The reader callback never stops itself.
+
+The owner must serialize explicit `start()`, `stop()`, and `destroy()` calls:
+`destroy()` is terminal, must not race an explicit operation, and no new
+operation may begin once destruction starts. This is an owner-level lifetime
+requirement, not a guarantee supplied by the lifecycle mutex alone.
+`ub320i_stream_device_destroy()` marks the owner as shutting down, stops the
+lifecycle, detaches the reader callback and drains pending owner work. The
+borrowed runtime and transport must remain alive until destroy returns
+successfully; the owner must not free the device context or those borrowed
+objects while an explicit operation is in flight.
 
 On shutdown it sends the channel stop operation (`0x07`) before stopping and
 freeing the host reader. The channel is marked potentially active before
