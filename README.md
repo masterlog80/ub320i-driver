@@ -34,6 +34,34 @@ A first Windows USBPcap session was collected on 2026-11-29. It confirms the fou
 
 The original KWorld Windows driver archive is present under `driver/Windows/`. Its package layout, x86/x64 driver identities, BDA filter declarations, binary hashes, firmware extraction and transfer path are documented in [the static driver analysis](docs/WINDOWS-DRIVER-STATIC-ANALYSIS-2026-11-29.md). The binaries were inspected statically only; none were executed.
 
+## Optional read-only EEPROM diagnostic
+
+The warm-device driver has an additional opt-in diagnostic for the captured
+58-byte EEPROM identity response. It sends only the vendor-IN request
+`0x0C`, then validates the response status, EEPROM magic, and warm-device
+VID/PID. The EEPROM payload and derived device-information bytes are wiped
+from temporary buffers and are never printed. This diagnostic does not
+initialize GPIO, write I²C registers, derive a session key, or start streaming.
+It is disabled by default.
+
+After rebuilding and installing the module, enable it for one load:
+
+```sh
+sudo modprobe -r ub320i_fw
+sudo modprobe ub320i_fw readonly_config_probe=1
+sudo dmesg -w
+```
+
+A successful check logs:
+
+```text
+read-only EEPROM identity validated (magic and warm VID/PID match)
+```
+
+The parameter is read-only for the lifetime of the module and defaults to
+false. It can be combined with the existing startup parameter only when
+separately authorized; this diagnostic alone does not enable startup.
+
 ## Operational protocol findings
 
 The x64 vendor BDA driver now provides additional static details for several request families. These remain **reverse-engineering findings**, not permission to issue experimental commands; see [the full disassembly notes](docs/WINDOWS-DRIVER-STATIC-ANALYSIS-2026-11-29.md).
