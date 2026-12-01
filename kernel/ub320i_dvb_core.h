@@ -381,7 +381,8 @@ ub320i_dvb_core_register_operational_from_session(
                          struct usb_interface *intf,
                          struct device *parent,
                          struct ub320i_crypto_session *session,
-                         const struct ub320i_transport_io *transport)
+                         const struct ub320i_transport_io *transport,
+                         bool issue_opaque_12)
 {
         int ret;
 
@@ -400,7 +401,7 @@ ub320i_dvb_core_register_operational_from_session(
         core->stream_initialized = true;
 
         ret = ub320i_stream_device_init(&core->stream_device, &core->stream,
-                                        transport);
+                                        transport, issue_opaque_12);
         if (ret)
                 goto err;
         core->stream_device_initialized = true;

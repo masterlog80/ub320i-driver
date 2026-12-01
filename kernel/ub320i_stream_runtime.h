@@ -346,6 +346,7 @@ struct ub320i_stream_device {
         ub320i_transport_u8 opaque_filter_state;
         int reader_error;
         bool shutting_down;
+        bool issue_opaque_12;
         bool initialized;
 };
 
@@ -394,6 +395,21 @@ ub320i_stream_device_prepare_filter(void *context)
 
         return ub320i_transport_prepare_channel0_filter(
                 device->transport, &device->opaque_filter_state);
+}
+
+static inline int
+ub320i_stream_device_pre_parameter_control(void *context)
+{
+        struct ub320i_stream_device *device = context;
+        ub320i_transport_u8 ignored_response;
+
+        if (!device->issue_opaque_12)
+                return 0;
+
+        /* The captured caller ignores the returned byte; preserve it opaque. */
+        return ub320i_transport_opaque_query(
+                        device->transport, UB320I_BRIDGE_REQ_OPAQUE_12,
+                        &ignored_response);
 }
 
 static inline int
@@ -450,6 +466,8 @@ static const struct ub320i_stream_lifecycle_ops
 ub320i_stream_device_lifecycle_ops = {
         .initialize_parameters = ub320i_stream_device_initialize_parameters,
         .prepare_filter = ub320i_stream_device_prepare_filter,
+        .pre_parameter_control =
+                ub320i_stream_device_pre_parameter_control,
         .start_reader = ub320i_stream_device_start_reader,
         .start_channel = ub320i_stream_device_start_channel,
         .enable_filter_run = ub320i_stream_device_set_filter_run,
@@ -461,7 +479,8 @@ ub320i_stream_device_lifecycle_ops = {
 static inline int
 ub320i_stream_device_init(struct ub320i_stream_device *device,
                           struct ub320i_stream_runtime *runtime,
-                          const struct ub320i_transport_io *transport)
+                          const struct ub320i_transport_io *transport,
+                          bool issue_opaque_12)
 {
         int ret;
 
@@ -472,6 +491,7 @@ ub320i_stream_device_init(struct ub320i_stream_device *device,
         memset(device, 0, sizeof(*device));
         device->runtime = runtime;
         device->transport = transport;
+        device->issue_opaque_12 = issue_opaque_12;
         mutex_init(&device->lifecycle_lock);
         INIT_WORK(&device->error_teardown_work,
                   ub320i_stream_device_error_teardown_worker);
