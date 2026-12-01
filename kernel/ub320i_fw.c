@@ -213,6 +213,9 @@ struct ub320i_fw_context {
 	struct mutex ap_key_lock;
 	struct key *ap_key_ref;
 	bool ap_key_attr_created;
+	bool state_attr_created;
+	bool device_config_valid;
+	u8 device_config[UB320I_CRYPTO_DEVICE_CONFIG_SIZE];
 };
 
 /*
@@ -227,16 +230,26 @@ static ssize_t ap_key_store(struct device *dev,
 {
 	struct usb_interface *intf = to_usb_interface(dev);
 	struct ub320i_fw_context *context = usb_get_intfdata(intf);
-	struct key *key;
+	struct key *key = NULL;
 	int ret = 0;
 
 	(void)attr;
 	if (!capable(CAP_SYS_ADMIN))
 		return -EPERM;
-	if (!sysfs_streq(buf, "load"))
-		return -EINVAL;
 	if (!context)
 		return -ENODEV;
+
+	if (sysfs_streq(buf, "clear")) {
+		mutex_lock(&context->ap_key_lock);
+		key = context->ap_key_ref;
+		context->ap_key_ref = NULL;
+		mutex_unlock(&context->ap_key_lock);
+		if (key)
+			key_put(key);
+		return count;
+	}
+	if (!sysfs_streq(buf, "load"))
+		return -EINVAL;
 
 	key = ub320i_keyring_request_ap_key();
 	if (IS_ERR(key))
@@ -257,16 +270,43 @@ static ssize_t ap_key_store(struct device *dev,
 		return ret;
 
 	dev_info(dev,
-		 "AP-key logon key reference provisioned; key bytes remain kernel-only\n");
+		 "AP-key logon key reference provisioned; key bytes remain kernel-only\\n");
 	return count;
 }
+
+static ssize_t state_show(struct device *dev,
+			  struct device_attribute *attr, char *buf)
+{
+	struct usb_interface *intf = to_usb_interface(dev);
+	struct ub320i_fw_context *context = usb_get_intfdata(intf);
+	bool have_key, have_config;
+	u8 device_type;
+
+	(void)attr;
+	if (!context)
+		return -ENODEV;
+
+	mutex_lock(&context->ap_key_lock);
+	have_key = context->ap_key_ref != NULL;
+	have_config = context->device_config_valid;
+	device_type = context->device_type;
+	mutex_unlock(&context->ap_key_lock);
+
+	return sysfs_emit(buf, "device_type=0x%02x\\nconfig=%s\\nap_key=%s\\n",
+			  device_type, have_config ? "ready" : "not-read",
+			  have_key ? "provisioned" : "not-provisioned");
+}
+static DEVICE_ATTR_RO(state);
 static DEVICE_ATTR_WO(ap_key);
 
 static int ub320i_read_chip_id(struct usb_interface *intf,
 			       struct usb_device *udev,
 			       u8 *device_type);
-static int ub320i_read_device_config(struct usb_interface *intf,
-				     struct usb_device *udev);
+static int ub320i_read_device_config(
+				     struct usb_interface *intf,
+				     struct usb_device *udev,
+				     u8 config_out[
+					     UB320I_CRYPTO_DEVICE_CONFIG_SIZE]);
 static void ub320i_readonly_capability_probe(struct usb_interface *intf,
 					     struct usb_device *udev);
 
@@ -375,8 +415,19 @@ static void ub320i_warm_work(struct work_struct *work)
 		return;
 	context->device_type = device_type;
 
-	if (context->run_readonly_config_probe)
-		(void)ub320i_read_device_config(context->intf, context->udev);
+	if (context->run_readonly_config_probe) {
+		u8 config[UB320I_CRYPTO_DEVICE_CONFIG_SIZE] = { 0 };
+
+		ret = ub320i_read_device_config(context->intf, context->udev,
+					       config);
+		if (!ret) {
+			mutex_lock(&context->ap_key_lock);
+			memcpy(context->device_config, config, sizeof(config));
+			context->device_config_valid = true;
+			mutex_unlock(&context->ap_key_lock);
+		}
+		memzero_explicit(config, sizeof(config));
+	}
 
 	if (context->run_readonly_capability_probe)
 		ub320i_readonly_capability_probe(context->intf, context->udev);
@@ -482,8 +533,11 @@ out:
 	return ret;
 }
 
-static int ub320i_read_device_config(struct usb_interface *intf,
-				     struct usb_device *udev)
+static int ub320i_read_device_config(
+				     struct usb_interface *intf,
+				     struct usb_device *udev,
+				     u8 config_out[
+					     UB320I_CRYPTO_DEVICE_CONFIG_SIZE])
 {
 	const struct ub320i_transport_io io = {
 		.context = udev,
@@ -493,6 +547,10 @@ static int ub320i_read_device_config(struct usb_interface *intf,
 	u8 config[UB320I_DEVICE_CONFIG_SIZE] = { 0 };
 	u8 device_info[UB320I_CRYPTO_AES128_KEY_SIZE] = { 0 };
 	int ret;
+
+	if (!config_out)
+		return -EINVAL;
+	memzero_explicit(config_out, UB320I_CRYPTO_DEVICE_CONFIG_SIZE);
 
 	ret = ub320i_transport_read_device_config(&io, config);
 	if (!ret)
@@ -508,6 +566,8 @@ static int ub320i_read_device_config(struct usb_interface *intf,
 	/* Do not retain or print EEPROM-derived identity/crypto material. */
 	memzero_explicit(device_info, sizeof(device_info));
 	memzero_explicit(config, sizeof(config));
+	if (ret)
+		memzero_explicit(config_out, UB320I_CRYPTO_DEVICE_CONFIG_SIZE);
 	return ret;
 }
 
@@ -621,6 +681,17 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 				return ret;
 			}
 			context->ap_key_attr_created = true;
+			ret = device_create_file(&intf->dev, &dev_attr_state);
+			if (ret) {
+				device_remove_file(&intf->dev, &dev_attr_ap_key);
+				context->ap_key_attr_created = false;
+				cancel_work_sync(&context->warm_work);
+				usb_set_intfdata(intf, NULL);
+				destroy_workqueue(context->workqueue);
+				usb_put_dev(context->udev);
+				return ret;
+			}
+			context->state_attr_created = true;
 		}
 		return 0;
 	}
@@ -675,6 +746,10 @@ static void ub320i_fw_disconnect(struct usb_interface *intf)
 {
 	struct ub320i_fw_context *context = usb_get_intfdata(intf);
 
+	if (context && context->state_attr_created) {
+		device_remove_file(&intf->dev, &dev_attr_state);
+		context->state_attr_created = false;
+	}
 	if (context && context->ap_key_attr_created) {
 		/* Remove and drain sysfs stores before dropping their context. */
 		device_remove_file(&intf->dev, &dev_attr_ap_key);
@@ -698,6 +773,9 @@ static void ub320i_fw_disconnect(struct usb_interface *intf)
 		mutex_unlock(&context->ap_key_lock);
 		if (key)
 			key_put(key);
+		memzero_explicit(context->device_config,
+				 sizeof(context->device_config));
+		context->device_config_valid = false;
 
 		usb_put_dev(context->udev);
 	}
