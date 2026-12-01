@@ -560,6 +560,25 @@ ub320i_stream_device_start(struct ub320i_stream_device *device)
             !device->transport)
                 return -EINVAL;
 
+        /*
+         * A notification from the previous run may already be queued on the
+         * system workqueue. Drain it before a new session can start, otherwise
+         * stale error cleanup could stop the newly started stream.
+         */
+        mutex_lock(&device->lifecycle_lock);
+        if (device->shutting_down) {
+                mutex_unlock(&device->lifecycle_lock);
+                return -ESHUTDOWN;
+        }
+        if (device->lifecycle.state == UB320I_STREAM_LIFECYCLE_RUNNING ||
+            device->lifecycle.reader_started ||
+            device->lifecycle.channel_started) {
+                mutex_unlock(&device->lifecycle_lock);
+                return -EBUSY;
+        }
+        mutex_unlock(&device->lifecycle_lock);
+        cancel_work_sync(&device->error_teardown_work);
+
         mutex_lock(&device->lifecycle_lock);
         if (device->shutting_down)
                 ret = -ESHUTDOWN;
