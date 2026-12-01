@@ -2,12 +2,14 @@
 """Unit tests for the passive UB320-i USB enumeration observer."""
 
 import importlib.util
+import sys
 from pathlib import Path
 import unittest
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / "scripts" / "observe-ub320i-enumeration.py"
 SPEC = importlib.util.spec_from_file_location("ub320i_observer", MODULE_PATH)
 observer = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = observer
 SPEC.loader.exec_module(observer)
 
 
