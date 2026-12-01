@@ -395,7 +395,7 @@ static ssize_t state_show(struct device *dev,
 			  (have_session ? "prepared" : "not-prepared"),
 			  startup_complete ? "complete" : "not-complete",
 			  startup_complete ?
-			  (issue_opaque_12 ? "scheduled" : "not-needed") : "unknown",
+			  (issue_opaque_12 ? "enabled" : "not-needed") : "unknown",
 			  dvb_registered ? "registered" :
 			  (ub320i_enable_dvb ? "available" : "disabled"));
 }
