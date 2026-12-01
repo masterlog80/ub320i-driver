@@ -95,6 +95,40 @@ A source-backed resolution requires either a direct disassembly/control-flow
 reference from the 0x164DC routine to the 0x19185 emitter or a runtime trace
 that records both execution markers in one Windows session.
 
+### Update: temporal order observed in the committed capture
+
+The committed capture (`capture/ub320i-full-session.pcapng`) contains the
+request timestamps needed to answer the *temporal* question, without any
+Windows tracing. `scripts/list_ub320i_control_requests.py` lists vendor-IN
+setup packets for the warm device (USBPcap address 8); `tests/
+test_ub320i_control_order.py` pins the results below. Times are seconds from
+the first control setup packet in the capture.
+
+| Time (s) | Vendor request | Note |
+| --- | --- | --- |
+| 41.461 / 41.462 | `0x0A`, `0x12` | first initialization pass |
+| 43.718 / 43.719 | `0x0A`, `0x12` | second initialization pass |
+| 43.846 | `0x02` read | |
+| 43.915 - 44.226 | 20 x `0x13` | the only initialization-time `0x13` block |
+| 44.555 | `0x06` | channel start |
+
+Observed facts, and their limits:
+
+- Both `0x12` submissions occur before the first `0x13` write, and no `0x12`
+  occurs after it. In the pass that issues `0x13`, the device saw
+  `0x0A`, `0x12`, a `0x02` read, then the 20 `0x13` writes, then `0x06`.
+- The first pass issues **no** `0x13` at all, so the capture contains no
+  `0x13` that precedes a `0x12`.
+- This is an observed temporal order in one Windows session on the
+  capability-false branch (the same branch the Linux probe reports on the
+  tested board). It is **not** a proof of a caller/callee edge or of the
+  behavior on other branches, and it says nothing about whether the device
+  accepts a Linux-generated session. Those questions in section 1 remain open.
+
+Practical consequence: when Linux reproduces the captured main initialization
+it should preserve this observed order (`0x0A`, `0x12`, then the `0x13` block,
+then `0x06`) rather than treating the order as unknown.
+
 ## 3. Minimal privacy-preserving Windows trace
 
 This is a proposed observation-only procedure for an authorized Windows test
