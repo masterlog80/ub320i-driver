@@ -338,6 +338,8 @@ static ssize_t session_store(struct device *dev,
 		return -EINVAL;
 
 	mutex_lock(&context->ap_key_lock);
+	ub320i_crypto_session_destroy(&context->session);
+	context->session_valid = false;
 	if (!context->device_config_valid) {
 		ret = -EAGAIN;
 		goto out_unlock;
@@ -364,7 +366,7 @@ out_unlock:
 		return ret;
 
 	dev_info(dev,
-		 "software crypto session prepared; no device parameters or stream operations were sent\\n");
+		 "software crypto session prepared; no device parameters or stream operations were sent\n");
 	return count;
 }
 static DEVICE_ATTR_WO(session);
