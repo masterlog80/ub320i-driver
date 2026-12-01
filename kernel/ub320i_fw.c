@@ -200,6 +200,7 @@ ub320i_protocol_secondary_startup_helper(struct usb_device *udev)
  */
 struct ub320i_fw_context {
 	struct work_struct firmware_work;
+	struct workqueue_struct *workqueue;
 	struct usb_interface *intf;
 	struct usb_device *udev;
 };
@@ -503,10 +504,18 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 
 		context->intf = intf;
 		context->udev = usb_get_dev(udev);
+		context->workqueue = alloc_workqueue("ub320i_fw",
+						     WQ_UNBOUND | WQ_MEM_RECLAIM,
+						     1);
+		if (!context->workqueue) {
+			usb_put_dev(context->udev);
+			return -ENOMEM;
+		}
 		INIT_WORK(&context->firmware_work, ub320i_firmware_work);
 		usb_set_intfdata(intf, context);
-		if (!schedule_work(&context->firmware_work)) {
+		if (!queue_work(context->workqueue, &context->firmware_work)) {
 			usb_set_intfdata(intf, NULL);
+			destroy_workqueue(context->workqueue);
 			usb_put_dev(context->udev);
 			return -EBUSY;
 		}
@@ -539,6 +548,7 @@ static void ub320i_fw_disconnect(struct usb_interface *intf)
 		 * devm releases the context or the USB-device reference.
 		 */
 		cancel_work_sync(&context->firmware_work);
+		destroy_workqueue(context->workqueue);
 		usb_put_dev(context->udev);
 	}
 	dev_dbg(&intf->dev, "UB320-i USB interface disconnected\n");
