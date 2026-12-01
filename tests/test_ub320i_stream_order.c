@@ -6,6 +6,7 @@
 #include "../kernel/ub320i_stream_order.h"
 
 #define SLOT_COUNT 4u
+#define EXHAUSTIVE_SLOT_COUNT 8u
 
 static void test_out_of_order_completions_are_drained_in_submit_order(void)
 {
@@ -110,6 +111,85 @@ static void test_slot_reuse_gets_a_new_sequence(void)
         assert(ub320i_stream_order_take_next(&order, slots, 2,
                                              &index, &length));
         assert(index == 0 && length == 30);
+        ub320i_stream_order_consumed(&order);
+}
+
+/*
+ * Exhaust all 8! completion permutations. This validates the order tracker
+ * independently of scheduler timing: every slot is assigned in submission
+ * order, completions arrive in an arbitrary permutation, and consumption
+ * must still produce exactly the original sequence.
+ */
+static unsigned int exhaustive_permutations;
+
+static void check_completion_permutation(const unsigned int completion_order[
+                                                  EXHAUSTIVE_SLOT_COUNT])
+{
+        struct ub320i_stream_order order;
+        struct ub320i_stream_order_slot slots[EXHAUSTIVE_SLOT_COUNT] = { 0 };
+        unsigned int index;
+        size_t length;
+        unsigned int i;
+
+        ub320i_stream_order_init(&order);
+        for (i = 0; i < EXHAUSTIVE_SLOT_COUNT; i++)
+                ub320i_stream_order_assign(&order, &slots[i]);
+
+        for (i = 0; i < EXHAUSTIVE_SLOT_COUNT; i++) {
+                unsigned int slot = completion_order[i];
+                int expected = i == 0 ? 1 : 0;
+
+                assert(ub320i_stream_order_complete(
+                               &order, &slots[slot],
+                               (size_t)(slot + 1u) * 188u) == expected);
+        }
+
+        for (i = 0; i < EXHAUSTIVE_SLOT_COUNT; i++) {
+                assert(ub320i_stream_order_take_next(
+                        &order, slots, EXHAUSTIVE_SLOT_COUNT,
+                        &index, &length));
+                assert(index == i);
+                assert(length == (size_t)(i + 1u) * 188u);
+                ub320i_stream_order_consumed(&order);
+        }
+
+        assert(order.next_consume == EXHAUSTIVE_SLOT_COUNT);
+        assert(!ub320i_stream_order_take_next(
+                &order, slots, EXHAUSTIVE_SLOT_COUNT, &index, &length));
+        assert(!order.drain_scheduled);
+        exhaustive_permutations++;
+}
+
+static void enumerate_completion_permutations(
+        unsigned int depth,
+        unsigned int order[EXHAUSTIVE_SLOT_COUNT],
+        bool used[EXHAUSTIVE_SLOT_COUNT])
+{
+        unsigned int i;
+
+        if (depth == EXHAUSTIVE_SLOT_COUNT) {
+                check_completion_permutation(order);
+                return;
+        }
+
+        for (i = 0; i < EXHAUSTIVE_SLOT_COUNT; i++) {
+                if (used[i])
+                        continue;
+                used[i] = true;
+                order[depth] = i;
+                enumerate_completion_permutations(depth + 1u, order, used);
+                used[i] = false;
+        }
+}
+
+static void test_all_eight_slot_completion_permutations(void)
+{
+        unsigned int order[EXHAUSTIVE_SLOT_COUNT] = { 0 };
+        bool used[EXHAUSTIVE_SLOT_COUNT] = { false };
+
+        exhaustive_permutations = 0;
+        enumerate_completion_permutations(0, order, used);
+        assert(exhaustive_permutations == 40320u);
 }
 
 int main(void)
@@ -118,6 +198,7 @@ int main(void)
         test_empty_completion_keeps_its_sequence_position();
         test_duplicate_completion_is_rejected();
         test_slot_reuse_gets_a_new_sequence();
-        puts("UB320-i stream completion ordering tests: PASS");
+        test_all_eight_slot_completion_permutations();
+        puts("UB320-i stream completion ordering tests: PASS (40320 permutations)");
         return 0;
 }
