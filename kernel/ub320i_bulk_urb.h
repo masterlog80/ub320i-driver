@@ -229,8 +229,10 @@ static inline void ub320i_bulk_urb_drain_worker(struct work_struct *work)
                         ub320i_stream_order_consumed(&stream->order);
                         ret = ub320i_bulk_urb_submit_locked(
                                 stream, slot, GFP_ATOMIC);
-                        if (ret)
+                        if (ret) {
                                 stream->order.drain_scheduled = false;
+                                notify_error = true;
+                        }
                 } else {
                         stream->order.drain_scheduled = false;
                 }
