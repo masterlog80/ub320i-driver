@@ -6,16 +6,23 @@
  * Portable first-feed/last-feed lifecycle manager.
  *
  * The manager stores caller-owned feed identities and invokes start only on
- * the transition 0 -> 1 and stop only on 1 -> 0. If either transition
- * callback fails, the feed set is left unchanged so the caller can retry.
- * The owner must serialize all operations.
+ * the transition 0 -> 1 and stop only on 1 -> 0. A failed start leaves the
+ * feed set unchanged. A failed final stop is different: the feed identity is
+ * removed because DVB teardown may free it even when stop_feed reports an
+ * error. stream_started remains set, allowing retry_stop() or a later final
+ * stop to retry the device-side stop without retaining a stale feed pointer.
+ * If a new feed arrives while stop is pending, it adopts the still-running
+ * stream without issuing a duplicate start. The owner must serialize all
+ * operations.
  */
 #ifdef __KERNEL__
 #include <linux/errno.h>
 #include <linux/string.h>
+#include <linux/types.h>
 #else
 #include <errno.h>
 #include <string.h>
+#include <stdbool.h>
 #endif
 
 #define UB320I_FEED_MANAGER_CAPACITY 32u
@@ -30,6 +37,7 @@ struct ub320i_feed_manager {
         void *context;
         void *active[UB320I_FEED_MANAGER_CAPACITY];
         unsigned int active_count;
+        bool stream_started;
 };
 
 static inline int
@@ -65,10 +73,11 @@ ub320i_feed_manager_start(struct ub320i_feed_manager *manager, void *feed)
         if (free_slot == UB320I_FEED_MANAGER_CAPACITY)
                 return -ENOSPC;
 
-        if (!manager->active_count) {
+        if (!manager->stream_started) {
                 ret = manager->ops->start(manager->context);
                 if (ret)
                         return ret;
+                manager->stream_started = true;
         }
 
         manager->active[free_slot] = feed;
@@ -91,15 +100,37 @@ ub320i_feed_manager_stop(struct ub320i_feed_manager *manager, void *feed)
         if (i == UB320I_FEED_MANAGER_CAPACITY)
                 return -ENOENT;
 
-        if (manager->active_count == 1) {
-                int ret = manager->ops->stop(manager->context);
-
-                if (ret)
-                        return ret;
-        }
-
         manager->active[i] = NULL;
         manager->active_count--;
+
+        if (!manager->active_count)
+                return ub320i_feed_manager_retry_stop(manager);
+
+        return 0;
+}
+
+/*
+ * Retry a device-side stop after the last DVB feed has already been detached.
+ * Safe to call from owner-controlled recovery/disconnect work. It deliberately
+ * refuses to stop while feeds remain active.
+ */
+static inline int
+ub320i_feed_manager_retry_stop(struct ub320i_feed_manager *manager)
+{
+        int ret;
+
+        if (!manager || !manager->ops)
+                return -EINVAL;
+        if (manager->active_count)
+                return -EBUSY;
+        if (!manager->stream_started)
+                return 0;
+
+        ret = manager->ops->stop(manager->context);
+        if (ret)
+                return ret;
+
+        manager->stream_started = false;
         return 0;
 }
 
