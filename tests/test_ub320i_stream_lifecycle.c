@@ -11,6 +11,7 @@
 enum mock_event {
 	MOCK_PARAMETERS = 1,
 	MOCK_FILTER_PREPARE,
+	MOCK_OPAQUE_12,
 	MOCK_READER_START,
 	MOCK_CHANNEL_START,
 	MOCK_FILTER_RUN_ENABLE,
@@ -56,6 +57,11 @@ static int mock_filter_prepare(void *context)
 	return mock_record(context, MOCK_FILTER_PREPARE);
 }
 
+static int mock_opaque_12(void *context)
+{
+	return mock_record(context, MOCK_OPAQUE_12);
+}
+
 static int mock_reader_start(void *context)
 {
 	return mock_record(context, MOCK_READER_START);
@@ -85,6 +91,7 @@ static int mock_reader_stop(void *context)
 static const struct ub320i_stream_lifecycle_ops mock_ops = {
 	.initialize_parameters = mock_parameters,
 	.prepare_filter = mock_filter_prepare,
+	.pre_parameter_control = mock_opaque_12,
 	.start_reader = mock_reader_start,
 	.start_channel = mock_channel_start,
 	.enable_filter_run = mock_filter_run,
@@ -105,7 +112,7 @@ static void assert_events(const struct lifecycle_mock *mock,
 static void test_successful_start_and_stop_order(void)
 {
 	static const int expected[] = {
-		MOCK_FILTER_PREPARE, MOCK_PARAMETERS,
+		MOCK_FILTER_PREPARE, MOCK_OPAQUE_12, MOCK_PARAMETERS,
 		MOCK_READER_START,
 		MOCK_CHANNEL_START,
 		MOCK_FILTER_RUN_ENABLE,
@@ -249,7 +256,7 @@ static void test_failed_channel_start_retains_uncertain_channel_for_retry(void)
 static void test_filter_run_failure_stops_channel_then_reader(void)
 {
 	static const int expected[] = {
-		MOCK_FILTER_PREPARE, MOCK_PARAMETERS, MOCK_READER_START, MOCK_CHANNEL_START,
+		MOCK_FILTER_PREPARE, MOCK_OPAQUE_12, MOCK_PARAMETERS, MOCK_READER_START, MOCK_CHANNEL_START,
 		MOCK_FILTER_RUN_ENABLE, MOCK_CHANNEL_STOP, MOCK_READER_STOP,
 	};
 	struct lifecycle_mock mock = {
@@ -271,7 +278,7 @@ static void test_filter_run_failure_stops_channel_then_reader(void)
 static void test_stop_attempts_reader_even_if_channel_stop_fails(void)
 {
 	static const int expected[] = {
-		MOCK_FILTER_PREPARE, MOCK_PARAMETERS, MOCK_READER_START, MOCK_CHANNEL_START,
+		MOCK_FILTER_PREPARE, MOCK_OPAQUE_12, MOCK_PARAMETERS, MOCK_READER_START, MOCK_CHANNEL_START,
 		MOCK_FILTER_RUN_ENABLE, MOCK_CHANNEL_STOP, MOCK_READER_STOP,
 		MOCK_CHANNEL_STOP,
 	};
@@ -301,7 +308,7 @@ static void test_stop_attempts_reader_even_if_channel_stop_fails(void)
 static void test_reader_stop_failure_is_retryable(void)
 {
 	static const int expected[] = {
-		MOCK_FILTER_PREPARE, MOCK_PARAMETERS, MOCK_READER_START, MOCK_CHANNEL_START,
+		MOCK_FILTER_PREPARE, MOCK_OPAQUE_12, MOCK_PARAMETERS, MOCK_READER_START, MOCK_CHANNEL_START,
 		MOCK_FILTER_RUN_ENABLE, MOCK_CHANNEL_STOP, MOCK_READER_STOP,
 		MOCK_READER_STOP,
 	};
@@ -330,7 +337,7 @@ static void test_reader_stop_failure_is_retryable(void)
 static void test_start_rollback_cleanup_failure_is_retryable(void)
 {
 	static const int expected[] = {
-		MOCK_FILTER_PREPARE, MOCK_PARAMETERS, MOCK_READER_START,
+		MOCK_FILTER_PREPARE, MOCK_OPAQUE_12, MOCK_PARAMETERS, MOCK_READER_START,
 		MOCK_CHANNEL_START, MOCK_FILTER_RUN_ENABLE,
 		MOCK_CHANNEL_STOP, MOCK_READER_STOP, MOCK_READER_STOP,
 	};
@@ -376,9 +383,48 @@ static void test_init_rejects_incomplete_operations(void)
 	assert(ub320i_stream_lifecycle_init(&lifecycle, &mock_ops, NULL) == 0);
 }
 
+static void test_optional_opaque_12_callback_can_be_omitted(void)
+{
+	static const int expected[] = {
+		MOCK_FILTER_PREPARE, MOCK_PARAMETERS, MOCK_READER_START,
+		MOCK_CHANNEL_START, MOCK_FILTER_RUN_ENABLE,
+		MOCK_CHANNEL_STOP, MOCK_READER_STOP,
+	};
+	struct ub320i_stream_lifecycle_ops ops = mock_ops;
+	struct lifecycle_mock mock = { 0 };
+	struct ub320i_stream_lifecycle lifecycle;
+
+	ops.pre_parameter_control = NULL;
+	assert(ub320i_stream_lifecycle_init(&lifecycle, &ops, &mock) == 0);
+	assert(ub320i_stream_lifecycle_start(&lifecycle) == 0);
+	assert(ub320i_stream_lifecycle_stop(&lifecycle) == 0);
+	assert_events(&mock, expected, sizeof(expected) / sizeof(expected[0]));
+}
+
+static void test_opaque_12_failure_prevents_parameter_and_reader_start(void)
+{
+	static const int expected[] = {
+		MOCK_FILTER_PREPARE, MOCK_OPAQUE_12,
+	};
+	struct lifecycle_mock mock = {
+		.fail_event = MOCK_OPAQUE_12,
+		.fail_remaining = 1,
+		.fail_error = -EREMOTEIO,
+	};
+	struct ub320i_stream_lifecycle lifecycle;
+
+	assert(ub320i_stream_lifecycle_init(&lifecycle, &mock_ops, &mock) == 0);
+	assert(ub320i_stream_lifecycle_start(&lifecycle) == -EREMOTEIO);
+	assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_FAILED);
+	assert(!lifecycle.reader_started && !lifecycle.channel_started);
+	assert_events(&mock, expected, sizeof(expected) / sizeof(expected[0]));
+}
+
 int main(void)
 {
 	test_successful_start_and_stop_order();
+	test_optional_opaque_12_callback_can_be_omitted();
+	test_opaque_12_failure_prevents_parameter_and_reader_start();
 	test_parameter_failure_has_no_reader_side_effect();
 	test_filter_prepare_failure_has_no_reader_side_effect();
 	test_reader_start_failure_is_all_or_nothing();
