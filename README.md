@@ -49,33 +49,22 @@ After the cold-probe work was moved to a dedicated unbound workqueue, a physical
 
 This validates the asynchronous cold firmware path on the tested host. The absence of the warning in this reconnect is encouraging evidence that moving firmware I/O out of the USB hub-event callback addressed the earlier delay; it does not prove that the warning can never occur on other reconnects, kernels or host controllers. Startup remained disabled, and no GPIO/I2C writes, tuner initialization, channel lock, bulk streaming, decryption or TV reception were attempted.
 
-## Optional read-only EEPROM diagnostic
+## Read-only EEPROM configuration cache
 
-The warm-device driver has an additional opt-in diagnostic for the captured
-58-byte EEPROM identity response. It sends only the vendor-IN request
-`0x0C`, then validates the response status, EEPROM magic, and warm-device
-VID/PID. The EEPROM payload and derived device-information bytes are wiped
-from temporary buffers and are never printed. This diagnostic does not
-initialize GPIO, write I²C registers, derive a session key, or start streaming.
-It is disabled by default.
+The warm-device driver reads the captured 58-byte EEPROM response with the
+vendor-IN request `0x0C` by default. It validates the response status, EEPROM
+magic and warm-device VID/PID before caching the configuration in kernel
+memory. Temporary buffers and the cached configuration are wiped on
+disconnect; EEPROM bytes and derived device-information bytes are never
+printed or exposed through sysfs.
 
-After rebuilding and installing the module, enable it for one load:
+This read-only operation does not initialize GPIO, write I²C registers,
+program the tuner, send request `0x13`, start a channel or submit bulk URBs.
+Disable it at module load with `readonly_config_probe=0` if required. The
+validated configuration is used by the explicit software-only session
+preparation interface; it is not proof that the generated session is accepted
+by the receiver.
 
-```sh
-sudo modprobe -r ub320i_fw
-sudo modprobe ub320i_fw readonly_config_probe=1
-sudo dmesg -w
-```
-
-A successful check logs:
-
-```text
-read-only EEPROM identity validated (magic and warm VID/PID match)
-```
-
-The parameter is read-only for the lifetime of the module and defaults to
-false. It can be combined with the existing startup parameter only when
-separately authorized; this diagnostic alone does not enable startup.
 
 ## Operational protocol findings
 
@@ -221,7 +210,7 @@ The rules grant USB-device access only. They do not create DVB nodes or enable D
 
 ## Native Linux kernel driver
 
-The out-of-tree kernel component is in [`kernel/`](kernel/README.md). It matches cold bootloader ID `1738:5211`, requests the verified `ub320i.fw`, and performs the four captured control-OUT transfers. On warm ID `1b80:b320`, it performs the captured read-only register-2 request (`0x17`). By default, the GPIO/I²C startup state machine is disabled; the module parameter `enable_startup` defaults to `false` and is read-only at module load. When explicitly enabled, the warm-device worker runs the reconstructed GPIO/capability/conditional-helper recovery segment. This path is mock-tested but not validated on physical hardware. The dormant `0x13` session initializer requires an explicit AP key and validated EEPROM-derived device identity; the CSPRNG registration form creates an ephemeral PC/session key. AP-key provisioning now has a root-only write-only sysfs trigger backed by a kernel `logon` key reference, but that key is not yet consumed by the hardware path. Shared feed ownership and PID aggregation are software-only; there are no production stream callbacks or hardware PID-table writes. No DVB registration is called by probe. GPIO startup, tuner initialization, live bulk-stream validation and decrypted TS validation remain incomplete.
+The out-of-tree kernel component is in [`kernel/`](kernel/README.md). It matches cold bootloader ID `1738:5211`, requests the verified `ub320i.fw`, and performs the four captured control-OUT transfers on a dedicated workqueue. The cold interface exposes `firmware_status` and a privileged `firmware_retry` trigger for failed uploads. On warm ID `1b80:b320`, it performs the captured read-only register-2 request (`0x17`) and, by default, validates/caches the read-only EEPROM configuration (`0x0C`). The GPIO/I²C startup state machine remains disabled; `enable_startup` defaults to `false` and is read-only at module load. When explicitly enabled, the warm-device worker runs the reconstructed GPIO/capability/conditional-helper recovery segment, which remains unvalidated on physical hardware. The warm interface exposes root-only `ap_key` and `session` sysfs controls: AP-key bytes are obtained from a kernel `logon` key and used only in temporary memory for CSPRNG-backed software-session derivation; derived session state is wiped on clear/disconnect. The managed DVB API can transfer that prepared session into the stream runtime and connect first/last-feed callbacks to the stream-device lifecycle, but it has no probe/sysfs caller. Registration requires validated GPIO/secondary startup, tuner/demodulator initialization and PID-table prerequisites. There are no production DVB registrations or hardware PID-table writes. Live bulk-stream validation and decrypted TS reception remain incomplete.
 
 From the repository root, the kernel module can be built, tested and installed with:
 
@@ -245,8 +234,10 @@ userspace research setup/help target; it does not build the kernel module.
 The top-level `install` target delegates to the kernel Makefile.
 
 **Binding the module to a cold device starts the firmware upload immediately**;
-binding to a warm device performs only the read-only chip-ID request. Do not
-treat this bring-up module as a working DVB receiver.
+the cold interface exposes upload status and retry after failure. Binding to a
+warm device performs read-only chip identification and EEPROM validation by
+default. Neither path starts tuner or DVB streaming. Do not treat this
+bring-up module as a working DVB receiver.
 
 ## Offline MPEG-TS validation
 
