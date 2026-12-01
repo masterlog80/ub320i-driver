@@ -130,7 +130,7 @@ static void test_successful_start_and_stop_order(void)
 
 static void test_parameter_failure_has_no_reader_side_effect(void)
 {
-	static const int expected[] = { MOCK_PARAMETERS };
+	static const int expected[] = { MOCK_FILTER_PREPARE, MOCK_PARAMETERS };
 	struct lifecycle_mock mock = {
 		.fail_event = MOCK_PARAMETERS,
 		.fail_remaining = 1,
