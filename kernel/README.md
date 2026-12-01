@@ -10,9 +10,13 @@ explicit, disabled-by-default `enable_startup` module parameter. It is
 ## Scope
 
 The module matches the cold bootloader USB ID `1738:5211` and the warm
-firmware-loaded ID `1b80:b320`. On the cold device it requests `ub320i.fw`
-through the Linux firmware loader and sends the four confirmed vendor
-control-OUT transfers. On the warm device, the default behavior is one read-only register-2
+firmware-loaded ID `1b80:b320`. On the cold device, probe schedules a dedicated system-workqueue
+job and returns promptly. That worker requests `ub320i.fw` and sends the
+four confirmed vendor control-OUT transfers. The per-interface worker
+context holds a USB-device reference; disconnect synchronously cancels or
+drains the job before releasing that reference and the devm-managed context.
+Firmware loading/upload errors are reported asynchronously in the kernel
+log because probe has already returned success. On the warm device, the default behavior is one read-only register-2
 identification request (`bRequest=0x17`, vendor IN, `wValue=0x0002`,
 `wIndex=0`, `wLength=3`) with the status byte and two returned ID bytes logged.
 The separate `enable_startup=1` module parameter opts into the reconstructed
@@ -94,9 +98,11 @@ parameter was kept disabled throughout.
 
 The reconnect log also contained the generic kernel warning
 `workqueue: hub_event hogged CPU for >13333us` during USB re-enumeration.
-The device nevertheless completed re-enumeration and all read-only checks.
-The warning is recorded as an outstanding host/kernel observation; current
-evidence does not establish that it originates in this driver.
+The cold probe previously performed firmware loading and four synchronous
+USB control transfers before returning. The implementation now moves those
+operations to a separate system-workqueue job; this removes that known
+blocking work from the hub-event callback, but the warning must be checked
+again on the physical host before claiming it is resolved.
 
 ## Protocol request builders and host tests
 
