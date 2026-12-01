@@ -1201,3 +1201,35 @@ does not justify changing the UB320-i firmware or its captured index.
 Reference:
 - https://github.com/dtebbs/dvb-usb-mtvhd/blob/master/asv5211.c
 - https://github.com/dtebbs/dvb-usb-mtvhd/blob/master/mtvhd-v1.c
+
+
+## Optional read-only capability diagnostic
+
+The warm-device probe has a second opt-in diagnostic,
+`readonly_capability_probe=1`. It repeats the captured type-`0x11`
+capability read (vendor-IN request `0x02`, encoded address `0x5A`,
+register `0x09`) up to the vendor's ten-attempt limit. It reports the
+two-byte status/value response and distinguishes a complete response with
+unsupported status from a USB transport failure.
+
+The observed UB320-i capture returns `00 11` on every attempt. A status
+byte other than `01` is therefore reported as an unsupported capability
+result, not as a failed USB transfer. The diagnostic is read-only: it does
+not send GPIO, I2C-write, tuner, bridge, filter or stream commands. It is
+disabled by default and independent of `enable_startup`.
+
+To run it together with the already validated EEPROM check:
+
+```bash
+sudo modprobe -r ub320i_fw
+sudo modprobe ub320i_fw readonly_config_probe=1 readonly_capability_probe=1
+sudo dmesg -w
+```
+
+For the captured response, expect a message similar to:
+
+```text
+read-only capability probe: unsupported status=00 value=11 attempts=10 (complete USB responses)
+```
+
+Do not enable `enable_startup` for this test.
