@@ -1,4 +1,4 @@
-.PHONY: setup probe firmware-plan install-rules clean
+.PHONY: setup probe firmware-plan install-rules clean kernel kernel-clean install test
 
 FW_FILE := firmware/ub320i.fw
 
@@ -14,6 +14,19 @@ probe:
 
 firmware-plan:
 	python3 load_firmware.py $(FW_FILE) --dry-run
+
+kernel:
+	$(MAKE) -C kernel
+
+kernel-clean:
+	$(MAKE) -C kernel clean
+
+# Install the out-of-tree kernel module and firmware. Run with sudo.
+install:
+	$(MAKE) -C kernel install
+
+test:
+	$(MAKE) -C tests clean test
 
 install-rules:
 	sudo install -D -m 0644 driver/90-ub320i.rules /etc/udev/rules.d/90-ub320i.rules
