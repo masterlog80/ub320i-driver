@@ -207,6 +207,8 @@ struct ub320i_fw_context {
 	struct usb_interface *intf;
 	struct usb_device *udev;
 	u8 device_type;
+	int chip_id_status;
+	int eeprom_status;
 	bool run_readonly_config_probe;
 	bool run_readonly_capability_probe;
 	bool run_startup;
@@ -359,6 +361,7 @@ static ssize_t state_show(struct device *dev,
 	struct ub320i_fw_context *context = usb_get_intfdata(intf);
 	bool have_key, have_config, have_session;
 	u8 device_type;
+	int chip_id_status, eeprom_status;
 
 	(void)attr;
 	if (!context)
@@ -369,11 +372,14 @@ static ssize_t state_show(struct device *dev,
 	have_config = context->device_config_valid;
 	have_session = context->session_valid;
 	device_type = context->device_type;
+	chip_id_status = context->chip_id_status;
+	eeprom_status = context->eeprom_status;
 	mutex_unlock(&context->state_lock);
 
 	return sysfs_emit(buf,
-			  "device_type=0x%02x\nconfig=%s\nap_key=%s\nsession=%s\n",
-			  device_type, have_config ? "ready" : "not-read",
+			  "device_type=0x%02x\nchip_id_status=%d\neeprom_status=%d\nconfig=%s\nap_key=%s\nsession=%s\n",
+			  device_type, chip_id_status, eeprom_status,
+			  have_config ? "ready" : "not-cached",
 			  have_key ? "provisioned" : "not-provisioned",
 			  have_session ? "prepared" : "not-prepared");
 }
@@ -566,25 +572,30 @@ static void ub320i_warm_work(struct work_struct *work)
 
 	ret = ub320i_read_chip_id(context->intf, context->udev,
 				  &device_type);
+	mutex_lock(&context->state_lock);
+	context->chip_id_status = ret;
+	if (!ret)
+		context->device_type = device_type;
+	else if (context->run_readonly_config_probe)
+		context->eeprom_status = -ECANCELED;
+	mutex_unlock(&context->state_lock);
 	if (ret)
 		return;
-	mutex_lock(&context->state_lock);
-	context->device_type = device_type;
-	mutex_unlock(&context->state_lock);
 
 	if (context->run_readonly_config_probe) {
 		u8 config[UB320I_CRYPTO_DEVICE_CONFIG_SIZE] = { 0 };
 
 		ret = ub320i_read_device_config(context->intf, context->udev,
 					       config);
+		mutex_lock(&context->state_lock);
+		context->eeprom_status = ret;
 		if (!ret) {
-			mutex_lock(&context->state_lock);
 			memcpy(context->device_config, config, sizeof(config));
 			context->device_config_valid = true;
 			ub320i_crypto_session_destroy(&context->session);
 			context->session_valid = false;
-			mutex_unlock(&context->state_lock);
 		}
+		mutex_unlock(&context->state_lock);
 		memzero_explicit(config, sizeof(config));
 	}
 
@@ -807,6 +818,9 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 			context->intf = intf;
 			mutex_init(&context->state_lock);
 			context->udev = usb_get_dev(udev);
+			context->chip_id_status = -EINPROGRESS;
+			context->eeprom_status = ub320i_enable_readonly_config_probe ?
+						-EINPROGRESS : -EOPNOTSUPP;
 			context->run_readonly_config_probe =
 				ub320i_enable_readonly_config_probe;
 			context->run_readonly_capability_probe =
