@@ -97,8 +97,11 @@ err_session:
 
 /*
  * Prepare the software chain with explicit AP and PC/session keys plus the
- * raw 58-byte device configuration response. No URB is allocated/submitted
- * and no device control request is sent here.
+ * raw 58-byte device configuration response. The caller must supply an AP key
+ * selected from the confirmed effective HPVR profile; this API neither
+ * selects nor validates the AP-key branch. The candidate key used by the
+ * synthetic KAT is not approved for physical operation. No URB is
+ * allocated/submitted and no device control request is sent here.
  */
 static inline int
 ub320i_stream_runtime_init(struct ub320i_stream_runtime *runtime,
@@ -133,11 +136,14 @@ ub320i_stream_runtime_init(struct ub320i_stream_runtime *runtime,
 }
 
 /*
- * Linux-native session initializer. A fresh random 16-byte PC/session input
- * is generated and wiped inside the crypto helper; only the derived AES
- * context and 0x13 parameter bytes remain in the runtime. This is plausible
- * from static code flow but has not been accepted/validated by the hardware.
- * It sends no USB requests and submits no URBs.
+ * Linux-native session initializer. The caller must supply an AP key selected
+ * from the confirmed effective HPVR profile; this API neither selects nor
+ * validates the AP-key branch. The candidate key used by the synthetic KAT
+ * is not approved for physical operation. A fresh random 16-byte PC/session
+ * input is generated and wiped inside the crypto helper; only the derived
+ * AES context and 0x13 parameter bytes remain in the runtime. This is
+ * plausible from static code flow but has not been accepted/validated by the
+ * hardware. It sends no USB requests and submits no URBs.
  */
 static inline int
 ub320i_stream_runtime_init_random(
