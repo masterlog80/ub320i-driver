@@ -815,15 +815,20 @@ sudo apt install build-essential linux-headers-$(uname -r)
 make
 ```
 
-The request-builder, operational-transport and secondary-helper revisions
-passed clean `W=1` out-of-tree builds against the Ubuntu 24.04.5 target kernel
-`6.8.0-151-generic`; their `vermagic` matched the running kernel. The three
-host test targets also passed on that earlier revision. This complete
-state-machine revision expands the protocol and startup tests to cover the
-capability read, both main-flow branches, retry chronology and dynamic
-parameter vector. Its new test/build results are pending validation on the
-target VM. GCC emitted only
-a compiler executable-name warning (`gcc-13` versus
+The current revision passed GitHub Actions on commit
+`b0fd4cab7882196214dbb455f3bacef3c735745f`: the `kernel-build` job completed
+a `W=1` out-of-tree build and checked the `enable_startup` module parameter;
+the `host-tests` job verified the recovered firmware digest and ran the full
+host regression suite. The same source revision was built and installed on
+Ubuntu 24.04.5 with kernel `6.8.0-151-generic`. The local `W=1` build
+succeeded, the module loaded and unloaded cleanly, and the live parameter
+reported `N`. The CPU-only crypto KAT also reported PASS. The warm tuner
+bound as `1b80:b320`; its read-only register-2 response was status `01`,
+ID `11 52` (ASV5211 type `0x11`). This warm-device observation does not
+replace the pending cold-to-warm test of the final disconnect-callback
+revision described below.
+
+GCC emitted only a compiler executable-name warning (`gcc-13` versus
 `x86_64-linux-gnu-gcc-13`; both report GCC 13.3.0). BTF generation was
 skipped because `vmlinux` is unavailable; this did not fail the module
 build. The installed firmware SHA-256 was
