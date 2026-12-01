@@ -505,11 +505,13 @@ caller's output buffer.
 The dormant `ub320i_stream_runtime_init()` retains its deterministic
 AP/PC-key form for tests and controlled callers. The additional
 `ub320i_stream_runtime_init_random()` accepts an explicit AP key and raw
-58-byte configuration response. The runtime convenience initializers that
-silently selected the candidate normal/default AP key have been removed;
-runtime setup now requires an explicitly supplied AP key. The CPU-only KAT
-still exercises candidate-key derivation using synthetic inputs without
-logging or retaining the random input. None of these paths has been validated
+58-byte configuration response. The runtime convenience initializers
+that silently selected the candidate normal/default AP key have been
+removed; runtime setup now requires an explicitly supplied AP key. The
+candidate key and its random-session smoke test are confined to the
+CPU-only `ub320i_crypto_kat` test module; the production `ub320i_fw` module
+does not include that candidate key. The install target installs only
+`ub320i_fw.ko`, not the KAT module. None of these paths has been validated
 against a live device.
 
 The config-read helper and runtime remain disconnected from probe. No
