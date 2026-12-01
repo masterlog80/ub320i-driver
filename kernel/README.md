@@ -1135,6 +1135,11 @@ The registration API now has four caller-controlled forms:
 - `ub320i_dvb_core_register()` accepts explicit AP and PC/session keys.
 - `ub320i_dvb_core_register_random()` accepts an explicit AP key and creates
 a fresh CSPRNG-backed PC/session key.
+- `ub320i_dvb_core_register_operational_from_session()` connects the
+managed first/last-feed owner to the concrete stream-device lifecycle. It
+requires completed GPIO/secondary startup, tuner/demodulator initialization
+and required PID-table setup before registration. It is not called from probe;
+DVB feed activation and frontend tuning issue state-changing USB operations.
 - `ub320i_dvb_core_register_managed_from_session()` transfers an already
 prepared software session into the stream runtime, wiping the source session.
 It still requires injected stream callbacks and registers software nodes only.
