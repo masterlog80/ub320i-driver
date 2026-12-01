@@ -74,20 +74,29 @@ same `srcversion` (`34C23163BD826459D987FAE`). With
    `11 52` (ASV5211 type `0x11`).
 6. The passive observer independently reported PASS for the cold-to-warm
    transition.
-7. With the separate `readonly_config_probe=1` parameter enabled, the
-   read-only `0x0C` EEPROM diagnostic validated the response status, magic
-   and warm VID/PID. It did not log the EEPROM payload or derived identity
-   bytes.
+7. With `readonly_config_probe=1`, the read-only `0x0C` EEPROM
+   diagnostic validated the response status, magic and warm VID/PID. It did
+   not log the EEPROM payload or derived identity bytes.
+8. With `readonly_capability_probe=1`, the vendor-IN `0x02` capability
+   diagnostic returned `status=00 value=11` on all ten attempts, with
+   complete USB responses. This matches the Windows capture and confirms
+   that the capability is reported unsupported; it is not a USB transport
+   failure.
 
 The installed firmware was 16,384 bytes with SHA-256
 `46d0b61554f436516445a8afbc7114de434cc7d13a8bc964cb870d68c090967`.
-The test validates firmware loading, USB re-enumeration, read-only chip
-identification and EEPROM identity validation on this host/kernel
-combination. A separate read-only capability diagnostic has been added but
-its physical result is still pending. It does **not** validate GPIO startup,
-tuner/demodulator initialization, channel lock, bulk streaming, decryption,
-MPEG-TS validity or TV reception. The `enable_startup` parameter was kept
-disabled throughout.
+These checks validate firmware loading, USB re-enumeration, read-only chip
+identification, EEPROM identity and the captured unsupported-capability
+result on this host/kernel combination. They do **not** validate GPIO
+startup, tuner/demodulator initialization, channel lock, bulk streaming,
+decryption, MPEG-TS validity or TV reception. The `enable_startup`
+parameter was kept disabled throughout.
+
+The reconnect log also contained the generic kernel warning
+`workqueue: hub_event hogged CPU for >13333us` during USB re-enumeration.
+The device nevertheless completed re-enumeration and all read-only checks.
+The warning is recorded as an outstanding host/kernel observation; current
+evidence does not establish that it originates in this driver.
 
 ## Protocol request builders and host tests
 
