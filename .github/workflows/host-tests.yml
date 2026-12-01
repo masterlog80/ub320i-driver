@@ -22,6 +22,8 @@ jobs:
           printf '%s  %s\n' '46d0b61554f436516445a8aafbc7114de434cc7d13a8bc964cb870d68c090967' 'firmware/ub320i.fw' | sha256sum --check --strict
       - name: Run host-side test suite
         run: make -C tests clean test
+      - name: Test passive USB enumeration observer
+        run: python3 tests/test_observe_ub320i_enumeration.py
 
   kernel-build:
     runs-on: ubuntu-24.04
