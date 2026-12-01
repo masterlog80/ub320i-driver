@@ -186,6 +186,10 @@ No hardware action is permitted at this stage until offline evidence answers:
   physical device;
 - the exact request-0x12 / request-0x13 ordering or a defensible reason
   that the order is immaterial;
+  (**Update:** the committed capture shows both `0x12` submissions before the
+  first `0x13` write in one Windows session; see
+  `TYPE11-SESSION-ACCEPTANCE-AND-ORDERING-2026-12-01.md`. Only the temporal
+  order is established; session acceptance and the AP-key profile remain open.)
 - the effective AP-key profile branch used by the Windows application.
 
 If those cannot be resolved offline, the only acceptable next evidence is a
