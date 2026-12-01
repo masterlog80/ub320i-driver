@@ -1,11 +1,15 @@
-# UB320-i kernel bring-up: firmware loader
+# UB320-i Linux USB/DVB driver bring-up
 
 This directory contains the early native Linux kernel component for the KWorld
 UB320-i (AsicEN ASV5211). It performs the verified cold-boot firmware upload
 and a read-only register-2 identification on the warm device. A reconstructed
 GPIO/capability/secondary-helper startup segment is available only through the
 explicit, disabled-by-default `enable_startup` module parameter. It is
-**not yet a complete DVB driver** and does not register a DVB adapter or frontend.
+An experimental DVB frontend/demux path is available only through the
+separate, disabled-by-default `enable_dvb` module parameter and a privileged
+manual sysfs registration command after startup and session preparation.
+Normal USB binding does not register DVB nodes, and physical reception is not
+yet validated.
 
 ## Scope
 
@@ -86,9 +90,10 @@ printf 'register\n' > /sys/bus/usb/devices/DEVICE/dvb
 The `dvb` attribute accepts `register` and `unregister`. Registration itself
 only creates the DVB adapter, frontend and demux nodes; it does not start USB
 streaming. A frontend tune request writes the tuner frequency. The first demux
-feed then invokes the managed stream lifecycle: filter preparation, the
-session-derived 20 request-`0x13` writes, host bulk reader, channel start
-request `0x06`, and filter-run enable. The last feed stops the channel and
+feed then invokes the managed stream lifecycle: filter preparation, optional
+request `0x12` when the capability probe failed, the session-derived 20
+request-`0x13` writes, host bulk reader, channel start request `0x06`, and
+filter-run enable. The last feed stops the channel and
 reader. USB disconnect has a separate teardown path that quiesces host URBs
 without trying to send a stop command to a vanished device.
 
