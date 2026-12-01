@@ -23,8 +23,7 @@ upload. It refuses concurrent retries and retries after success. This allows
 recovery from transient firmware-loading/USB errors without unplugging the
 receiver; all attempts remain on the dedicated workqueue.
 
-Firmware loading/upload errors are reported asynchronously in the kernel
-log because probe has already returned success. On the warm device, the default behavior is one read-only register-2
+On the warm device, the default behavior is one read-only register-2
 identification request (`bRequest=0x17`, vendor IN, `wValue=0x0002`,
 `wIndex=0`, `wLength=3`) with the status byte and two returned ID bytes logged.
 The helper `scripts/provision_ap_key.sh` provisions a 16-byte raw AP-key
