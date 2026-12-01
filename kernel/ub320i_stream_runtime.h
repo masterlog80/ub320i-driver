@@ -390,8 +390,42 @@ struct ub320i_stream_device {
         struct ub320i_stream_lifecycle lifecycle;
         struct ub320i_stream_runtime *runtime;
         const struct ub320i_transport_io *transport;
+        struct mutex lifecycle_lock;
+        struct work_struct error_teardown_work;
         ub320i_transport_u8 opaque_filter_state;
+        int reader_error;
+        bool shutting_down;
+        bool initialized;
 };
+
+/*
+ * The bulk-reader error callback runs on the reader's ordered workqueue.
+ * It only records the error and queues teardown on the system workqueue;
+ * it must never stop the reader synchronously from its own workqueue.
+ */
+static inline void
+ub320i_stream_device_reader_error(void *context, int status)
+{
+        struct ub320i_stream_device *device = context;
+
+        WRITE_ONCE(device->reader_error, status);
+        if (!READ_ONCE(device->shutting_down))
+                schedule_work(&device->error_teardown_work);
+}
+
+/* Process-context owner cleanup, serialized against explicit start/stop. */
+static inline void
+ub320i_stream_device_error_teardown_worker(struct work_struct *work)
+{
+        struct ub320i_stream_device *device =
+                container_of(work, struct ub320i_stream_device,
+                             error_teardown_work);
+
+        mutex_lock(&device->lifecycle_lock);
+        if (!device->shutting_down)
+                (void)ub320i_stream_lifecycle_stop(&device->lifecycle);
+        mutex_unlock(&device->lifecycle_lock);
+}
 
 static inline int
 ub320i_stream_device_initialize_parameters(void *context)
@@ -487,29 +521,89 @@ ub320i_stream_device_init(struct ub320i_stream_device *device,
         memset(device, 0, sizeof(*device));
         device->runtime = runtime;
         device->transport = transport;
+        mutex_init(&device->lifecycle_lock);
+        INIT_WORK(&device->error_teardown_work,
+                  ub320i_stream_device_error_teardown_worker);
         ret = ub320i_stream_lifecycle_init(
                 &device->lifecycle, &ub320i_stream_device_lifecycle_ops,
                 device);
         if (ret)
-                memzero_explicit(device, sizeof(*device));
+                goto err_mutex;
+
+        ret = ub320i_bulk_urb_set_error_handler(
+                &runtime->bulk, ub320i_stream_device_reader_error, device);
+        if (ret)
+                goto err_mutex;
+
+        device->initialized = true;
+        return 0;
+
+err_mutex:
+        mutex_destroy(&device->lifecycle_lock);
+        memzero_explicit(device, sizeof(*device));
         return ret;
 }
 
-/* Caller must serialize start/stop against device teardown. */
+/*
+ * Start/stop are serialized with asynchronous reader-error teardown. Startup
+ * remains an explicit caller operation; initialization never starts hardware.
+ */
 static inline int
 ub320i_stream_device_start(struct ub320i_stream_device *device)
 {
-        if (!device || !device->runtime || !device->transport)
+        int ret;
+
+        if (!device || !device->initialized || !device->runtime ||
+            !device->transport)
                 return -EINVAL;
-        return ub320i_stream_lifecycle_start(&device->lifecycle);
+
+        mutex_lock(&device->lifecycle_lock);
+        if (device->shutting_down)
+                ret = -ESHUTDOWN;
+        else
+                ret = ub320i_stream_lifecycle_start(&device->lifecycle);
+        mutex_unlock(&device->lifecycle_lock);
+        return ret;
 }
 
 static inline int
 ub320i_stream_device_stop(struct ub320i_stream_device *device)
 {
-        if (!device || !device->runtime || !device->transport)
+        int ret;
+
+        if (!device || !device->initialized || !device->runtime ||
+            !device->transport)
                 return -EINVAL;
-        return ub320i_stream_lifecycle_stop(&device->lifecycle);
+
+        mutex_lock(&device->lifecycle_lock);
+        ret = ub320i_stream_lifecycle_stop(&device->lifecycle);
+        mutex_unlock(&device->lifecycle_lock);
+        return ret;
+}
+
+/*
+ * Final owner teardown. Mark shutdown before stopping so a racing reader
+ * notification cannot enqueue new owner work. Stop quiesces the reader;
+ * cancel the already queued owner work only after dropping lifecycle_lock,
+ * because that worker takes the same lock.
+ */
+static inline int
+ub320i_stream_device_destroy(struct ub320i_stream_device *device)
+{
+        int ret;
+
+        if (!device || !device->initialized)
+                return -EINVAL;
+
+        mutex_lock(&device->lifecycle_lock);
+        device->shutting_down = true;
+        ret = ub320i_stream_lifecycle_stop(&device->lifecycle);
+        mutex_unlock(&device->lifecycle_lock);
+
+        cancel_work_sync(&device->error_teardown_work);
+        device->initialized = false;
+        mutex_destroy(&device->lifecycle_lock);
+        return ret;
 }
 
 #endif /* __KERNEL__ */
