@@ -786,6 +786,12 @@ static void ub320i_warm_work(struct work_struct *work)
 
 		ret = ub320i_read_device_config(context->intf, context->udev,
 					       config);
+		/* Never cache a response that lacks the OK status byte. */
+		if (!ret && config[0] != UB320I_EEPROM_STATUS_OK) {
+			dev_warn(&context->intf->dev,
+				 "EEPROM configuration cache was empty or invalid; session preparation will be unavailable\n");
+			ret = -EREMOTEIO;
+		}
 		if (!ret) {
 			mutex_lock(&context->state_lock);
 			memcpy(context->device_config, config, sizeof(config));
@@ -929,10 +935,16 @@ static int ub320i_read_device_config(
 	if (!ret)
 		ret = ub320i_crypto_build_device_info_from_config(config,
 							  device_info);
-	if (!ret)
+	if (!ret) {
+		/*
+		 * Hand the validated response to the caller. Without this copy the
+		 * caller caches the zeroed output buffer as "valid" configuration,
+		 * and session derivation later fails on the status byte.
+		 */
+		memcpy(config_out, config, UB320I_CRYPTO_DEVICE_CONFIG_SIZE);
 		dev_info(&intf->dev,
 			 "read-only EEPROM identity validated (magic and warm VID/PID match)\n");
-	else
+	} else
 		dev_warn(&intf->dev,
 			 "read-only EEPROM identity check failed: %d\n", ret);
 
