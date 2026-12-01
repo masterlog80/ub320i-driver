@@ -155,6 +155,10 @@ ub320i_transport_i2c_read_retry(const struct ub320i_transport_io *io,
                 if (!ret)
                         return 0;
 
+                /* A removed device cannot recover; do not keep retrying. */
+                if (ub320i_error_is_device_gone(ret))
+                        return ret;
+
                 if (attempt + 1u < UB320I_RETRY_MAX_ATTEMPTS &&
                     io->delay_ms)
                         io->delay_ms(io->context, UB320I_RETRY_DELAY_MS);
@@ -201,6 +205,10 @@ ub320i_transport_i2c_write(const struct ub320i_transport_io *io,
 
 		if (ret >= 0)
 			ret = -EREMOTEIO;
+
+		/* A removed device cannot recover; do not keep retrying. */
+		if (ub320i_error_is_device_gone(ret))
+			return ret;
 
 		if (attempt + 1u < UB320I_RETRY_MAX_ATTEMPTS &&
 		    io->delay_ms)
