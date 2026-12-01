@@ -156,7 +156,7 @@ static void ub320i_crypto_pipeline_kat_record(
 
 static int __init ub320i_crypto_kat_init(void)
 {
-	/* Deterministic AP-key candidate for the synthetic CPU-only vector. */
+	/* Test-only AP-key candidate for the synthetic CPU-only vector. */
 	static const u8 test_ap_key[UB320I_CRYPTO_AES128_KEY_SIZE] = {
 		0x07, 0x44, 0xb8, 0x6e, 0xbf, 0x99, 0x46, 0x72,
 		0xbd, 0xcb, 0x76, 0x38, 0xd9, 0x86, 0xf0, 0x98,
@@ -277,12 +277,6 @@ static int __init ub320i_crypto_kat_init(void)
 	session = kzalloc(sizeof(*session), GFP_KERNEL);
 	if (!session) {
 		ret = -ENOMEM;
-		goto out_error;
-	}
-
-	if (memcmp(ub320i_crypto_default_ap_key, test_ap_key,
-		   sizeof(test_ap_key))) {
-		ret = -EINVAL;
 		goto out_error;
 	}
 
@@ -440,8 +434,8 @@ static int __init ub320i_crypto_kat_init(void)
 	pipeline_input = NULL;
 
 	/* Smoke-test the random-session path without exposing its key material. */
-	ret = ub320i_crypto_session_derive_default_random_from_config(
-		session, captured_device_config);
+	ret = ub320i_crypto_session_derive_random_from_config(
+		session, test_ap_key, captured_device_config);
 	if (ret || !session->initialized) {
 		ret = -EINVAL;
 		goto out_error;
