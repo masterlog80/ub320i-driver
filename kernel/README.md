@@ -280,13 +280,19 @@ kills submitted URBs and cancels the drain worker before buffers are released.
 Allocation or initial-submit failure rolls back all resources.
 
 On a terminal completion-status, overflow, consumer, or re-submit error the
-adapter records `failed` and `last_status`; it does not automatically stop
-the reader, issue the device-side `0x07` command, or invoke an owner error
-callback. The eventual device owner must observe that state and arrange
-synchronous teardown from a separate process-context path. The data callback
-and drain worker must not call stop/destroy on their own reader. This error
-notification/owner integration is still pending; the adapter is not connected
-to probe or DVB registration.
+adapter records `failed` and the first `last_status`. An optional owner error
+handler can be installed with `ub320i_bulk_urb_set_error_handler()` before
+starting the reader. It is invoked at most once in process context on the
+reader's ordered workqueue. The handler must only schedule teardown on a
+different workqueue or otherwise defer it; it must not synchronously stop or
+destroy this reader, because that would wait for the current work item.
+Explicit stop suppresses pending notifications and synchronously cancels both
+the drain and notification work before releasing buffers. Initial-start
+rollback does the same. The adapter still does not automatically issue the
+device-side `0x07` command: the eventual device owner must perform the
+device-specific shutdown sequence and then stop the host reader. This owner
+callback is an integration seam only; it is not connected to probe or DVB
+registration.
 
 The host regression suite exhaustively checks all 40,320 completion
 permutations for the eight-slot ring. It also explores all 128 placements of
