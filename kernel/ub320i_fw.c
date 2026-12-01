@@ -7,6 +7,7 @@
  * helper startup segment is strictly opt-in via enable_startup=false by
  * default. No DVB frontend is registered.
  */
+#include <linux/capability.h>
 #include <linux/delay.h>
 #include <linux/firmware.h>
 #include <linux/module.h>
@@ -44,6 +45,7 @@
 #include "ub320i_ts_packet.h"
 #include "ub320i_ts_monitor.h"
 #include "ub320i_ts_sink.h"
+#include "ub320i_keyring.h"
 
 #define UB320I_VENDOR_ID          0x1738
 #define UB320I_BOOTLOADER_PRODUCT 0x5211
@@ -208,7 +210,57 @@ struct ub320i_fw_context {
 	bool run_readonly_config_probe;
 	bool run_readonly_capability_probe;
 	bool run_startup;
+	struct mutex ap_key_lock;
+	struct key *ap_key_ref;
+	bool ap_key_attr_created;
 };
+
+/*
+ * Load a pre-provisioned logon key from the writing process's keyrings.
+ * This sysfs store runs synchronously in the writer's task context; never
+ * move request_key() into probe or the warm-device workqueue, whose
+ * credentials do not belong to the provisioning process.
+ */
+static ssize_t ap_key_store(struct device *dev,
+			    struct device_attribute *attr,
+			    const char *buf, size_t count)
+{
+	struct usb_interface *intf = to_usb_interface(dev);
+	struct ub320i_fw_context *context = usb_get_intfdata(intf);
+	struct key *key;
+	int ret = 0;
+
+	(void)attr;
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	if (!sysfs_streq(buf, "load"))
+		return -EINVAL;
+	if (!context)
+		return -ENODEV;
+
+	key = ub320i_keyring_request_ap_key();
+	if (IS_ERR(key))
+		return PTR_ERR(key);
+
+	mutex_lock(&context->ap_key_lock);
+	if (context->ap_key_ref) {
+		ret = -EALREADY;
+	} else {
+		context->ap_key_ref = key;
+		key = NULL;
+	}
+	mutex_unlock(&context->ap_key_lock);
+
+	if (key)
+		key_put(key);
+	if (ret)
+		return ret;
+
+	dev_info(dev,
+		 "AP-key logon key reference provisioned; key bytes remain kernel-only\n");
+	return count;
+}
+static DEVICE_ATTR_WO(ap_key);
 
 static int ub320i_read_chip_id(struct usb_interface *intf,
 			       struct usb_device *udev,
@@ -517,6 +569,7 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 			   const struct usb_device_id *id)
 {
 	struct usb_device *udev = interface_to_usbdev(intf);
+	int ret;
 
 	if (id->idVendor == UB320I_WARM_VENDOR_ID &&
 	    id->idProduct == UB320I_WARM_PRODUCT) {
@@ -533,6 +586,7 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 				return -ENOMEM;
 
 			context->intf = intf;
+			mutex_init(&context->ap_key_lock);
 			context->udev = usb_get_dev(udev);
 			context->run_readonly_config_probe =
 				ub320i_enable_readonly_config_probe;
@@ -558,6 +612,15 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 				usb_put_dev(context->udev);
 				return -EBUSY;
 			}
+			ret = device_create_file(&intf->dev, &dev_attr_ap_key);
+			if (ret) {
+				cancel_work_sync(&context->warm_work);
+				usb_set_intfdata(intf, NULL);
+				destroy_workqueue(context->workqueue);
+				usb_put_dev(context->udev);
+				return ret;
+			}
+			context->ap_key_attr_created = true;
 		}
 		return 0;
 	}
@@ -572,6 +635,7 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 			return -ENOMEM;
 
 		context->intf = intf;
+		mutex_init(&context->ap_key_lock);
 		context->udev = usb_get_dev(udev);
 		context->workqueue = alloc_workqueue("ub320i_io",
 						     WQ_UNBOUND | WQ_MEM_RECLAIM,
@@ -611,8 +675,15 @@ static void ub320i_fw_disconnect(struct usb_interface *intf)
 {
 	struct ub320i_fw_context *context = usb_get_intfdata(intf);
 
+	if (context && context->ap_key_attr_created) {
+		/* Remove and drain sysfs stores before dropping their context. */
+		device_remove_file(&intf->dev, &dev_attr_ap_key);
+		context->ap_key_attr_created = false;
+	}
 	usb_set_intfdata(intf, NULL);
 	if (context) {
+		struct key *key;
+
 		/*
 		 * Wait for an in-flight request_firmware()/USB transfer before
 		 * devm releases the context or the USB-device reference.
@@ -620,6 +691,14 @@ static void ub320i_fw_disconnect(struct usb_interface *intf)
 		cancel_work_sync(&context->firmware_work);
 		cancel_work_sync(&context->warm_work);
 		destroy_workqueue(context->workqueue);
+
+		mutex_lock(&context->ap_key_lock);
+		key = context->ap_key_ref;
+		context->ap_key_ref = NULL;
+		mutex_unlock(&context->ap_key_lock);
+		if (key)
+			key_put(key);
+
 		usb_put_dev(context->udev);
 	}
 	dev_dbg(&intf->dev, "UB320-i USB interface disconnected\n");

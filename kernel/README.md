@@ -1049,6 +1049,40 @@ composition remains compile-checked but is not connected to probe; the
 all-PID software-feed registration shortcut has been removed until full-TS
 output and the device-side session path are validated.
 
+
+## AP-key provisioning through the kernel keyring (not consumed by hardware yet)
+
+The warm-device interface exposes a root-only, write-only sysfs attribute named
+`ap_key`. Writing the literal command `load` asks the driver to find the
+pre-provisioned Linux `logon` key with description `ub320i:ap-key` in the
+writing process's keyrings. The sysfs store calls `request_key()` synchronously
+in that process context; it does not search keyrings from USB probe or the
+asynchronous warm-device worker. This avoids depending on unrelated worker
+credentials. Ensure there is only one matching key visible in the caller's
+thread/process/session keyring search path; normal key search permissions and
+search order apply.
+
+The payload must be exactly 16 bytes. The driver retains a kernel key
+reference, not a copy of the key bytes. A future, explicitly reviewed stream
+initializer can copy the payload under the key semaphore when it is ready to
+use it; that copy must be wiped after session initialization. Revoking the
+logon key causes later copies to fail with `-EKEYREVOKED`. Disconnect drops
+the retained reference. Neither the payload nor derived key material is
+printed or exposed through a read interface. The attribute accepts no raw key
+bytes and does not activate startup, tuner programming, request `0x13`, channel
+start, bulk URBs or DVB registration.
+
+A privileged provisioning helper should add the 16-byte payload using the
+kernel keyring API, for example `add_key("logon", "ub320i:ap-key", payload,
+16, KEY_SPEC_SESSION_KEYRING)`, then write `load\n` to the warm interface's
+`ap_key` sysfs attribute from the same process/session. Keep the payload out
+of command-line arguments and logs. This path requires `CONFIG_KEYS`; if key
+support is disabled, the store returns `-EOPNOTSUPP`.
+
+The Linux 6.8 implementation uses the exported GPL `key_type_logon` and
+`request_key()` interfaces and reads the payload only while holding the key's
+read semaphore. This follows the kernel's own logon-key consumer pattern.
+
 ## DVB adapter and demux composition (not registered)
 
 `ub320i_dvb_core.h` composes the public DVB-core adapter, demux, dmxdev,
@@ -1057,21 +1091,28 @@ validated 188-byte packet to `dvb_dmx_swfilter_packets()`. The demux exposes
 32 feeds and 32 filters, matching the Windows driver's confirmed maximum of
 32 PID-list entries.
 
-Only `ub320i_dvb_core_register()` remains as a registration entry point. It
-requires the caller to supply explicit AP/PC session inputs, the validated
-58-byte device configuration, and device-specific feed start/stop callbacks.
-The helpers that silently selected the candidate default AP key and the
-optional built-in all-PID software-feed registration path have been removed.
-This prevents an unconfirmed profile or unverified full-TS assumption from
-being converted into a registered frontend whose first feed can issue
-state-changing USB operations.
+The registration API now has three caller-controlled forms:
 
-The remaining explicit-key registration form is not called from probe.
-Registration itself prepares host-side state and DVB nodes; the injected feed
-callbacks and frontend tune/status operations can cause hardware I/O. The
-caller must therefore verify the effective AP-key profile, complete
-board-specific startup/tuner initialization, and establish the required
-stream/PID behavior before exposing the frontend.
+- `ub320i_dvb_core_register()` accepts explicit AP and PC/session keys.
+- `ub320i_dvb_core_register_random()` accepts an explicit AP key and creates
+a fresh CSPRNG-backed PC/session key.
+- `ub320i_dvb_core_register_managed_random()` adds the shared first/last-feed
+owner and a CSPRNG-backed session, with device stream callbacks supplied by
+the caller.
+
+All forms require the validated 58-byte device configuration and explicit AP
+key selection. None silently selects the candidate default AP key. The
+software feed owner and 32-entry PID aggregation helper do not write the
+hardware PID table; unused-slot, wildcard and empty-table semantics remain
+unconfirmed. No production stream callbacks are wired, and none of these
+registration entry points is called from probe.
+
+The registration forms are not called from probe. Registration itself prepares
+host-side state and DVB nodes; the injected feed callbacks and frontend
+tune/status operations can cause hardware I/O. The caller must therefore
+verify the effective AP-key profile, complete board-specific startup/tuner
+initialization, and establish the required stream/PID behavior before exposing
+the frontend.
 
 The caller-provided `feed_start` callback must report success only after the
 stream is fully active. If any part of activation fails or its outcome is
