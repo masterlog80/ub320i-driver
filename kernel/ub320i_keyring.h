@@ -34,11 +34,14 @@ ub320i_keyring_validate_ap_key(struct key *key)
 		return -EINVAL;
 
 	down_read(&key->sem);
-	payload = user_key_payload_locked(key);
-	if (!payload)
-		ret = -EKEYREVOKED;
-	else if (payload->datalen != UB320I_AP_KEY_SIZE)
-		ret = -EINVAL;
+	ret = key_validate(key);
+	if (!ret) {
+		payload = user_key_payload_locked(key);
+		if (!payload)
+			ret = -EKEYREVOKED;
+		else if (payload->datalen != UB320I_AP_KEY_SIZE)
+			ret = -EINVAL;
+	}
 	up_read(&key->sem);
 	return ret;
 }
@@ -76,13 +79,16 @@ ub320i_keyring_copy_ap_key(struct key *key,
 		return -EINVAL;
 
 	down_read(&key->sem);
-	payload = user_key_payload_locked(key);
-	if (!payload)
-		ret = -EKEYREVOKED;
-	else if (payload->datalen != UB320I_AP_KEY_SIZE)
-		ret = -EINVAL;
-	else
-		memcpy(output, payload->data, UB320I_AP_KEY_SIZE);
+	ret = key_validate(key);
+	if (!ret) {
+		payload = user_key_payload_locked(key);
+		if (!payload)
+			ret = -EKEYREVOKED;
+		else if (payload->datalen != UB320I_AP_KEY_SIZE)
+			ret = -EINVAL;
+		else
+			memcpy(output, payload->data, UB320I_AP_KEY_SIZE);
+	}
 	up_read(&key->sem);
 
 	if (ret)
