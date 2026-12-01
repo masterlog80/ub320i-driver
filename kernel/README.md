@@ -10,9 +10,9 @@ explicit, disabled-by-default `enable_startup` module parameter. It is
 ## Scope
 
 The module matches the cold bootloader USB ID `1738:5211` and the warm
-firmware-loaded ID `1b80:b320`. On the cold device, probe schedules a dedicated system-workqueue
-job and returns promptly. That worker requests `ub320i.fw` and sends the
-four confirmed vendor control-OUT transfers. The per-interface worker
+firmware-loaded ID `1b80:b320`. On the cold device, probe allocates a dedicated unbound workqueue, queues the firmware job
+and returns promptly. That worker requests `ub320i.fw` and sends the
+four confirmed vendor control-OUT transfers on that isolated workqueue. The per-interface worker
 context holds a USB-device reference; disconnect synchronously cancels or
 drains the job before releasing that reference and the devm-managed context.
 Firmware loading/upload errors are reported asynchronously in the kernel
@@ -100,7 +100,7 @@ The reconnect log also contained the generic kernel warning
 `workqueue: hub_event hogged CPU for >13333us` during USB re-enumeration.
 The cold probe previously performed firmware loading and four synchronous
 USB control transfers before returning. The implementation now moves those
-operations to a separate system-workqueue job; this removes that known
+operations to a dedicated unbound workqueue; this removes that known
 blocking work from the hub-event callback, but the warning must be checked
 again on the physical host before claiming it is resolved.
 
