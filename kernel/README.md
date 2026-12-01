@@ -1091,7 +1091,7 @@ validated 188-byte packet to `dvb_dmx_swfilter_packets()`. The demux exposes
 32 feeds and 32 filters, matching the Windows driver's confirmed maximum of
 32 PID-list entries.
 
-The registration API now has three caller-controlled forms:
+The registration API now has four caller-controlled forms:
 
 - `ub320i_dvb_core_register()` accepts explicit AP and PC/session keys.
 - `ub320i_dvb_core_register_random()` accepts an explicit AP key and creates
@@ -1106,10 +1106,17 @@ derivation, and wipes the temporary key buffer on every return path.
 All forms require the validated 58-byte device configuration and explicit AP
 key selection (the final form receives a retained logon-key reference). None
 silently selects the candidate default AP key. The
-software feed owner and 32-entry PID aggregation helper do not write the
-hardware PID table; unused-slot, wildcard and empty-table semantics remain
-unconfirmed. No production stream callbacks are wired, and none of these
-registration entry points is called from probe.
+managed feed owner keeps the software PID set synchronized with feed
+identity: failed starts roll back the PID entry, final-stop errors detach the
+feed/PID identity while retaining retryable stream ownership, and snapshots
+deduplicate equal PIDs in first-seen order. PID 0 and PID 0x1fff remain ordinary
+values; values above 0x1fff (including any possible all-PID sentinel) are
+rejected rather than assigned unverified semantics.
+
+This is still only software aggregation. The owner does not write the hardware
+PID table; unused-slot, wildcard and empty-table semantics remain unconfirmed.
+No production stream callbacks are wired, and none of these registration
+entry points is called from probe.
 
 The registration forms are not called from probe. Registration itself prepares
 host-side state and DVB nodes; the injected feed callbacks and frontend
