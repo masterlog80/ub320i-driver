@@ -74,14 +74,20 @@ same `srcversion` (`34C23163BD826459D987FAE`). With
    `11 52` (ASV5211 type `0x11`).
 6. The passive observer independently reported PASS for the cold-to-warm
    transition.
+7. With the separate `readonly_config_probe=1` parameter enabled, the
+   read-only `0x0C` EEPROM diagnostic validated the response status, magic
+   and warm VID/PID. It did not log the EEPROM payload or derived identity
+   bytes.
 
 The installed firmware was 16,384 bytes with SHA-256
 `46d0b61554f436516445a8afbc7114de434cc7d13a8bc964cb870d68c090967`.
-The test validates firmware loading, USB re-enumeration and read-only chip
-identification on this host/kernel combination. It does **not** validate
-GPIO startup, tuner/demodulator initialization, channel lock, bulk streaming,
-decryption, MPEG-TS validity or TV reception. The `enable_startup` parameter
-was kept disabled throughout.
+The test validates firmware loading, USB re-enumeration, read-only chip
+identification and EEPROM identity validation on this host/kernel
+combination. A separate read-only capability diagnostic has been added but
+its physical result is still pending. It does **not** validate GPIO startup,
+tuner/demodulator initialization, channel lock, bulk streaming, decryption,
+MPEG-TS validity or TV reception. The `enable_startup` parameter was kept
+disabled throughout.
 
 ## Protocol request builders and host tests
 
