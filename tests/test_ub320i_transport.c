@@ -521,6 +521,58 @@ static void test_gate_close_is_attempted_after_target_failure(void)
 	assert(mock.base.delay_count == UB320I_RETRY_MAX_ATTEMPTS - 1);
 }
 
+
+struct fail_gate_close_mock {
+        struct mock_transport base;
+};
+
+static int mock_control_in_fail_gate_close(
+                void *context,
+                const struct ub320i_control_request *request,
+                ub320i_transport_u8 *response,
+                ub320i_transport_u16 response_capacity)
+{
+        struct fail_gate_close_mock *mock = context;
+
+        if (request->request == UB320I_REQ_I2C_WRITE &&
+            request->value == 0x02ee && request->index == 0) {
+                assert(request->length <= response_capacity);
+                assert(mock->base.request_count < MOCK_MAX_REQUESTS);
+                mock->base.requests[mock->base.request_count++] = *request;
+                response[0] = 0x00;
+                if (request->length > 1)
+                        response[1] = 0;
+                return request->length;
+        }
+
+        return mock_control_in(&mock->base, request, response,
+                               response_capacity);
+}
+
+static void test_gate_close_failure_is_reported_after_successful_target_write(void)
+{
+        struct fail_gate_close_mock mock = { 0 };
+        const struct ub320i_transport_io io = {
+                .context = &mock,
+                .control_in = mock_control_in_fail_gate_close,
+                .delay_ms = mock_delay_ms,
+        };
+        const ub320i_transport_u8 data[] = { 0x73 };
+
+        assert(ub320i_transport_i2c_write_gated(
+                       &io, 0xc0, 0x06, data, 1) == -EREMOTEIO);
+        assert(mock.base.request_count == 2u + UB320I_RETRY_MAX_ATTEMPTS);
+        assert(mock.base.requests[0].request ==
+               UB320I_REQ_I2C_WRITE_NO_STOP);
+        assert(mock.base.requests[1].request == UB320I_REQ_I2C_WRITE);
+        assert(mock.base.requests[1].value == 0x06c0);
+        assert(mock.base.requests[2].value == 0x02ee);
+        assert(mock.base.requests[mock.base.request_count - 1u].index == 0);
+        assert(mock.base.delay_count == UB320I_RETRY_MAX_ATTEMPTS - 1u);
+        assert(mock.base.delay_total_ms ==
+               (UB320I_RETRY_MAX_ATTEMPTS - 1u) * UB320I_RETRY_DELAY_MS);
+}
+
 int main(void)
 {
 	test_callback_predicate_channel_zero_read();
