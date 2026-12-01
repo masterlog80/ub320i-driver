@@ -36,6 +36,13 @@ typedef int (*ub320i_bulk_urb_data_fn)(void *context,
                                       const u8 *data,
                                       size_t length);
 
+/*
+ * Called once in process context after a runtime reader failure. The callback
+ * must schedule owner teardown elsewhere; it must not synchronously stop or
+ * destroy this reader because it runs on the reader's own workqueue.
+ */
+typedef void (*ub320i_bulk_urb_error_fn)(void *context, int status);
+
 struct ub320i_bulk_urb;
 
 struct ub320i_bulk_urb_slot {
@@ -52,6 +59,7 @@ struct ub320i_bulk_urb {
         struct usb_interface *intf;
         struct workqueue_struct *workqueue;
         struct work_struct drain_work;
+        struct work_struct error_work;
         struct usb_anchor submitted;
         struct mutex lifecycle_lock;
         spinlock_t state_lock;
@@ -60,6 +68,9 @@ struct ub320i_bulk_urb {
         struct ub320i_stream_order order;
         ub320i_bulk_urb_data_fn data;
         void *data_context;
+        ub320i_bulk_urb_error_fn error;
+        void *error_context;
+        bool error_notified;
         unsigned int slot_count;
         unsigned int transfer_size;
         u8 endpoint;
@@ -143,6 +154,34 @@ ub320i_bulk_urb_submit_locked(struct ub320i_bulk_urb *stream,
 }
 
 /*
+ * Notify the owner outside completion context. The owner callback must only
+ * queue teardown on a different workqueue or otherwise defer it; stopping
+ * this reader synchronously here would wait for the current work item.
+ */
+static inline void ub320i_bulk_urb_error_worker(struct work_struct *work)
+{
+        struct ub320i_bulk_urb *stream =
+                container_of(work, struct ub320i_bulk_urb, error_work);
+        ub320i_bulk_urb_error_fn callback = NULL;
+        void *context = NULL;
+        unsigned long flags;
+        int status = 0;
+
+        spin_lock_irqsave(&stream->state_lock, flags);
+        if (stream->failed && !stream->stopping && !stream->error_notified &&
+            stream->error) {
+                stream->error_notified = true;
+                callback = stream->error;
+                context = stream->error_context;
+                status = stream->last_status;
+        }
+        spin_unlock_irqrestore(&stream->state_lock, flags);
+
+        if (callback)
+                callback(context, status);
+}
+
+/*
  * Drain completed URBs strictly in submission order. Completion callbacks
  * may run concurrently; a single worker consumes only the next expected
  * sequence and leaves later completions staged until their predecessors
@@ -159,6 +198,7 @@ static inline void ub320i_bulk_urb_drain_worker(struct work_struct *work)
                 size_t length;
                 unsigned long flags;
                 int ret = 0;
+                bool notify_error = false;
 
                 spin_lock_irqsave(&stream->state_lock, flags);
                 if (stream->stopping || stream->failed) {
@@ -184,6 +224,7 @@ static inline void ub320i_bulk_urb_drain_worker(struct work_struct *work)
                         stream->failed = true;
                         stream->last_status = ret;
                         stream->order.drain_scheduled = false;
+                        notify_error = true;
                 } else if (!stream->stopping && !stream->failed) {
                         ub320i_stream_order_consumed(&stream->order);
                         ret = ub320i_bulk_urb_submit_locked(
@@ -195,6 +236,8 @@ static inline void ub320i_bulk_urb_drain_worker(struct work_struct *work)
                 }
                 spin_unlock_irqrestore(&stream->state_lock, flags);
 
+                if (notify_error)
+                        queue_work(stream->workqueue, &stream->error_work);
                 if (ret)
                         return;
         }
@@ -212,6 +255,7 @@ static inline void ub320i_bulk_urb_complete(struct urb *urb)
         unsigned long flags;
         int ret;
         bool queue_drain = false;
+        bool notify_error = false;
 
         usb_unanchor_urb(urb);
 
@@ -220,8 +264,11 @@ static inline void ub320i_bulk_urb_complete(struct urb *urb)
                 if (!stream->stopping && !stream->failed) {
                         stream->failed = true;
                         stream->last_status = urb->status;
+                        notify_error = true;
                 }
                 spin_unlock_irqrestore(&stream->state_lock, flags);
+                if (notify_error)
+                        queue_work(stream->workqueue, &stream->error_work);
                 return;
         }
 
@@ -230,8 +277,11 @@ static inline void ub320i_bulk_urb_complete(struct urb *urb)
                 if (!stream->stopping && !stream->failed) {
                         stream->failed = true;
                         stream->last_status = -EOVERFLOW;
+                        notify_error = true;
                 }
                 spin_unlock_irqrestore(&stream->state_lock, flags);
+                if (notify_error)
+                        queue_work(stream->workqueue, &stream->error_work);
                 return;
         }
 
@@ -247,12 +297,15 @@ static inline void ub320i_bulk_urb_complete(struct urb *urb)
                 if (ret < 0) {
                         stream->failed = true;
                         stream->last_status = ret;
+                        notify_error = true;
                 } else {
                         queue_drain = ret > 0;
                 }
         }
         spin_unlock_irqrestore(&stream->state_lock, flags);
 
+        if (notify_error)
+                queue_work(stream->workqueue, &stream->error_work);
         if (queue_drain)
                 queue_work(stream->workqueue, &stream->drain_work);
 }
@@ -306,11 +359,40 @@ ub320i_bulk_urb_init(struct ub320i_bulk_urb *stream,
         }
         ub320i_stream_order_init(&stream->order);
         INIT_WORK(&stream->drain_work, ub320i_bulk_urb_drain_worker);
+        INIT_WORK(&stream->error_work, ub320i_bulk_urb_error_worker);
         init_usb_anchor(&stream->submitted);
         mutex_init(&stream->lifecycle_lock);
         spin_lock_init(&stream->state_lock);
         stream->initialized = true;
         return 0;
+}
+
+/*
+ * Install an optional asynchronous error notification before starting the
+ * reader. The callback runs on the reader workqueue and must defer teardown.
+ */
+static inline int
+ub320i_bulk_urb_set_error_handler(struct ub320i_bulk_urb *stream,
+                                  ub320i_bulk_urb_error_fn error,
+                                  void *error_context)
+{
+        unsigned long flags;
+        int ret = 0;
+
+        if (!stream || !stream->initialized)
+                return -EINVAL;
+
+        mutex_lock(&stream->lifecycle_lock);
+        spin_lock_irqsave(&stream->state_lock, flags);
+        if (stream->started || stream->stopping)
+                ret = -EBUSY;
+        else {
+                stream->error = error;
+                stream->error_context = error_context;
+        }
+        spin_unlock_irqrestore(&stream->state_lock, flags);
+        mutex_unlock(&stream->lifecycle_lock);
+        return ret;
 }
 
 /*
@@ -339,6 +421,7 @@ ub320i_bulk_urb_start_reader(struct ub320i_bulk_urb *stream)
         spin_lock_irqsave(&stream->state_lock, flags);
         stream->stopping = false;
         stream->failed = false;
+        stream->error_notified = false;
         stream->last_status = 0;
         ub320i_stream_order_init(&stream->order);
         spin_unlock_irqrestore(&stream->state_lock, flags);
@@ -396,6 +479,7 @@ rollback:
                         usb_kill_urb(stream->slots[i].urb);
         }
         cancel_work_sync(&stream->drain_work);
+        cancel_work_sync(&stream->error_work);
         ub320i_bulk_urb_release_slots(stream);
         stream->started = false;
 out_unlock:
@@ -425,6 +509,7 @@ ub320i_bulk_urb_stop_reader(struct ub320i_bulk_urb *stream)
                                 usb_kill_urb(stream->slots[i].urb);
                 }
                 cancel_work_sync(&stream->drain_work);
+                cancel_work_sync(&stream->error_work);
         }
         ub320i_bulk_urb_release_slots(stream);
         stream->started = false;
