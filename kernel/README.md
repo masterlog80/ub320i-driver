@@ -26,8 +26,11 @@ it. `state` reports only the device type and whether validated EEPROM
 configuration and an AP-key reference are present; it never exposes key or
 EEPROM bytes. EEPROM configuration is cached only when
 `readonly_config_probe=1` validates the identity, and is wiped on disconnect.
-These are preparation interfaces only: they do not register DVB nodes or
-start tuner/stream operations.
+`session` accepts `prepare` to derive a fresh CSPRNG-backed type-0x11 session
+from the cached configuration and retained AP-key reference, or `clear` to
+wipe it. This is software-only preparation: it does not send request `0x13`,
+register DVB nodes, or start tuner/stream operations. The generated session
+strategy remains unvalidated against the physical receiver.
 
 The separate `enable_startup=1` module parameter opts into the reconstructed
 GPIO/capability/secondary-helper segment after successful identification.
