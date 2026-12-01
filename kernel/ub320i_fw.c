@@ -442,7 +442,6 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 			   const struct usb_device_id *id)
 {
 	struct usb_device *udev = interface_to_usbdev(intf);
-	const struct firmware *fw;
 	int ret;
 
 	if (id->idVendor == UB320I_WARM_VENDOR_ID &&
