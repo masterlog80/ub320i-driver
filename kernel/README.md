@@ -691,13 +691,14 @@ query. The `0x1FFF` values are retained as capture-backed writes; their
 board-specific functional purpose is still unknown.
 
 **This helper has no production caller.** The stream lifecycle coordinator
-now places this filter-preparation stage before the 20 session-derived
-request-0x13 writes, matching the captured USB chronology. It does not issue
-request `0x12`; its exact relative ordering remains unresolved. The coordinator
-then starts the host reader, issues channel-start `0x06`, and enables the
-filter-run bit. It remains dormant and is not called by probe or DVB feeds.
-It does not tune the tuner or establish the prerequisite GPIO/secondary
-startup state.
+places this filter-preparation stage before the 20 session-derived request-0x13
+writes. When the caller explicitly indicates that the type-0x11 capability
+probe failed, the coordinator can issue the captured opaque request `0x12`
+between those stages; its one-byte response is ignored as in the Windows
+caller. It then starts the host reader, issues channel-start `0x06`, and
+enables the filter-run bit. The coordinator remains dormant and is not called
+by probe or DVB feeds. It does not tune the tuner or establish the prerequisite
+GPIO/secondary startup state.
 Do not interpret the `0x0A` reply as readiness or tuner lock.
 
 ## Single-PID property payload parser (host-tested; not connected)
