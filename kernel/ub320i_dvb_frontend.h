@@ -11,6 +11,7 @@
  * when userspace asks the DVB frontend to tune or query status.
  */
 #ifdef __KERNEL__
+#include <linux/compiler.h>
 #include <linux/errno.h>
 #include <linux/jiffies.h>
 #include <linux/mutex.h>
@@ -45,11 +46,10 @@ ub320i_dvb_set_frontend(struct dvb_frontend *fe)
 
         int ret;
 
-        if (READ_ONCE(state->disconnected))
-                return -ESHUTDOWN;
-
         if (!state || !state->control_lock)
                 return -EINVAL;
+        if (READ_ONCE(state->disconnected))
+                return -ESHUTDOWN;
 
         frequency_khz = fe->dtv_property_cache.frequency / 1000u;
         mutex_lock(state->control_lock);
@@ -71,11 +71,10 @@ ub320i_dvb_read_status(struct dvb_frontend *fe, enum fe_status *status)
         bool locked;
         int ret;
 
-        if (READ_ONCE(state->disconnected))
-                return -ESHUTDOWN;
-
         if (!state || !state->control_lock || !status)
                 return -EINVAL;
+        if (READ_ONCE(state->disconnected))
+                return -ESHUTDOWN;
 
         *status = 0;
         mutex_lock(state->control_lock);
@@ -107,11 +106,10 @@ ub320i_dvb_read_snr(struct dvb_frontend *fe, u16 *snr)
         ub320i_frontend_u8 quality;
         int ret;
 
-        if (READ_ONCE(state->disconnected))
-                return -ESHUTDOWN;
-
         if (!state || !state->control_lock || !snr)
                 return -EINVAL;
+        if (READ_ONCE(state->disconnected))
+                return -ESHUTDOWN;
 
         mutex_lock(state->control_lock);
         if (READ_ONCE(state->disconnected)) {
