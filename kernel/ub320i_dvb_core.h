@@ -5,10 +5,10 @@
 /*
  * Public DVB-core adapter/demux composition.
  *
- * Feed start/stop operations may be injected by the caller, or the optional
- * all-PID software-feed manager may start the shared stream on the first feed
- * and stop it after the last. The latter must only be used after full-TS
- * output is confirmed. A shared control mutex serializes each complete feed
+ * Feed start/stop operations are injected by the caller and remain
+ * device-specific. Registration requires explicit AP/PC session inputs and
+ * validated device configuration; no helper silently selects the provisional
+ * default AP key. A shared control mutex serializes each complete feed
  * operation with frontend tuning/status transactions; callbacks run with
  * this mutex held and must not acquire it recursively.
  */
