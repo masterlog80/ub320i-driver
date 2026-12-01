@@ -605,23 +605,22 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 			INIT_WORK(&context->firmware_work, ub320i_firmware_work);
 			INIT_WORK(&context->warm_work, ub320i_warm_work);
 			usb_set_intfdata(intf, context);
+			if (!queue_work(context->workqueue,
+					&context->warm_work)) {
+				usb_set_intfdata(intf, NULL);
+				destroy_workqueue(context->workqueue);
+				usb_put_dev(context->udev);
+				return -EBUSY;
+			}
 			ret = device_create_file(&intf->dev, &dev_attr_ap_key);
 			if (ret) {
+				cancel_work_sync(&context->warm_work);
 				usb_set_intfdata(intf, NULL);
 				destroy_workqueue(context->workqueue);
 				usb_put_dev(context->udev);
 				return ret;
 			}
 			context->ap_key_attr_created = true;
-			if (!queue_work(context->workqueue,
-					&context->warm_work)) {
-				device_remove_file(&intf->dev, &dev_attr_ap_key);
-				context->ap_key_attr_created = false;
-				usb_set_intfdata(intf, NULL);
-				destroy_workqueue(context->workqueue);
-				usb_put_dev(context->udev);
-				return -EBUSY;
-			}
 		}
 		return 0;
 	}
