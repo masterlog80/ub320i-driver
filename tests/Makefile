@@ -124,6 +124,7 @@ test: all
 	./test_ub320i_feed_manager
 	./test_ub320i_dvb_feed_owner
 	./test_ub320i_stream_mode
+	sh test_provision_ap_key.sh
 	$(PYTHON) test_ub320i_bulk_capture.py
 	$(PYTHON) test_ub320i_ts.py
 
