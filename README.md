@@ -357,3 +357,16 @@ does not register or feed a DVB demux, and its decrypted output has not yet
 been proven to be valid MPEG-TS on a live UB320-i session. Repeated continuity
 counters are reported as ambiguous; the monitor does not retain prior packets
 to prove byte-identical duplicates.
+
+
+## Optional read-only capability diagnostic
+
+The warm-device module also offers `readonly_capability_probe=1`, a
+separate opt-in diagnostic for the captured vendor-IN request `0x02`
+(address byte `0x5A`, register `0x09`). It repeats the read up to ten
+times and logs only the two-byte status/value response and attempt count.
+The known capture returns `00 11`; status `00` is a protocol-level
+unsupported result, not a USB transfer failure. The diagnostic sends no
+GPIO, I2C-write, tuner, bridge, filter or streaming commands and is disabled
+by default. See [kernel bring-up notes](kernel/README.md#optional-read-only-capability-diagnostic)
+for the test procedure.

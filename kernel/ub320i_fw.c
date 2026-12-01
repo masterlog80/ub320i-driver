@@ -77,6 +77,19 @@ MODULE_PARM_DESC(readonly_config_probe,
 		 "Read and validate the warm-device EEPROM identity using read-only request 0x0C (default: false)");
 
 /*
+ * Optional read-only type-0x11 capability diagnostic. This repeats the
+ * captured request-0x02 read (address byte 0x5A, register 0x09) up to the
+ * vendor's ten-attempt limit. It reports only the two-byte status/value
+ * response; it does not interpret an unsupported status as a transport
+ * failure and never enters the GPIO/I2C-write startup path.
+ */
+static bool ub320i_enable_readonly_capability_probe;
+module_param_named(readonly_capability_probe,
+		   ub320i_enable_readonly_capability_probe, bool, 0444);
+MODULE_PARM_DESC(readonly_capability_probe,
+		 "Repeat the captured read-only type-0x11 capability request 0x02 (default: false)");
+
+/*
  * Operational transport adapter.
  *
  * These functions are used only after the explicit enable_startup parameter
@@ -336,6 +349,60 @@ static int ub320i_read_device_config(struct usb_interface *intf,
 	return ret;
 }
 
+
+/*
+ * Read-only reproduction of the vendor capability check at VA 0x1A648.
+ * A complete response with status other than 0x01 is a protocol-level
+ * unsupported result, not a USB transfer error. The captured UB320-i returns
+ * 00 11. Retrying that response ten times matches the vendor's loop while
+ * keeping this diagnostic entirely separate from startup writes.
+ */
+static void ub320i_readonly_capability_probe(struct usb_interface *intf,
+					     struct usb_device *udev)
+{
+	struct ub320i_control_request request;
+	u8 response[2] = { 0 };
+	u8 last_status = 0;
+	u8 last_value = 0;
+	bool have_response = false;
+	unsigned int attempt;
+	int ret = -EREMOTEIO;
+
+	ub320i_build_i2c_read_request(&request,
+				     UB320I_STARTUP_CAPABILITY_ADDRESS,
+				     UB320I_STARTUP_CAPABILITY_REGISTER, 0, 1);
+
+	for (attempt = 0; attempt < UB320I_RETRY_MAX_ATTEMPTS; attempt++) {
+		ret = ub320i_usb_control_in(udev, &request, response,
+					    sizeof(response));
+		if (ret == (int)sizeof(response)) {
+			have_response = true;
+			last_status = response[0];
+			last_value = response[1];
+			if (last_status == UB320I_I2C_STATUS_OK) {
+				dev_info(&intf->dev,
+					 "read-only capability probe: supported (status=%02x value=%02x attempts=%u)\n",
+					 last_status, last_value, attempt + 1u);
+				return;
+			}
+			ret = -EREMOTEIO;
+		} else if (ret >= 0) {
+			ret = -EREMOTEIO;
+		}
+		if (attempt + 1u < UB320I_RETRY_MAX_ATTEMPTS)
+			msleep(UB320I_RETRY_DELAY_MS);
+	}
+
+	if (have_response)
+		dev_info(&intf->dev,
+			 "read-only capability probe: unsupported status=%02x value=%02x attempts=%u (complete USB responses)\n",
+			 last_status, last_value, UB320I_RETRY_MAX_ATTEMPTS);
+	else
+		dev_warn(&intf->dev,
+			 "read-only capability probe: no complete response after %u attempts (last error=%d)\n",
+			 UB320I_RETRY_MAX_ATTEMPTS, ret);
+}
+
 static int ub320i_fw_probe(struct usb_interface *intf,
 			   const struct usb_device_id *id)
 {
@@ -357,6 +424,9 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 
 		if (ub320i_enable_readonly_config_probe)
 			(void)ub320i_read_device_config(intf, udev);
+
+		if (ub320i_enable_readonly_capability_probe)
+			ub320i_readonly_capability_probe(intf, udev);
 
 		if (!ub320i_enable_startup)
 			return 0;
