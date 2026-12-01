@@ -2,7 +2,7 @@
 #include <assert.h>
 #include <errno.h>
 #include <stdio.h>
-#include "ub320i_dvb_feed_owner.h"
+#include "../kernel/ub320i_dvb_feed_owner.h"
 
 struct mock_stream {
         unsigned int starts, stops;
