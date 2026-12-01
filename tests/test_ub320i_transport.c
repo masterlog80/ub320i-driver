@@ -591,6 +591,7 @@ int main(void)
 	test_gated_write_sequence();
 	test_gated_write_rejects_invalid_data_before_open();
 	test_gate_close_is_attempted_after_target_failure();
+	test_gate_close_failure_is_reported_after_successful_target_write();
 
 	printf("UB320-i transport tests: PASS\n");
 	return 0;
