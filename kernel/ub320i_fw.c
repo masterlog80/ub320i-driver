@@ -33,6 +33,7 @@
 #include "ub320i_bulk_pipeline.h"
 #include "ub320i_crypto_session.h"
 #include "ub320i_crypto_session_transport.h"
+#include "ub320i_tune_debug.h"
 #include "ub320i_crypto_pipeline.h"
 #include "ub320i_stream_lifecycle.h"
 #include "ub320i_pid_property.h"
@@ -73,6 +74,16 @@ static bool ub320i_enable_dvb;
 module_param_named(enable_dvb, ub320i_enable_dvb, bool, 0444);
 MODULE_PARM_DESC(enable_dvb,
 		 "Allow manual experimental DVB registration after startup and session preparation (default: false)");
+
+/*
+ * Diagnostic tune/lock control. Off by default. When enabled it creates a
+ * root-only "tune" attribute that programs one table channel and polls the
+ * vendor lock predicate; it never starts a stream. See ub320i_tune_debug.h.
+ */
+static bool ub320i_enable_debug_tune;
+module_param_named(enable_debug_tune, ub320i_enable_debug_tune, bool, 0444);
+MODULE_PARM_DESC(enable_debug_tune,
+		 "Create a root-only sysfs 'tune' control to program one channel and read lock status after startup (default: false)");
 
 /*
  * Optional read-only EEPROM identity check. This uses only the captured 0x0C
@@ -224,6 +235,8 @@ struct ub320i_fw_context {
 	struct ub320i_dvb_core dvb_core;
 	bool dvb_registered;
 	bool dvb_attr_created;
+	bool tune_attr_created;
+	struct ub320i_tune_debug_result tune_result;
 	int firmware_status;
 	unsigned int firmware_attempts;
 	bool firmware_status_attr_created;
@@ -545,6 +558,85 @@ static ssize_t dvb_store(struct device *dev,
         return -EINVAL;
 }
 static DEVICE_ATTR_WO(dvb);
+
+/*
+ * Diagnostic tune/lock control (enable_debug_tune=1 only). Write a UHF
+ * channel number (13-68); read back the last result. It needs completed
+ * startup and refuses to run while a DVB adapter owns the transport, so it
+ * can never race the frontend or the stream lifecycle. No key or session is
+ * involved: only the tuner register writes and EE:32 reads are issued.
+ */
+static ssize_t tune_show(struct device *dev, struct device_attribute *attr,
+			 char *buf)
+{
+	struct usb_interface *intf = to_usb_interface(dev);
+	struct ub320i_fw_context *context = usb_get_intfdata(intf);
+	struct ub320i_tune_debug_result r;
+
+	(void)attr;
+	if (!context)
+		return -ENODEV;
+
+	mutex_lock(&context->state_lock);
+	r = context->tune_result;
+	mutex_unlock(&context->state_lock);
+
+	if (!r.valid)
+		return sysfs_emit(buf, "no-tune-yet\n");
+	return sysfs_emit(buf,
+			  "channel=%u frequency_khz=%u tune_error=%d read_error=%d polls=%u raw_status=%s0x%02x lock=%s\n",
+			  r.channel, r.frequency_khz, r.tune_error,
+			  r.read_error, r.polls, r.raw_valid ? "" : "none:",
+			  r.raw_status, r.locked ? "yes" : "no");
+}
+
+static ssize_t tune_store(struct device *dev, struct device_attribute *attr,
+			  const char *buf, size_t count)
+{
+	struct usb_interface *intf = to_usb_interface(dev);
+	struct ub320i_fw_context *context = usb_get_intfdata(intf);
+	struct ub320i_tune_debug_result r;
+	unsigned int channel;
+	int ret;
+
+	(void)attr;
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	if (!context)
+		return -ENODEV;
+
+	ret = ub320i_tune_debug_parse_channel(buf, count, &channel);
+	if (ret)
+		return ret;
+
+	mutex_lock(&context->state_lock);
+	if (!context->startup_complete)
+		ret = -EAGAIN;
+	else if (context->dvb_registered)
+		ret = -EBUSY;
+	else
+		ret = ub320i_transport_tune_debug(
+				&context->transport, channel,
+				UB320I_TUNE_DEBUG_MAX_POLLS,
+				UB320I_TUNE_DEBUG_POLL_MS,
+				&context->tune_result);
+	r = context->tune_result;
+	mutex_unlock(&context->state_lock);
+
+	if (ret) {
+		dev_err(dev, "debug tune of channel %u failed: %d\n",
+			channel, ret);
+		return ret;
+	}
+
+	dev_info(dev,
+		 "debug tune: channel=%u frequency=%u kHz polls=%u status=%s0x%02x lock=%s\n",
+		 r.channel, r.frequency_khz, r.polls,
+		 r.raw_valid ? "" : "none:", r.raw_status,
+		 r.locked ? "yes" : "no");
+	return count;
+}
+static DEVICE_ATTR(tune, 0600, tune_show, tune_store);
 
 
 static int ub320i_read_chip_id(struct usb_interface *intf,
@@ -1004,6 +1096,14 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 				return ret;
 			}
 			context->dvb_attr_created = true;
+			if (ub320i_enable_debug_tune) {
+				/* Diagnostic only: failure to create it is not fatal. */
+				if (device_create_file(&intf->dev, &dev_attr_tune))
+					dev_warn(&intf->dev,
+						 "debug tune control was not created\n");
+				else
+					context->tune_attr_created = true;
+			}
 		}
 		return 0;
 	}
@@ -1086,6 +1186,11 @@ static void ub320i_fw_disconnect(struct usb_interface *intf)
 	if (context && context->firmware_status_attr_created) {
 		device_remove_file(&intf->dev, &dev_attr_firmware_status);
 		context->firmware_status_attr_created = false;
+	}
+	if (context && context->tune_attr_created) {
+		/* Removal drains any in-flight tune store before teardown. */
+		device_remove_file(&intf->dev, &dev_attr_tune);
+		context->tune_attr_created = false;
 	}
 	if (context && context->dvb_attr_created) {
 		device_remove_file(&intf->dev, &dev_attr_dvb);
