@@ -53,6 +53,10 @@ ub320i_dvb_set_frontend(struct dvb_frontend *fe)
 
         frequency_khz = fe->dtv_property_cache.frequency / 1000u;
         mutex_lock(state->control_lock);
+        if (READ_ONCE(state->disconnected)) {
+                mutex_unlock(state->control_lock);
+                return -ESHUTDOWN;
+        }
         ret = ub320i_transport_tuner_set_frequency(
                 &state->transport, frequency_khz, NULL);
         mutex_unlock(state->control_lock);
@@ -75,6 +79,10 @@ ub320i_dvb_read_status(struct dvb_frontend *fe, enum fe_status *status)
 
         *status = 0;
         mutex_lock(state->control_lock);
+        if (READ_ONCE(state->disconnected)) {
+                mutex_unlock(state->control_lock);
+                return -ESHUTDOWN;
+        }
         ret = ub320i_transport_frontend_lock_indicator(
                 &state->transport, 0, &locked);
         mutex_unlock(state->control_lock);
@@ -106,6 +114,10 @@ ub320i_dvb_read_snr(struct dvb_frontend *fe, u16 *snr)
                 return -EINVAL;
 
         mutex_lock(state->control_lock);
+        if (READ_ONCE(state->disconnected)) {
+                mutex_unlock(state->control_lock);
+                return -ESHUTDOWN;
+        }
         ret = ub320i_transport_frontend_read_quality(
                 &state->transport, 0, &quality);
         mutex_unlock(state->control_lock);
