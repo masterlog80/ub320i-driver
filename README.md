@@ -365,8 +365,10 @@ The warm-device module also offers `readonly_capability_probe=1`, a
 separate opt-in diagnostic for the captured vendor-IN request `0x02`
 (address byte `0x5A`, register `0x09`). It repeats the read up to ten
 times and logs only the two-byte status/value response and attempt count.
-The known capture returns `00 11`; status `00` is a protocol-level
-unsupported result, not a USB transfer failure. The diagnostic sends no
-GPIO, I2C-write, tuner, bridge, filter or streaming commands and is disabled
-by default. See [kernel bring-up notes](kernel/README.md#optional-read-only-capability-diagnostic)
-for the test procedure.
+The known capture and a physical UB320-i test both returned
+`status=00 value=11` on all ten attempts with complete USB responses.
+Status `00` is a protocol-level unsupported result, not a USB transfer
+failure. The diagnostic sends no GPIO, I2C-write, tuner, bridge, filter or
+streaming commands and is disabled by default. See [kernel bring-up
+notes](kernel/README.md#optional-read-only-capability-diagnostic) for the
+test procedure and hardware-validation record.
