@@ -346,6 +346,7 @@ struct ub320i_stream_device {
         ub320i_transport_u8 opaque_filter_state;
         int reader_error;
         bool shutting_down;
+        bool disconnected;
         bool initialized;
 };
 
@@ -569,6 +570,7 @@ ub320i_stream_device_disconnect(struct ub320i_stream_device *device)
 
         mutex_lock(&device->lifecycle_lock);
         device->shutting_down = true;
+        device->disconnected = true;
         if (device->lifecycle.reader_started) {
                 ret = ub320i_stream_runtime_stop_reader(device->runtime);
                 if (!ret)
@@ -602,16 +604,19 @@ ub320i_stream_device_destroy(struct ub320i_stream_device *device)
 
         mutex_lock(&device->lifecycle_lock);
         device->shutting_down = true;
-        if (device->lifecycle.reader_started) {
-                ret = ub320i_stream_runtime_stop_reader(device->runtime);
-                if (!ret && device->lifecycle.channel_started)
-                        device->lifecycle.reader_started = false;
+        if (device->disconnected) {
+                if (device->lifecycle.reader_started)
+                        ret = ub320i_stream_runtime_stop_reader(
+                                device->runtime);
+                else
+                        ret = 0;
+                if (!ret)
+                        ub320i_stream_lifecycle_mark_disconnected(
+                                &device->lifecycle);
         } else {
-                ret = 0;
+                /* Normal unregister still sends the captured device stop. */
+                ret = ub320i_stream_lifecycle_stop(&device->lifecycle);
         }
-        if (device->shutting_down && !ret)
-                ub320i_stream_lifecycle_mark_disconnected(
-                        &device->lifecycle);
         mutex_unlock(&device->lifecycle_lock);
 
         /* The reader is quiesced; detach its callback before owner memory dies. */
