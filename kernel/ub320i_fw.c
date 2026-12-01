@@ -200,9 +200,11 @@ ub320i_protocol_secondary_startup_helper(struct usb_device *udev)
  */
 struct ub320i_fw_context {
 	struct work_struct firmware_work;
+	struct work_struct startup_work;
 	struct workqueue_struct *workqueue;
 	struct usb_interface *intf;
 	struct usb_device *udev;
+	u8 device_type;
 };
 
 static int ub320i_upload_firmware(struct usb_device *udev,
@@ -294,6 +296,48 @@ static void ub320i_firmware_work(struct work_struct *work)
  * kmalloc memory is required because usb_control_msg() needs a DMA-capable
  * data buffer; a stack array is not a suitable general USB transfer buffer.
  */
+/*
+ * The opt-in GPIO/secondary-startup sequence can perform many retried USB
+ * control transfers. Keep it off usbcore's probe/hub-event path just like
+ * cold firmware I/O. The worker is drained by disconnect before its
+ * devm-owned context or USB-device reference can be released.
+ */
+static void ub320i_startup_work(struct work_struct *work)
+{
+	struct ub320i_fw_context *context =
+		container_of(work, struct ub320i_fw_context, startup_work);
+	struct ub320i_startup_report report;
+	struct ub320i_transport_io io = {
+		.context = context->udev,
+		.control_in = ub320i_usb_control_in,
+		.delay_ms = ub320i_usb_delay_ms,
+	};
+	unsigned int i;
+	int ret;
+
+	ret = ub320i_transport_run_startup(&io, context->device_type, 0,
+					   &report);
+	dev_info(&context->intf->dev,
+		 "startup report: capability=%s attempts=%u last_error=%d helper_calls=%u first=%d second=%d recovery=%u\n",
+		 report.capability_supported ? "supported" : "unsupported",
+		 report.capability_attempts, report.capability_last_error,
+		 report.helper_invocations, report.helper_results[0],
+		 report.helper_results[1], report.recovery_path_used);
+	for (i = 0; i < report.gpio_readback_count; i++)
+		dev_info(&context->intf->dev,
+			 "startup GPIO readback[%u]=%02x\n",
+			 i, report.gpio_readbacks[i]);
+
+	if (ret) {
+		dev_err(&context->intf->dev,
+			"asynchronous UB320-i startup failed: %d\n", ret);
+		return;
+	}
+
+	dev_info(&context->intf->dev,
+		 "UB320-i captured GPIO/capability/secondary-helper segment completed asynchronously; later bridge and stream initialization is not run\n");
+}
+
 static int ub320i_read_chip_id(struct usb_interface *intf,
 			       struct usb_device *udev,
 			       u8 *device_type)
@@ -447,9 +491,6 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 
 	if (id->idVendor == UB320I_WARM_VENDOR_ID &&
 	    id->idProduct == UB320I_WARM_PRODUCT) {
-		struct ub320i_startup_report report;
-		struct ub320i_transport_io io;
-		unsigned int i;
 		u8 device_type = 0;
 
 		dev_info(&intf->dev, "UB320-i warm device detected\n");
@@ -466,30 +507,39 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 		if (!ub320i_enable_startup)
 			return 0;
 
-		io.context = udev;
-		io.control_in = ub320i_usb_control_in;
-		io.delay_ms = ub320i_usb_delay_ms;
+		{
+			struct ub320i_fw_context *context;
 
-		dev_warn(&intf->dev,
-			 "explicit startup enable is active; sending captured GPIO/I2C initialization requests\n");
-		ret = ub320i_transport_run_startup(&io, device_type, 0,
-						   &report);
-		dev_info(&intf->dev,
-			 "startup report: capability=%s attempts=%u last_error=%d helper_calls=%u first=%d second=%d recovery=%u\n",
-			 report.capability_supported ? "supported" : "unsupported",
-			 report.capability_attempts, report.capability_last_error,
-			 report.helper_invocations, report.helper_results[0],
-			 report.helper_results[1], report.recovery_path_used);
-		for (i = 0; i < report.gpio_readback_count; i++)
-			dev_info(&intf->dev, "startup GPIO readback[%u]=%02x\n",
-				 i, report.gpio_readbacks[i]);
-		if (ret) {
-			dev_err(&intf->dev, "UB320-i startup failed: %d\n", ret);
-			return ret;
+			dev_warn(&intf->dev,
+				 "explicit startup enable is active; scheduling captured GPIO/I2C initialization on a dedicated worker\n");
+			context = devm_kzalloc(&intf->dev, sizeof(*context),
+					       GFP_KERNEL);
+			if (!context)
+				return -ENOMEM;
+
+			context->intf = intf;
+			context->udev = usb_get_dev(udev);
+			context->device_type = device_type;
+			context->workqueue = alloc_workqueue("ub320i_io",
+							     WQ_UNBOUND |
+							     WQ_MEM_RECLAIM,
+							     1);
+			if (!context->workqueue) {
+				usb_put_dev(context->udev);
+				return -ENOMEM;
+			}
+
+			INIT_WORK(&context->firmware_work, ub320i_firmware_work);
+			INIT_WORK(&context->startup_work, ub320i_startup_work);
+			usb_set_intfdata(intf, context);
+			if (!queue_work(context->workqueue,
+					&context->startup_work)) {
+				usb_set_intfdata(intf, NULL);
+				destroy_workqueue(context->workqueue);
+				usb_put_dev(context->udev);
+				return -EBUSY;
+			}
 		}
-
-		dev_info(&intf->dev,
-			 "UB320-i captured GPIO/capability/secondary-helper segment completed; later bridge and stream initialization is not run\n");
 		return 0;
 	}
 
@@ -504,7 +554,7 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 
 		context->intf = intf;
 		context->udev = usb_get_dev(udev);
-		context->workqueue = alloc_workqueue("ub320i_fw",
+		context->workqueue = alloc_workqueue("ub320i_io",
 						     WQ_UNBOUND | WQ_MEM_RECLAIM,
 						     1);
 		if (!context->workqueue) {
@@ -512,6 +562,7 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 			return -ENOMEM;
 		}
 		INIT_WORK(&context->firmware_work, ub320i_firmware_work);
+		INIT_WORK(&context->startup_work, ub320i_startup_work);
 		usb_set_intfdata(intf, context);
 		if (!queue_work(context->workqueue, &context->firmware_work)) {
 			usb_set_intfdata(intf, NULL);
@@ -548,6 +599,7 @@ static void ub320i_fw_disconnect(struct usb_interface *intf)
 		 * devm releases the context or the USB-device reference.
 		 */
 		cancel_work_sync(&context->firmware_work);
+		cancel_work_sync(&context->startup_work);
 		destroy_workqueue(context->workqueue);
 		usb_put_dev(context->udev);
 	}
