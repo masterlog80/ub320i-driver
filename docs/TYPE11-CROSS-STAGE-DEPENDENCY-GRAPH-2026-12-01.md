@@ -124,11 +124,17 @@ Hardware acceptance remains unknown. Do not describe the random replacement
 as confirmed until the device accepts the 0x13 block and the resulting
 physical stream passes decryption and transport-stream checks.
 
-The default AP key is selected by the supplied NsDEV.INI setting
-DisableEncryption=0, assuming that is the profile file actually read by
-HPVR. The DLL supplies a relative filename, so process working-directory
-resolution remains a caveat. The Linux helper currently uses the default AP
-key; it must not silently switch to the test AP-key branch without evidence.
+The supplied NsDEV.INI says DisableEncryption=0, which selects the normal
+AP-key branch only if HPVR actually reads that file. The DLL supplies a
+relative filename, so process working-directory resolution remains
+unconfirmed. The repository contains a convenience initializer using the
+candidate normal/default AP key, but it is not wired to probe or active
+streaming. Its read-only device inspection and host-side derivation produce
+only a provisional context. Do not program request 0x13 or start the reader
+or channel until the effective profile is verified. Physical session setup
+must use an explicitly confirmed AP-key branch; it must not silently assume
+the supplied INI is the effective file or switch to the test branch without
+evidence.
 
 ## USB-side type-0x11 path
 
