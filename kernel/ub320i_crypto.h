@@ -176,9 +176,11 @@ ub320i_crypto_parameter_low_byte(unsigned int index)
 
 #ifdef __KERNEL__
 /*
- * Expand one AES-128 key and extract round 10. In Linux's generic AES
- * implementation, key_enc is stored as little-endian words, so the byte
- * region beginning at word 40 is the 16-byte standard AES round-10 key.
+ * Expand one AES-128 key and extract round 10. Linux's generic AES key
+ * schedule stores key_enc as CPU-endian u32 words holding the little-endian
+ * interpretation of each four-byte group, so words 40..43 are serialized
+ * explicitly (low byte first) to yield the 16-byte standard AES round-10 key
+ * on any host byte order.
  */
 static noinline int
 ub320i_crypto_aes128_round10_key(
@@ -186,15 +188,23 @@ ub320i_crypto_aes128_round10_key(
 		ub320i_crypto_u8 round10_key[UB320I_CRYPTO_AES128_KEY_SIZE])
 {
 	struct crypto_aes_ctx aes;
+	unsigned int i;
 	int ret;
 
 	if (!key || !round10_key)
 		return -EINVAL;
 
 	ret = aes_expandkey(&aes, key, AES_KEYSIZE_128);
-	if (!ret)
-		memcpy(round10_key, (const ub320i_crypto_u8 *)&aes.key_enc[40],
-		       UB320I_CRYPTO_AES128_KEY_SIZE);
+	if (!ret) {
+		for (i = 0; i < 4; i++) {
+			const u32 word = aes.key_enc[40 + i];
+
+			round10_key[4 * i + 0] = (ub320i_crypto_u8)(word & 0xffu);
+			round10_key[4 * i + 1] = (ub320i_crypto_u8)((word >> 8) & 0xffu);
+			round10_key[4 * i + 2] = (ub320i_crypto_u8)((word >> 16) & 0xffu);
+			round10_key[4 * i + 3] = (ub320i_crypto_u8)((word >> 24) & 0xffu);
+		}
+	}
 
 	memzero_explicit(&aes, sizeof(aes));
 	return ret;

@@ -592,6 +592,21 @@ static int ub320i_upload_firmware(struct usb_device *udev,
 		kfree(buf);
 
 		if (ret < 0) {
+			/*
+			 * The final segment starts the firmware, so the device may
+			 * reset and drop off the bus before the control transfer
+			 * completes. Success is confirmed by re-enumeration as the
+			 * warm ID, not by this status (load_firmware.py applies the
+			 * same tolerance to the final segment only).
+			 */
+			if (i == ARRAY_SIZE(ub320i_fw_segments) - 1 &&
+			    ub320i_error_is_reset_in_flight(ret)) {
+				dev_info(&udev->dev,
+					 "final firmware segment reported %d; device is likely re-enumerating as %04x:%04x\n",
+					 ret, UB320I_WARM_VENDOR_ID,
+					 UB320I_WARM_PRODUCT);
+				return 0;
+			}
 			dev_err(&udev->dev,
 				"firmware segment %u (req=%02x off=%04x len=%u) failed: %d\n",
 				i, seg->request, seg->offset, seg->length, ret);
