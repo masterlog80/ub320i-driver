@@ -279,6 +279,15 @@ recorded without inventing retries. Stop prevents re-arming, synchronously
 kills submitted URBs and cancels the drain worker before buffers are released.
 Allocation or initial-submit failure rolls back all resources.
 
+On a terminal completion-status, overflow, consumer, or re-submit error the
+adapter records `failed` and `last_status`; it does not automatically stop
+the reader, issue the device-side `0x07` command, or invoke an owner error
+callback. The eventual device owner must observe that state and arrange
+synchronous teardown from a separate process-context path. The data callback
+and drain worker must not call stop/destroy on their own reader. This error
+notification/owner integration is still pending; the adapter is not connected
+to probe or DVB registration.
+
 The host regression suite exhaustively checks all 40,320 completion
 permutations for the eight-slot ring. It also explores all 128 placements of
 the drain worker between completion events for every permutation, for
