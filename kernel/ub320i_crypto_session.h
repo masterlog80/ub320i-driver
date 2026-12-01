@@ -30,8 +30,12 @@ struct ub320i_crypto_session {
 
 
 /*
- * Deterministic initializer used by the CPU-only KAT. pc_session_key is
- * borrowed for this call only; it is not copied into the session object.
+ * Deterministic initializer used by the CPU-only KAT and controlled callers.
+ * The caller is responsible for selecting an AP key from the confirmed
+ * effective HPVR profile; this function does not select or validate that
+ * profile. The synthetic candidate AP key is not approved for physical use.
+ * pc_session_key is borrowed for this call only; it is not copied into the
+ * session object.
  */
 static inline int
 ub320i_crypto_session_derive(
@@ -62,7 +66,9 @@ ub320i_crypto_session_derive(
 
 /*
  * Derive a session only when the caller has obtained the exact device-
- * extension fields used by the Windows implementation. The three fields are
+ * extension fields used by the Windows implementation and has independently
+ * selected the AP key from the confirmed effective HPVR profile. The API does
+ * not select or validate the AP-key branch. The three fields are
  * not inferred from USB IDs or zero-filled defaults:
  *   extension_611: 8 bytes
  *   extension_5e3: 2 bytes
@@ -103,8 +109,10 @@ ub320i_crypto_session_derive_from_extension(
 
 /*
  * Derive from the raw 58-byte device configuration response returned by
- * request 0x0C. This keeps the extension offsets in one tested parser rather
- * than requiring callers to manufacture three independent field pointers.
+ * request 0x0C. The caller must supply an AP key selected from the confirmed
+ * effective HPVR profile; this API does not select or validate that branch.
+ * This keeps the extension offsets in one tested parser rather than requiring
+ * callers to manufacture three independent field pointers.
  */
 static inline int
 ub320i_crypto_session_derive_from_config(
@@ -138,9 +146,11 @@ ub320i_crypto_session_derive_from_config(
  * candidate tables; it is an AES input used to derive both the host packet
  * context and the matching 0x13 device parameters.
  *
- * This is a static-analysis-based Linux design, not hardware-validated.
- * The random input is generated per session, never retained or logged, and
- * wiped immediately after deriving the session state.
+ * This is a static-analysis-based Linux design, not hardware-validated. The
+ * caller must supply an AP key selected from the confirmed effective HPVR
+ * profile; this API does not select or validate that branch. The random input
+ * is generated per session, never retained or logged, and wiped immediately
+ * after deriving the session state.
  */
 static inline int
 ub320i_crypto_session_derive_random_from_config(
