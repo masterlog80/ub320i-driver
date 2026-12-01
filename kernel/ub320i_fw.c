@@ -71,7 +71,8 @@ MODULE_PARM_DESC(enable_startup,
  * are never logged. Disabled by default so ordinary binding remains minimal.
  */
 static bool ub320i_enable_readonly_config_probe;
-module_param_named(readonly_config_probe, ub320i_enable_readonly_config_probe, bool, 0444);
+module_param_named(readonly_config_probe,
+		   ub320i_enable_readonly_config_probe, bool, 0444);
 MODULE_PARM_DESC(readonly_config_probe,
 		 "Read and validate the warm-device EEPROM identity using read-only request 0x0C (default: false)");
 
