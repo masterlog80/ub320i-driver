@@ -270,7 +270,7 @@ static ssize_t ap_key_store(struct device *dev,
 		return ret;
 
 	dev_info(dev,
-		 "AP-key logon key reference provisioned; key bytes remain kernel-only\\n");
+		 "AP-key logon key reference provisioned; key bytes remain kernel-only\n");
 	return count;
 }
 
@@ -292,7 +292,7 @@ static ssize_t state_show(struct device *dev,
 	device_type = context->device_type;
 	mutex_unlock(&context->ap_key_lock);
 
-	return sysfs_emit(buf, "device_type=0x%02x\\nconfig=%s\\nap_key=%s\\n",
+	return sysfs_emit(buf, "device_type=0x%02x\nconfig=%s\nap_key=%s\n",
 			  device_type, have_config ? "ready" : "not-read",
 			  have_key ? "provisioned" : "not-provisioned");
 }
@@ -413,7 +413,9 @@ static void ub320i_warm_work(struct work_struct *work)
 				  &device_type);
 	if (ret)
 		return;
+	mutex_lock(&context->ap_key_lock);
 	context->device_type = device_type;
+	mutex_unlock(&context->ap_key_lock);
 
 	if (context->run_readonly_config_probe) {
 		u8 config[UB320I_CRYPTO_DEVICE_CONFIG_SIZE] = { 0 };
