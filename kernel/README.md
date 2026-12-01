@@ -1460,3 +1460,26 @@ read-only capability probe: unsupported status=00 value=11 attempts=10 (complete
 ```
 
 Do not enable `enable_startup` for this test.
+
+## Diagnostic tune/lock control (`enable_debug_tune=1`)
+
+Off by default. Intended for the first hardware tuning experiment: it needs
+neither an AP key nor a session, and it never starts a stream.
+
+```sh
+modprobe dvb_core
+insmod kernel/ub320i_fw.ko enable_startup=1 enable_debug_tune=1
+cat /sys/bus/usb/drivers/ub320i_fw/<intf>/state     # wait for startup=complete
+echo 22 > /sys/bus/usb/drivers/ub320i_fw/<intf>/tune   # UHF channel 13-68
+cat /sys/bus/usb/drivers/ub320i_fw/<intf>/tune
+```
+
+Writing a channel issues only the vendor tuner register writes (`0xC0:05/06/07`
+behind the `0xEE:02` gate), the `EE:01=02` apply write, and then polls
+`EE:32` for up to 20 x 100 ms. The result shows the raw status byte and
+`lock=yes` only when `(EE:32 & 0x0A) == 0x0A`; the individual bits are not
+understood. `lock=no` is a finding, not an error. The control is root-only,
+requires completed startup, and returns `-EBUSY` while a DVB adapter is
+registered. It does not send request `0x13`, `0x06`/`0x07`, filter, or GPIO
+commands. Interpreting the result needs a real ISDB-T signal on the antenna
+input; it validates nothing about decryption or the TS stream.
