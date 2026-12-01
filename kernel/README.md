@@ -1064,9 +1064,23 @@ Registration itself prepares host-side state and DVB nodes; the injected feed
 callbacks and frontend tune/status operations can cause hardware I/O. The
 caller must therefore verify the effective AP-key profile, complete
 board-specific startup/tuner initialization, and establish the required
-stream/PID behavior before exposing the frontend. Teardown unregisters the
-frontend, closes demux feeds, destroys the stream runtime, releases the demux,
-and finally unregisters the adapter.
+stream/PID behavior before exposing the frontend.
+
+The caller-provided `feed_start` callback must report success only after the
+stream is fully active. If any part of activation fails or its outcome is
+ambiguous, the callback must unwind what it can, retain ownership of anything
+that still needs cleanup, and return an error. The `feed_stop` callback must
+synchronously stop the device channel and quiesce the host reader before it
+returns. This is required because DVB demux teardown closes feeds before the
+stream runtime and demux storage are destroyed; a producer still delivering
+packets must not race demux teardown. Both callbacks execute with
+`core->control_lock` held and must not recursively acquire it. The caller
+must also handle first-feed/last-feed policy and multiple simultaneous feeds;
+the core deliberately does not assume that every feed starts or stops the
+physical stream independently.
+
+Teardown unregisters the frontend, closes demux feeds, destroys the stream
+runtime, releases the demux, and finally unregisters the adapter.
 
 ## MPEG-TS packet validation helper
 
