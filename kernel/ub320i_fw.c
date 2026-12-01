@@ -67,6 +67,12 @@ module_param_named(enable_startup, ub320i_enable_startup, bool, 0444);
 MODULE_PARM_DESC(enable_startup,
 		 "Enable captured UB320-i GPIO/I2C startup sequence on the warm device (default: false)");
 
+/* Separate experimental gate; registration and feed activation are manual. */
+static bool ub320i_enable_dvb;
+module_param_named(enable_dvb, ub320i_enable_dvb, bool, 0444);
+MODULE_PARM_DESC(enable_dvb,
+		 "Allow manual experimental DVB registration after startup and session preparation (default: false)");
+
 /*
  * Optional read-only EEPROM identity check. This uses only the captured 0x0C
  * vendor-IN request and validates the status, magic, VID and PID before
@@ -210,7 +216,12 @@ struct ub320i_fw_context {
 	bool run_readonly_config_probe;
 	bool run_readonly_capability_probe;
 	bool run_startup;
+	bool startup_complete;
 	struct mutex state_lock;
+	struct ub320i_transport_io transport;
+	struct ub320i_dvb_core dvb_core;
+	bool dvb_registered;
+	bool dvb_attr_created;
 	int firmware_status;
 	unsigned int firmware_attempts;
 	bool firmware_status_attr_created;
@@ -445,6 +456,80 @@ out_unlock:
 static DEVICE_ATTR_WO(session);
 static DEVICE_ATTR_WO(ap_key);
 
+/*
+ * Register/unregister the operational DVB adapter explicitly. Registration
+ * creates software DVB nodes only; the first tune and demux feed are the
+ * points that issue tuner/stream control operations.
+ */
+static ssize_t dvb_store(struct device *dev,
+                         struct device_attribute *attr,
+                         const char *buf, size_t count)
+{
+        struct usb_interface *intf = to_usb_interface(dev);
+        struct ub320i_fw_context *context = usb_get_intfdata(intf);
+        int ret;
+
+        (void)attr;
+        if (!capable(CAP_SYS_ADMIN))
+                return -EPERM;
+        if (!context)
+                return -ENODEV;
+        if (!ub320i_enable_dvb)
+                return -EOPNOTSUPP;
+
+        if (sysfs_streq(buf, "register")) {
+                mutex_lock(&context->state_lock);
+                if (context->dvb_registered) {
+                        ret = -EALREADY;
+                } else if (!context->startup_complete) {
+                        ret = -EAGAIN;
+                } else if (!context->device_config_valid ||
+                           !context->session_valid ||
+                           !context->session.initialized) {
+                        ret = -ENOKEY;
+                } else if (context->device_type !=
+                           UB320I_STARTUP_DEVICE_TYPE_11) {
+                        ret = -EOPNOTSUPP;
+                } else {
+                        ret = ub320i_dvb_core_register_operational_from_session(
+                                        &context->dvb_core, intf, &intf->dev,
+                                        &context->session,
+                                        &context->transport);
+                        /* Registration transfers and wipes the prepared session. */
+                        context->session_valid =
+                                context->session.initialized;
+                        if (!ret)
+                                context->dvb_registered = true;
+                }
+                mutex_unlock(&context->state_lock);
+                if (ret)
+                        return ret;
+
+                dev_info(dev,
+                         "experimental DVB adapter registered; stream I/O waits for frontend tune/feed requests\n");
+                return count;
+        }
+
+        if (sysfs_streq(buf, "unregister")) {
+                mutex_lock(&context->state_lock);
+                if (!context->dvb_registered) {
+                        ret = -ENODEV;
+                } else {
+                        ret = ub320i_dvb_core_unregister(&context->dvb_core);
+                        if (!ret)
+                                context->dvb_registered = false;
+                }
+                mutex_unlock(&context->state_lock);
+                if (ret)
+                        return ret;
+                return count;
+        }
+
+        return -EINVAL;
+}
+static DEVICE_ATTR_WO(dvb);
+
+
 static int ub320i_read_chip_id(struct usb_interface *intf,
 			       struct usb_device *udev,
 			       u8 *device_type);
@@ -615,6 +700,10 @@ static void ub320i_warm_work(struct work_struct *work)
 			"asynchronous UB320-i startup failed: %d\n", ret);
 		return;
 	}
+
+	mutex_lock(&context->state_lock);
+	context->startup_complete = true;
+	mutex_unlock(&context->state_lock);
 
 	dev_info(&context->intf->dev,
 		 "UB320-i captured GPIO/capability/secondary-helper segment completed asynchronously; later bridge and stream initialization is not run\n");
@@ -807,6 +896,9 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 			context->intf = intf;
 			mutex_init(&context->state_lock);
 			context->udev = usb_get_dev(udev);
+			context->transport.context = context->udev;
+			context->transport.control_in = ub320i_usb_control_in;
+			context->transport.delay_ms = ub320i_usb_delay_ms;
 			context->run_readonly_config_probe =
 				ub320i_enable_readonly_config_probe;
 			context->run_readonly_capability_probe =
@@ -864,6 +956,21 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 				return ret;
 			}
 			context->session_attr_created = true;
+			ret = device_create_file(&intf->dev, &dev_attr_dvb);
+			if (ret) {
+				device_remove_file(&intf->dev, &dev_attr_session);
+				context->session_attr_created = false;
+				device_remove_file(&intf->dev, &dev_attr_state);
+				context->state_attr_created = false;
+				device_remove_file(&intf->dev, &dev_attr_ap_key);
+				context->ap_key_attr_created = false;
+				cancel_work_sync(&context->warm_work);
+				usb_set_intfdata(intf, NULL);
+				destroy_workqueue(context->workqueue);
+				usb_put_dev(context->udev);
+				return ret;
+			}
+			context->dvb_attr_created = true;
 		}
 		return 0;
 	}
@@ -931,10 +1038,9 @@ MODULE_DEVICE_TABLE(usb, ub320i_fw_id_table);
 
 /*
  * usbcore invokes disconnect() for every successfully bound interface.
- * Both the cold firmware worker and the optional warm startup worker use
- * devm-owned context plus an explicit USB-device reference. Drain both work
- * items before releasing that context/reference; the current driver has no
- * active bulk URBs or registered DVB objects to tear down here.
+ * The cold firmware and warm startup workers use devm-owned context plus an
+ * explicit USB-device reference. If experimental DVB was registered, stop
+ * frontend polling and quiesce host URBs before releasing that context.
  */
 static void ub320i_fw_disconnect(struct usb_interface *intf)
 {
@@ -947,6 +1053,24 @@ static void ub320i_fw_disconnect(struct usb_interface *intf)
 	if (context && context->firmware_status_attr_created) {
 		device_remove_file(&intf->dev, &dev_attr_firmware_status);
 		context->firmware_status_attr_created = false;
+	}
+	if (context && context->dvb_attr_created) {
+		device_remove_file(&intf->dev, &dev_attr_dvb);
+		context->dvb_attr_created = false;
+	}
+	if (context && context->dvb_registered) {
+		int ret;
+
+		mutex_lock(&context->state_lock);
+		ret = ub320i_dvb_core_unregister_disconnected(
+				&context->dvb_core);
+		if (!ret)
+			context->dvb_registered = false;
+		mutex_unlock(&context->state_lock);
+		if (ret)
+			dev_err(&intf->dev,
+				"managed DVB disconnect teardown failed: %d\n",
+				ret);
 	}
 	if (context && context->session_attr_created) {
 		device_remove_file(&intf->dev, &dev_attr_session);
@@ -999,6 +1123,6 @@ static struct usb_driver ub320i_fw_driver = {
 module_usb_driver(ub320i_fw_driver);
 
 MODULE_AUTHOR("masterlog80 / UB320-i Linux driver research");
-MODULE_DESCRIPTION("KWorld UB320-i firmware loader and opt-in startup bring-up");
+MODULE_DESCRIPTION("KWorld UB320-i USB/DVB driver with gated experimental stream support");
 MODULE_LICENSE("GPL");
 MODULE_FIRMWARE(UB320I_FIRMWARE_NAME);
