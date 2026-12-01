@@ -210,6 +210,9 @@ struct ub320i_fw_context {
 	bool run_startup;
 };
 
+static int ub320i_read_chip_id(struct usb_interface *intf,
+			       struct usb_device *udev,
+			       u8 *device_type);
 static int ub320i_read_device_config(struct usb_interface *intf,
 				     struct usb_device *udev);
 static void ub320i_readonly_capability_probe(struct usb_interface *intf,
@@ -310,8 +313,15 @@ static void ub320i_warm_work(struct work_struct *work)
 		.control_in = ub320i_usb_control_in,
 		.delay_ms = ub320i_usb_delay_ms,
 	};
+	u8 device_type = 0;
 	unsigned int i;
 	int ret;
+
+	ret = ub320i_read_chip_id(context->intf, context->udev,
+				  &device_type);
+	if (ret)
+		return;
+	context->device_type = device_type;
 
 	if (context->run_readonly_config_probe)
 		(void)ub320i_read_device_config(context->intf, context->udev);
@@ -509,27 +519,13 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 
 	if (id->idVendor == UB320I_WARM_VENDOR_ID &&
 	    id->idProduct == UB320I_WARM_PRODUCT) {
-		u8 device_type = 0;
-
 		dev_info(&intf->dev, "UB320-i warm device detected\n");
-		ret = ub320i_read_chip_id(intf, udev, &device_type);
-		if (ret)
-			return ret;
-
-		if (!ub320i_enable_readonly_config_probe &&
-		    !ub320i_enable_readonly_capability_probe &&
-		    !ub320i_enable_startup)
-			return 0;
 
 		{
 			struct ub320i_fw_context *context;
 
-			if (ub320i_enable_startup)
-				dev_warn(&intf->dev,
-					 "explicit startup enable is active; scheduling captured GPIO/I2C initialization on a dedicated worker\n");
-			else
-				dev_info(&intf->dev,
-					 "scheduling optional read-only diagnostics on a dedicated worker\n");
+			dev_info(&intf->dev,
+				 "scheduling warm-device identification and optional initialization on a dedicated worker\n");
 			context = devm_kzalloc(&intf->dev, sizeof(*context),
 					       GFP_KERNEL);
 			if (!context)
@@ -537,7 +533,6 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 
 			context->intf = intf;
 			context->udev = usb_get_dev(udev);
-			context->device_type = device_type;
 			context->run_readonly_config_probe =
 				ub320i_enable_readonly_config_probe;
 			context->run_readonly_capability_probe =
