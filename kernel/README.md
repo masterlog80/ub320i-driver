@@ -726,8 +726,14 @@ operations: `ub320i_crypto_session_initialize_parameters()`,
 interpretation. Its `start()` and `stop()` methods are explicit caller
 operations; neither is invoked from probe, and the adapter does not provide
 the missing PID-table setup, GPIO startup or tuner/demodulator initialization.
-The caller must serialize lifecycle operations and keep the borrowed runtime
-and transport alive.
+The adapter serializes start/stop and asynchronous reader-error cleanup with
+its lifecycle mutex. A terminal reader error queues owner teardown on the
+system workqueue; that worker sends the captured channel-stop operation and
+then synchronously stops the host reader. The reader callback never stops
+itself. `ub320i_stream_device_destroy()` marks the owner as shutting down,
+stops the lifecycle, detaches the reader callback and drains pending owner
+work; the caller must invoke it before freeing the device context or destroying
+the borrowed runtime/transport.
 
 On shutdown it sends the channel stop operation (`0x07`) before stopping and
 freeing the host reader. On activation failures, it unwinds only operations
