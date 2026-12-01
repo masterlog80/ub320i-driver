@@ -143,13 +143,17 @@ adapter with the type-0x11 framer, mode-aware copy/AES pipeline and validated TS
 USB chunks -> ordered drain -> vendor-record framing -> sync normalization -> selected copy/AES transform ->
 188-byte TS validation/accounting -> caller-owned consumer.
 
-Runtime initialization has three forms: a deterministic helper accepting
-explicit AP/PC keys and the 58-byte status-prefixed EEPROM response; a
-CSPRNG-backed helper accepting an AP key and EEPROM response; and a default
-device helper that reads the EEPROM and uses the recovered normal/default AP
-key with a fresh random PC/session input. The parser validates status, EEPROM
-magic and warm VID/PID before extracting the three extension fields used by
-Windows. The random input is wiped immediately after session derivation.
+Runtime initialization has explicit-key forms: a deterministic helper
+accepting AP/PC keys and the 58-byte status-prefixed EEPROM response, and a
+CSPRNG-backed helper accepting an AP key and EEPROM response. A convenience
+device helper also exists for the candidate normal/default AP-key branch,
+but it is **offline-only**: the supplied NsDEV.INI says
+DisableEncryption=0, while HPVR's effective resolution of that relative
+filename remains unconfirmed. Do not use that convenience helper for a
+physical session until the effective profile is verified. The parser
+validates status, EEPROM magic and warm VID/PID before extracting the three
+extension fields used by Windows. The random input is wiped immediately
+after session derivation.
 
 The explicit `ub320i_stream_device_start()` operation performs the captured
 sequence: dynamic `0x13` parameters, channel-zero filter preparation, host
