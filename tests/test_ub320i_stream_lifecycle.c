@@ -420,6 +420,21 @@ static void test_opaque_12_failure_prevents_parameter_and_reader_start(void)
 	assert_events(&mock, expected, sizeof(expected) / sizeof(expected[0]));
 }
 
+static void test_disconnected_lifecycle_drops_unreachable_device_state(void)
+{
+        struct lifecycle_mock mock = { 0 };
+        struct ub320i_stream_lifecycle lifecycle;
+
+        assert(ub320i_stream_lifecycle_init(&lifecycle, &mock_ops, &mock) == 0);
+        assert(ub320i_stream_lifecycle_start(&lifecycle) == 0);
+        ub320i_stream_lifecycle_mark_disconnected(&lifecycle);
+        assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_STOPPED);
+        assert(!lifecycle.reader_started && !lifecycle.channel_started);
+        assert(!lifecycle.start_failed);
+        /* No stop callback is called: the interface is already gone. */
+        assert(mock.event_count == 6);
+}
+
 int main(void)
 {
 	test_successful_start_and_stop_order();
@@ -434,6 +449,7 @@ int main(void)
 	test_stop_attempts_reader_even_if_channel_stop_fails();
 	test_reader_stop_failure_is_retryable();
 	test_start_rollback_cleanup_failure_is_retryable();
+	test_disconnected_lifecycle_drops_unreachable_device_state();
 	test_init_rejects_incomplete_operations();
 
 	printf("UB320-i stream lifecycle tests: PASS\n");

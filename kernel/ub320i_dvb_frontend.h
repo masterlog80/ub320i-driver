@@ -27,6 +27,7 @@ struct ub320i_dvb_frontend {
         struct ub320i_transport_io transport;
         struct mutex *control_lock;
         bool registered;
+        bool disconnected;
 };
 
 static inline struct ub320i_dvb_frontend *
@@ -46,9 +47,15 @@ ub320i_dvb_set_frontend(struct dvb_frontend *fe)
 
         if (!state || !state->control_lock)
                 return -EINVAL;
+        if (READ_ONCE(state->disconnected))
+                return -ESHUTDOWN;
 
         frequency_khz = fe->dtv_property_cache.frequency / 1000u;
         mutex_lock(state->control_lock);
+        if (READ_ONCE(state->disconnected)) {
+                mutex_unlock(state->control_lock);
+                return -ESHUTDOWN;
+        }
         ret = ub320i_transport_tuner_set_frequency(
                 &state->transport, frequency_khz, NULL);
         mutex_unlock(state->control_lock);
@@ -65,9 +72,15 @@ ub320i_dvb_read_status(struct dvb_frontend *fe, enum fe_status *status)
 
         if (!state || !state->control_lock || !status)
                 return -EINVAL;
+        if (READ_ONCE(state->disconnected))
+                return -ESHUTDOWN;
 
         *status = 0;
         mutex_lock(state->control_lock);
+        if (READ_ONCE(state->disconnected)) {
+                mutex_unlock(state->control_lock);
+                return -ESHUTDOWN;
+        }
         ret = ub320i_transport_frontend_lock_indicator(
                 &state->transport, 0, &locked);
         mutex_unlock(state->control_lock);
@@ -94,8 +107,14 @@ ub320i_dvb_read_snr(struct dvb_frontend *fe, u16 *snr)
 
         if (!state || !state->control_lock || !snr)
                 return -EINVAL;
+        if (READ_ONCE(state->disconnected))
+                return -ESHUTDOWN;
 
         mutex_lock(state->control_lock);
+        if (READ_ONCE(state->disconnected)) {
+                mutex_unlock(state->control_lock);
+                return -ESHUTDOWN;
+        }
         ret = ub320i_transport_frontend_read_quality(
                 &state->transport, 0, &quality);
         mutex_unlock(state->control_lock);
@@ -180,6 +199,19 @@ ub320i_dvb_frontend_register(struct ub320i_dvb_frontend *state,
 
         state->registered = true;
         return 0;
+}
+
+/* Prevent new frontend USB operations and drain any operation already in flight. */
+static inline void
+ub320i_dvb_frontend_mark_disconnected(struct ub320i_dvb_frontend *state)
+{
+        if (!state)
+                return;
+        if (state->control_lock)
+                mutex_lock(state->control_lock);
+        WRITE_ONCE(state->disconnected, true);
+        if (state->control_lock)
+                mutex_unlock(state->control_lock);
 }
 
 /* Caller-owned state; unregister before freeing its transport context. */
