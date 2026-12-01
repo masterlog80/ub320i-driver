@@ -174,6 +174,30 @@ static void test_chip_id_response_validation(void)
                                               NULL) == -EINVAL);
 }
 
+static void test_error_classification(void)
+{
+	/* Device removal: retrying can never succeed. */
+	assert(ub320i_error_is_device_gone(-ENODEV));
+	assert(ub320i_error_is_device_gone(-ESHUTDOWN));
+	assert(!ub320i_error_is_device_gone(0));
+	assert(!ub320i_error_is_device_gone(-EIO));
+	assert(!ub320i_error_is_device_gone(-ETIMEDOUT));
+	assert(!ub320i_error_is_device_gone(-EREMOTEIO));
+	assert(!ub320i_error_is_device_gone(-EPROTO));
+
+	/* Final-firmware-segment errors consistent with an immediate reset. */
+	assert(ub320i_error_is_reset_in_flight(-ENODEV));
+	assert(ub320i_error_is_reset_in_flight(-ESHUTDOWN));
+	assert(ub320i_error_is_reset_in_flight(-EPROTO));
+	assert(ub320i_error_is_reset_in_flight(-EPIPE));
+	assert(ub320i_error_is_reset_in_flight(-ETIMEDOUT));
+	assert(ub320i_error_is_reset_in_flight(-ECONNRESET));
+	assert(!ub320i_error_is_reset_in_flight(0));
+	assert(!ub320i_error_is_reset_in_flight(-ENOMEM));
+	assert(!ub320i_error_is_reset_in_flight(-EINVAL));
+	assert(!ub320i_error_is_reset_in_flight(-EREMOTEIO));
+}
+
 int main(void)
 {
 	test_gpio_encoding();
@@ -188,6 +212,7 @@ int main(void)
 	test_invalid_i2c_lengths_and_request();
 	test_i2c_write_status_prefix();
 	test_chip_id_response_validation();
+	test_error_classification();
 
 	printf("UB320-i protocol tests: PASS\n");
 	printf("retry policy constants: %u attempts, %u ms interval\n",

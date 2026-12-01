@@ -209,7 +209,11 @@ ub320i_parse_chip_id_response(const ub320i_u8 *response,
         return 0;
 }
 
-/* Unlike I2C helpers, the 0x08 GPIO reply is raw readback, not status=1. */
+/*
+ * 0x03/0x14 write replies are status-prefixed: one status byte (0x01) plus
+ * data_length bytes. (The 0x08 GPIO reply, by contrast, is a raw readback
+ * byte with no status prefix.)
+ */
 static inline int
 ub320i_i2c_write_response_ok(const ub320i_u8 *response,
 			     ub320i_u16 response_length,
@@ -221,6 +225,32 @@ ub320i_i2c_write_response_ok(const ub320i_u8 *response,
 		return 0;
 
 	return response[0] == UB320I_I2C_STATUS_OK;
+}
+
+/*
+ * Errors that mean the device has gone away. Retrying cannot succeed, so the
+ * retry loops stop immediately instead of sleeping and re-issuing requests
+ * (each of which can otherwise cost a full USB timeout) against a removed
+ * device.
+ */
+static inline int
+ub320i_error_is_device_gone(int err)
+{
+	return err == -ENODEV || err == -ESHUTDOWN;
+}
+
+/*
+ * Errors that can legitimately be reported for a control transfer that
+ * triggers an immediate device reset/re-enumeration. Used only for the final
+ * firmware segment, whose success is confirmed by the warm-ID re-enumeration
+ * rather than by the transfer status (load_firmware.py applies the same
+ * tolerance to the final segment).
+ */
+static inline int
+ub320i_error_is_reset_in_flight(int err)
+{
+	return ub320i_error_is_device_gone(err) || err == -EPROTO ||
+	       err == -EPIPE || err == -ETIMEDOUT || err == -ECONNRESET;
 }
 
 #endif /* UB320I_PROTOCOL_H */

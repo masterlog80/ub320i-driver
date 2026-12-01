@@ -43,7 +43,9 @@ struct ub320i_startup_report {
  * Reproduce the ten-attempt capability check at VA 0x1A648 for device index
  * zero. A status mismatch is an expected, non-fatal capability result: the
  * Windows startup routine continues with the capability flag clear. Transport
- * errors are also retried and reported, but do not abort the outer startup.
+ * errors are also retried and reported, but do not abort the outer startup --
+ * except that a removed device (-ENODEV/-ESHUTDOWN) stops the probe at once
+ * and is returned to the caller.
  */
 static inline int
 ub320i_transport_capability_probe(const struct ub320i_transport_io *io,
@@ -73,6 +75,9 @@ ub320i_transport_capability_probe(const struct ub320i_transport_io *io,
 			report->capability_value = value;
 			return 0;
 		}
+		/* A removed device is not a "capability absent" result. */
+		if (ub320i_error_is_device_gone(ret))
+			return ret;
 		if (attempt + 1u < UB320I_RETRY_MAX_ATTEMPTS)
 			io->delay_ms(io->context, UB320I_RETRY_DELAY_MS);
 	}
@@ -263,6 +268,8 @@ ub320i_transport_parameter_write(const struct ub320i_transport_io *io,
 			return 0;
 		if (ret >= 0)
 			ret = -EREMOTEIO;
+		if (ub320i_error_is_device_gone(ret))
+			return ret;
 		if (attempt + 1u < UB320I_RETRY_MAX_ATTEMPTS)
 			io->delay_ms(io->context, UB320I_RETRY_DELAY_MS);
 	}
