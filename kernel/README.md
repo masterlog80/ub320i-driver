@@ -93,9 +93,11 @@ reader. USB disconnect has a separate teardown path that quiesces host URBs
 without trying to send a stop command to a vanished device.
 
 **Important limitations:** this is an experimental integration point, not a
-claim of reception. The conditional opaque request `0x12` is not issued because
-its exact ordering relative to request `0x13` remains unresolved. The PID-table
-writer and hardware wildcard/empty-table semantics are also not validated.
+claim of reception. Request `0x12` is placed between filter preparation and
+request `0x13` based on the reconstructed type-0x11 path; the returned byte
+remains opaque and this ordering still needs physical validation. The
+PID-table writer and hardware wildcard/empty-table semantics are also not
+validated.
 The CSPRNG-generated session has not been accepted by the physical receiver,
 and no decrypted hardware MPEG-TS stream has been validated. Keep
 `enable_dvb=0` for normal use; do not use the experimental path for recording

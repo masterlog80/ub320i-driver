@@ -217,6 +217,7 @@ struct ub320i_fw_context {
 	bool run_readonly_capability_probe;
 	bool run_startup;
 	bool startup_complete;
+	bool issue_opaque_12;
 	struct mutex state_lock;
 	struct ub320i_transport_io transport;
 	struct ub320i_dvb_core dvb_core;
@@ -369,7 +370,7 @@ static ssize_t state_show(struct device *dev,
 	struct usb_interface *intf = to_usb_interface(dev);
 	struct ub320i_fw_context *context = usb_get_intfdata(intf);
 	bool have_key, have_config, have_session;
-	bool startup_complete, dvb_registered;
+	bool startup_complete, dvb_registered, issue_opaque_12;
 	u8 device_type;
 
 	(void)attr;
@@ -382,16 +383,19 @@ static ssize_t state_show(struct device *dev,
 	have_session = context->session_valid;
 	startup_complete = context->startup_complete;
 	dvb_registered = context->dvb_registered;
+	issue_opaque_12 = context->issue_opaque_12;
 	device_type = context->device_type;
 	mutex_unlock(&context->state_lock);
 
 	return sysfs_emit(buf,
-			  "device_type=0x%02x\nconfig=%s\nap_key=%s\nsession=%s\nstartup=%s\ndvb=%s\n",
+			  "device_type=0x%02x\nconfig=%s\nap_key=%s\nsession=%s\nstartup=%s\nrequest_0x12=%s\ndvb=%s\n",
 			  device_type, have_config ? "ready" : "not-read",
 			  have_key ? "provisioned" : "not-provisioned",
 			  dvb_registered ? "owned-by-dvb" :
 			  (have_session ? "prepared" : "not-prepared"),
 			  startup_complete ? "complete" : "not-complete",
+			  startup_complete ?
+			  (issue_opaque_12 ? "scheduled" : "not-needed") : "unknown",
 			  dvb_registered ? "registered" :
 			  (ub320i_enable_dvb ? "available" : "disabled"));
 }
@@ -509,7 +513,8 @@ static ssize_t dvb_store(struct device *dev,
                         ret = ub320i_dvb_core_register_operational_from_session(
                                         &context->dvb_core, intf, &intf->dev,
                                         &context->session,
-                                        &context->transport);
+                                        &context->transport,
+                                        context->issue_opaque_12);
                         /* Registration transfers and wipes the prepared session. */
                         context->session_valid =
                                 context->session.initialized;
@@ -717,6 +722,7 @@ static void ub320i_warm_work(struct work_struct *work)
 	}
 
 	mutex_lock(&context->state_lock);
+	context->issue_opaque_12 = !report.capability_supported;
 	context->startup_complete = true;
 	mutex_unlock(&context->state_lock);
 
