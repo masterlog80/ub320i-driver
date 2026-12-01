@@ -603,6 +603,9 @@ ub320i_stream_device_destroy(struct ub320i_stream_device *device)
         ret = ub320i_stream_lifecycle_stop(&device->lifecycle);
         mutex_unlock(&device->lifecycle_lock);
 
+        /* The reader is quiesced; detach its callback before owner memory dies. */
+        (void)ub320i_bulk_urb_set_error_handler(&device->runtime->bulk,
+                                                NULL, NULL);
         cancel_work_sync(&device->error_teardown_work);
         device->initialized = false;
         mutex_destroy(&device->lifecycle_lock);
