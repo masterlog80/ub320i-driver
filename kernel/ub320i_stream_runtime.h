@@ -180,6 +180,33 @@ ub320i_stream_runtime_init_random(
 }
 
 /*
+ * Transfer an already prepared session into the stream runtime. Ownership is
+ * moved: the source session is wiped before the runtime pipeline is bound.
+ * On bind failure, runtime cleanup also wipes the transferred session. No
+ * USB control request is sent and no URB is submitted.
+ */
+static inline int
+ub320i_stream_runtime_init_from_session(
+                           struct ub320i_stream_runtime *runtime,
+                           struct usb_interface *intf,
+                           struct ub320i_crypto_session *session,
+                           ub320i_ts_sink_record_fn consume,
+                           void *consume_context)
+{
+        if (!runtime || !intf || !session || !session->initialized ||
+            !consume)
+                return -EINVAL;
+
+        memset(runtime, 0, sizeof(*runtime));
+        memcpy(&runtime->session, session, sizeof(*session));
+        ub320i_crypto_session_destroy(session);
+
+        return ub320i_stream_runtime_bind(
+                        runtime, intf, UB320I_STREAM_TRANSFORM_TYPE11_AES,
+                        consume, consume_context);
+}
+
+/*
  * Prepare a copy-mode runtime without deriving or retaining an AES session.
  * The caller must select this mode from a successful read-only capability
  * probe using ub320i_stream_mode_select(). No device control request is sent
