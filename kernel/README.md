@@ -19,6 +19,16 @@ Firmware loading/upload errors are reported asynchronously in the kernel
 log because probe has already returned success. On the warm device, the default behavior is one read-only register-2
 identification request (`bRequest=0x17`, vendor IN, `wValue=0x0002`,
 `wIndex=0`, `wLength=3`) with the status byte and two returned ID bytes logged.
+The warm interface exposes a read-only `state` attribute and a write-only
+`ap_key` attribute. `ap_key` accepts `load` to retain the `ub320i:ap-key`
+logon-key reference from the writing process's keyrings, or `clear` to release
+it. `state` reports only the device type and whether validated EEPROM
+configuration and an AP-key reference are present; it never exposes key or
+EEPROM bytes. EEPROM configuration is cached only when
+`readonly_config_probe=1` validates the identity, and is wiped on disconnect.
+These are preparation interfaces only: they do not register DVB nodes or
+start tuner/stream operations.
+
 The separate `enable_startup=1` module parameter opts into the reconstructed
 GPIO/capability/secondary-helper segment after successful identification.
 
