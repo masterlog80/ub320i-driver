@@ -504,15 +504,17 @@ caller's output buffer.
 
 The dormant `ub320i_stream_runtime_init()` retains its deterministic
 AP/PC-key form for tests and controlled callers. The additional
-`ub320i_stream_runtime_init_random()` accepts an AP key and raw 58-byte
-configuration response. `ub320i_stream_runtime_init_default_from_device()`
-is the convenience path: it issues the one-shot read-only `0x0C` request,
-uses the normal/default AP key recovered from `NsDev2.dll`, and derives the
-session with a fresh ephemeral random PC/session input. The supplied
-`NsDEV.INI` reports `DisableEncryption=0`; its effective lookup remains
-subject to the application's unconfirmed working directory. The CPU-only KAT
-checks the default key and random derivation without logging or retaining the
-random input. None of these paths has been validated against a live device.
+`ub320i_stream_runtime_init_random()` accepts an explicit AP key and raw
+58-byte configuration response. The convenience helper
+`ub320i_stream_runtime_init_default_from_device()` still exists for
+read-only/offline derivation checks, but embeds only a **candidate** normal
+AP key: the supplied `NsDEV.INI` reports `DisableEncryption=0`, while its
+effective lookup remains subject to the application's unconfirmed working
+directory. Its result must not be used to program `0x13`, start the reader or
+channel, or register DVB until the effective AP-key profile is verified. The
+CPU-only KAT checks the candidate key and random derivation without logging
+or retaining the random input. None of these paths has been validated against
+a live device.
 
 The config-read helper and runtime remain disconnected from probe. No
 `0x0C` request, `0x13` write, GPIO operation, endpoint `0x81` submission,
@@ -1029,8 +1031,10 @@ The registration helper is not called from probe. Registration itself sends
 no USB I/O, but subsequent userspace tune/status operations invoke tuner
 writes and status reads. The caller must complete device startup first and
 keep the transport context alive until `dvb_unregister_frontend()` and
-`dvb_frontend_detach()` have completed. DVB adapter/demux registration and
-an optional all-PID software feed manager is implemented, but full-PID output is not yet validated.
+`dvb_frontend_detach()` have completed. DVB adapter/demux registration
+composition remains compile-checked but is not connected to probe; the
+all-PID software-feed registration shortcut has been removed until full-TS
+output and the device-side session path are validated.
 
 ## DVB adapter and demux composition (not registered)
 
@@ -1040,29 +1044,21 @@ validated 188-byte packet to `dvb_dmx_swfilter_packets()`. The demux exposes
 32 feeds and 32 filters, matching the Windows driver's confirmed maximum of
 32 PID-list entries.
 
-The generic `ub320i_dvb_core_register()` and
-`ub320i_dvb_core_register_default()` forms still accept injected feed
-callbacks. An optional `ub320i_dvb_core_register_default_software()` now
-provides concrete first-feed/last-feed callbacks: it starts the captured
-stream lifecycle for the first active feed and stops it after the last feed.
-It does not program hardware PID slots; DVB-core software filtering handles
-the requested PIDs. This path requires the caller to pass
-`all_pid_output_confirmed=true` only after proving the device emits a full
-transport stream without hardware PID-table writes. The supplied Windows
-capture shows the type-0x11 request-`0x0A` response leaves `+0x684=1`, which
-bypasses the Windows PID-table writer, but does not prove that all PIDs reach
-the host.
+Only `ub320i_dvb_core_register()` remains as a registration entry point. It
+requires the caller to supply explicit AP/PC session inputs, the validated
+58-byte device configuration, and device-specific feed start/stop callbacks.
+The helpers that silently selected the candidate default AP key and the
+optional built-in all-PID software-feed registration path have been removed.
+This prevents an unconfirmed profile or unverified full-TS assumption from
+being converted into a registered frontend whose first feed can issue
+state-changing USB operations.
 
-`ub320i_dvb_core_register()`, `ub320i_dvb_core_register_default()` and
-`ub320i_dvb_core_register_default_software()` are compile-checked but are
-not called from probe. The deterministic form accepts
-explicit AP/PC keys and device config. The default form performs one
-read-only `0x0C` configuration read and prepares a CSPRNG-backed session with
-the recovered normal/default AP key. Neither form sends `0x13`, GPIO,
-filter-control or stream commands, nor submits URBs. The software-feed form starts/stops the device when the first/last feed
-opens/closes. All forms remain explicit caller actions; frontend tune/status
-operations and feed callbacks can cause hardware I/O, so the caller must
-complete startup first. Teardown unregisters the
+The remaining explicit-key registration form is not called from probe.
+Registration itself prepares host-side state and DVB nodes; the injected feed
+callbacks and frontend tune/status operations can cause hardware I/O. The
+caller must therefore verify the effective AP-key profile, complete
+board-specific startup/tuner initialization, and establish the required
+stream/PID behavior before exposing the frontend. Teardown unregisters the
 frontend, closes demux feeds, destroys the stream runtime, releases the demux,
 and finally unregisters the adapter.
 
