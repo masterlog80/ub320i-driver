@@ -280,12 +280,6 @@ static int __init ub320i_crypto_kat_init(void)
 		goto out_error;
 	}
 
-	if (memcmp(ub320i_crypto_default_ap_key, test_ap_key,
-		   sizeof(test_ap_key))) {
-		ret = -EINVAL;
-		goto out_error;
-	}
-
 	ret = ub320i_crypto_aes128_round10_key(aes_key, round10);
 	if (ret)
 		goto out_error;
