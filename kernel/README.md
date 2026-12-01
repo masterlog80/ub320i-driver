@@ -279,6 +279,15 @@ recorded without inventing retries. Stop prevents re-arming, synchronously
 kills submitted URBs and cancels the drain worker before buffers are released.
 Allocation or initial-submit failure rolls back all resources.
 
+The host regression suite exhaustively checks all 40,320 completion
+permutations for the eight-slot ring. It also explores all 128 placements of
+the drain worker between completion events for every permutation, for
+5,160,960 deterministic schedules. Each schedule must consume every slot
+exactly once in submission order and finish with no drain left scheduled.
+These tests validate the order-bookkeeping state machine under every
+completion ordering and worker-placement boundary; they do not replace
+runtime stress testing with real USB completions or prove hardware streaming.
+
 The data callback runs in process/workqueue context and may sleep, but it must
 not retain the supplied staging buffer after returning or synchronously
 stop/destroy the reader.
