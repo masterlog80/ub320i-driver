@@ -1109,6 +1109,9 @@ The registration API now has four caller-controlled forms:
 - `ub320i_dvb_core_register()` accepts explicit AP and PC/session keys.
 - `ub320i_dvb_core_register_random()` accepts an explicit AP key and creates
 a fresh CSPRNG-backed PC/session key.
+- `ub320i_dvb_core_register_managed_from_session()` transfers an already
+prepared software session into the stream runtime, wiping the source session.
+It still requires injected stream callbacks and registers software nodes only.
 - `ub320i_dvb_core_register_managed_random()` adds the shared first/last-feed
 owner and a CSPRNG-backed session, with device stream callbacks supplied by
 the caller.
