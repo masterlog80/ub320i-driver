@@ -505,16 +505,12 @@ caller's output buffer.
 The dormant `ub320i_stream_runtime_init()` retains its deterministic
 AP/PC-key form for tests and controlled callers. The additional
 `ub320i_stream_runtime_init_random()` accepts an explicit AP key and raw
-58-byte configuration response. The convenience helper
-`ub320i_stream_runtime_init_default_from_device()` still exists for
-read-only/offline derivation checks, but embeds only a **candidate** normal
-AP key: the supplied `NsDEV.INI` reports `DisableEncryption=0`, while its
-effective lookup remains subject to the application's unconfirmed working
-directory. Its result must not be used to program `0x13`, start the reader or
-channel, or register DVB until the effective AP-key profile is verified. The
-CPU-only KAT checks the candidate key and random derivation without logging
-or retaining the random input. None of these paths has been validated against
-a live device.
+58-byte configuration response. The runtime convenience initializers that
+silently selected the candidate normal/default AP key have been removed;
+runtime setup now requires an explicitly supplied AP key. The CPU-only KAT
+still exercises candidate-key derivation using synthetic inputs without
+logging or retaining the random input. None of these paths has been validated
+against a live device.
 
 The config-read helper and runtime remain disconnected from probe. No
 `0x0C` request, `0x13` write, GPIO operation, endpoint `0x81` submission,
