@@ -46,6 +46,7 @@ struct ub320i_dvb_core {
         struct dmxdev dmxdev;
         struct ub320i_dvb_frontend frontend;
         struct ub320i_stream_runtime stream;
+        struct ub320i_stream_device stream_device;
         struct mutex control_lock;
         ub320i_dvb_feed_operation_fn feed_start;
         ub320i_dvb_feed_operation_fn feed_stop;
@@ -56,6 +57,7 @@ struct ub320i_dvb_core {
         bool demux_initialized;
         bool dmxdev_initialized;
         bool stream_initialized;
+        bool stream_device_initialized;
         bool initialized;
 };
 
@@ -153,6 +155,12 @@ ub320i_dvb_core_cleanup(struct ub320i_dvb_core *core)
                 ret = ub320i_dvb_core_retry_feed_stop(core);
                 if (ret)
                         return ret;
+        }
+        if (core->stream_device_initialized) {
+                ret = ub320i_stream_device_destroy(&core->stream_device);
+                if (ret)
+                        return ret;
+                core->stream_device_initialized = false;
         }
         if (core->stream_initialized) {
                 ub320i_stream_runtime_destroy(&core->stream);
@@ -336,6 +344,82 @@ ub320i_dvb_core_register_random(
  * state-changing requests. The caller provides the confirmed AP key, validated
  * read-only device configuration, and device stream callbacks.
  */
+/*
+ * Device stream callbacks for the operational managed owner. These callbacks
+ * are reached only on the first/last DVB feed transition, never at registration.
+ */
+static inline int ub320i_dvb_core_start_stream_device(void *context)
+{
+        return ub320i_stream_device_start(context);
+}
+
+static inline int ub320i_dvb_core_stop_stream_device(void *context)
+{
+        return ub320i_stream_device_stop(context);
+}
+
+static const struct ub320i_dvb_feed_owner_ops
+ub320i_dvb_core_stream_device_ops = {
+        .start_stream = ub320i_dvb_core_start_stream_device,
+        .stop_stream = ub320i_dvb_core_stop_stream_device,
+};
+
+/*
+ * Operational managed registration. This wires DVB first/last-feed ownership
+ * to the concrete stream-device lifecycle (request 0x13, channel-zero filter
+ * preparation, host reader, request 0x06, filter-run enable, and stop).
+ *
+ * Caller preconditions are intentionally strict: GPIO/secondary startup,
+ * tuner/demodulator initialization, and any required PID-table programming
+ * must already have completed successfully. Frontend tuning/status callbacks
+ * also perform USB I/O after registration. This helper is not called from
+ * probe and registration itself performs no state-changing USB operations.
+ */
+static inline int
+ub320i_dvb_core_register_operational_from_session(
+                         struct ub320i_dvb_core *core,
+                         struct usb_interface *intf,
+                         struct device *parent,
+                         struct ub320i_crypto_session *session,
+                         const struct ub320i_transport_io *transport)
+{
+        int ret;
+
+        if (!core || !intf || !parent || !session || !session->initialized ||
+            !transport || !transport->control_in || !transport->delay_ms)
+                return -EINVAL;
+
+        memset(core, 0, sizeof(*core));
+        mutex_init(&core->control_lock);
+
+        ret = ub320i_stream_runtime_init_from_session(
+                        &core->stream, intf, session,
+                        ub320i_dvb_core_consume_ts, core);
+        if (ret)
+                goto err;
+        core->stream_initialized = true;
+
+        ret = ub320i_stream_device_init(&core->stream_device, &core->stream,
+                                        transport);
+        if (ret)
+                goto err;
+        core->stream_device_initialized = true;
+
+        ret = ub320i_dvb_feed_owner_init(
+                        &core->feed_owner, &ub320i_dvb_core_stream_device_ops,
+                        &core->stream_device);
+        if (ret)
+                goto err;
+        core->managed_feed_owner = true;
+
+        return ub320i_dvb_core_register_nodes(core, parent, transport);
+err:
+        (void)ub320i_dvb_core_cleanup(core);
+        mutex_destroy(&core->control_lock);
+        memzero_explicit(core, sizeof(*core));
+        return ret;
+}
+
 /*
  * Register managed DVB nodes from an already prepared software session.
  * Session ownership transfers to the stream runtime and the caller's session
