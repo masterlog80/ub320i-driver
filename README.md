@@ -22,7 +22,7 @@ USB identifiers and descriptors are useful for identifying the device. They do n
 | Area | What is known | What remains |
 |---|---|---|
 | USB identity | Cold ID `1738:5211` and warm ID `1b80:b320` observed on Ubuntu; the latest module completed cold-to-warm re-enumeration on USB bus 002 | Further validation across other host controllers/kernels is optional |
-| Firmware upload | Verified 16 KiB image; latest source-built module completed all four captured OUT transfers (10,240 bytes) and the tuner re-enumerated as `1b80:b320` on Ubuntu 24.04.5 / kernel `6.8.0-151-generic` | Broader kernel/host-controller coverage remains optional |
+| Firmware upload | Verified 16 KiB image; source-built module completed all four captured OUT transfers (10,240 bytes) and the tuner re-enumerated as `1b80:b320` on Ubuntu 24.04.5 / kernel `6.8.0-151-generic`. Firmware loading/upload now runs on a dedicated unbound workqueue; a physical reconnect after that change completed successfully without the previously observed `hub_event hogged CPU` warning in the supplied log | Broader kernel/host-controller coverage remains optional |
 | Warm chip identification | Read-only register-2 probe returns status `01`, ID `11 52`, on Ubuntu 24.04.5 / kernel `6.8.0-151-generic`, both after initial bind and after firmware re-enumeration | Default probe stays read-only; opt-in startup remains disabled and unvalidated |
 | Operational commands | DMA-safe GPIO/I²C helpers, captured type-0x11 startup flow, EEPROM read, type-0x11 session parameters, filter preparation, channel start/stop and register-0x40 run-bit helpers are implemented | Startup remains opt-in and unvalidated; GPIO pin roles/polarity and tuner/demodulator electrical behavior remain open |
 | Startup | Exact two-stage GPIO/capability/secondary-helper control flow is mock-tested; captured helper runs include 19 `0xEE` writes and eight gated `0xC0` writes | Hardware validation; GPIO pin mapping/polarity; Windows state-byte mapping for final failure path |
@@ -33,6 +33,21 @@ USB identifiers and descriptors are useful for identifying the device. They do n
 A first Windows USBPcap session was collected on 2026-11-29. It confirms the four firmware OUT transfers, warm-device enumeration, vendor control traffic and sustained reads from endpoint `0x81`. The user confirmed that the official KWorld application displayed actual live, moving TV video during this capture. This is the successful Windows reference session, not a Linux reception test. The capture confirms the vendor `0xC7` record marker at 188-byte spacing, except for one 16-byte discontinuity. The `bRequest=0x02` capability probe returned `00 11` on all 20 index-0 attempts; because the driver expects a leading `01`, the type-0x11 AES path is selected. The 58-byte `0x0C` response is now identified as a status-prefixed EEPROM payload; its VID/PID/padding fields feed the device-information AES block. The normal/default AP key is recovered from the vendor DLL. The Windows PC/session input is machine-derived; Linux now has an explicit CSPRNG-backed alternative, but hardware acceptance is not validated. The captured `0x13` sequence supplies the dynamic parameters used by the stream runtime. Linux has the full host-side transform and TS validation chain, but no live decrypted Linux stream has yet been verified. Details are in [the capture analysis](docs/USBPCAP-ANALYSIS-2026-11-29.md), [the crypto/session analysis](docs/PC-KEY-DERIVATION-AND-LINUX-SESSION-DESIGN-2026-11-30.md), and [the EEPROM/protocol status](docs/PROTOCOL-STATUS.md). See [the Windows capture guide](docs/WINDOWS-USBCAP-CAPTURE.md) for repeat captures.
 
 The original KWorld Windows driver archive is present under `driver/Windows/`. Its package layout, x86/x64 driver identities, BDA filter declarations, binary hashes, firmware extraction and transfer path are documented in [the static driver analysis](docs/WINDOWS-DRIVER-STATIC-ANALYSIS-2026-11-29.md). The binaries were inspected statically only; none were executed.
+
+
+### Asynchronous firmware-upload hardware check (2026-12-01)
+
+After the cold-probe work was moved to a dedicated unbound workqueue, a physical reconnect confirmed the complete cold-to-warm sequence:
+
+- Cold bootloader `1738:5211` was detected and probe logged that firmware upload was scheduled.
+- The worker uploaded all four captured firmware segments (10,240 bytes).
+- The device re-enumerated as `1b80:b320`.
+- Warm chip identification returned `status=01, id=1152` (ASV5211 type `0x11`).
+- The read-only EEPROM identity check passed.
+- The read-only capability diagnostic returned the captured unsupported response `status=00 value=11` on all ten attempts, with complete USB responses.
+- The supplied reconnect log contained no `workqueue: hub_event hogged CPU` warning.
+
+This validates the asynchronous cold firmware path on the tested host. The absence of the warning in this reconnect is encouraging evidence that moving firmware I/O out of the USB hub-event callback addressed the earlier delay; it does not prove that the warning can never occur on other reconnects, kernels or host controllers. Startup remained disabled, and no GPIO/I2C writes, tuner initialization, channel lock, bulk streaming, decryption or TV reception were attempted.
 
 ## Optional read-only EEPROM diagnostic
 
