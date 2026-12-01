@@ -17,8 +17,12 @@
  *
  * The reader-start callback must be all-or-nothing: on error it must leave no
  * submitted URBs or allocated reader resources behind. Stop callbacks must be
- * synchronous with respect to their resources. The owner must serialize
- * start() and stop(); this coordinator deliberately contains no internal lock.
+ * synchronous with respect to their resources. Any failed start leaves the
+ * coordinator FAILED, even if host cleanup succeeds: earlier control writes
+ * may have partially changed device state, and no reset sequence is proven.
+ * The owner must perform an independently verified device reset before
+ * reinitializing the coordinator. The owner must serialize start() and stop();
+ * this coordinator deliberately contains no internal lock.
  */
 #ifdef __KERNEL__
 #include <linux/errno.h>
