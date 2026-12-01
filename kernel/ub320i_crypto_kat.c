@@ -433,9 +433,12 @@ static int __init ub320i_crypto_kat_init(void)
 	kfree_sensitive(pipeline_input);
 	pipeline_input = NULL;
 
-	/* Smoke-test the random-session path without exposing its key material. */
-	ret = ub320i_crypto_session_derive_default_random_from_config(
-		session, captured_device_config);
+	/*
+	 * Smoke-test the random-session path with the candidate AP key held only
+	 * in this synthetic KAT fixture; never select it implicitly in runtime.
+	 */
+	ret = ub320i_crypto_session_derive_random_from_config(
+		session, test_ap_key, captured_device_config);
 	if (ret || !session->initialized) {
 		ret = -EINVAL;
 		goto out_error;
