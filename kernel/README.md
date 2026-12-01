@@ -902,11 +902,16 @@ matches your own host's USB topology.
 
 ## Next implementation stages
 
-1. Validate this complete-state-machine revision with the host tests and a
-   `W=1` build against the target Ubuntu kernel. Keep `enable_startup` false.
-2. Before any hardware run, review GPIO pin mapping/electrical polarity and
-   prepare a controlled bring-up plan. Encoded bytes `0xEE` and `0xC0`
-   remain unnamed pending board-level evidence.
+1. **Build and host validation complete.** GitHub Actions passed the full
+   host suite and `W=1` out-of-tree kernel build, including the
+   `enable_startup` module-parameter check. The same revision was built,
+   installed and loaded on Ubuntu 24.04.5 / kernel `6.8.0-151-generic`;
+   the live parameter remained `N`, and the warm-device read-only chip-ID
+   probe returned ASV5211 type `0x11`. The CPU-only crypto KAT passed.
+   The final-revision cold-to-warm unplug/reconnect cycle is still pending.
+2. Before any operational hardware run, review GPIO pin mapping/electrical
+   polarity and prepare a controlled bring-up plan. Encoded bytes `0xEE`
+   and `0xC0` remain unnamed pending board-level evidence.
 3. Reconstruct the source of the dynamic `0x13` high-byte array; do not
    substitute the values from one capture.
 4. Reconstruct bridge/pipe initialization, channel-filter programming and
@@ -914,9 +919,9 @@ matches your own host's USB topology.
 5. Validate the type-`0x11` seed and packet-transform helpers on the target
    kernel. The host mock and synthetic AES KATs do not replace a hardware
    stream test.
-6. Connect the tested bulk framer and record transform to a Linux bulk-URB
-   completion path. This remains a code-integration task; do not send tuner
-   startup requests while GPIO mapping and polarity are unresolved.
+6. The ordered bulk-URB, framing, crypto, TS-validation and DVB composition
+   seams are implemented and compile-checked, but remain dormant. Their
+   end-to-end behavior still needs validation with a real device stream.
 7. Identify the post-decryption record payload and prove how MPEG-TS packets
    are reconstructed. Then validate TS sync, PAT/PMT, continuity counters and
    service PIDs before activating the public DVB-core frontend/demux integration.
