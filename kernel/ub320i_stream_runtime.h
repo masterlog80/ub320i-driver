@@ -194,8 +194,11 @@ ub320i_stream_runtime_init_copy(
  * Select the Windows type-0x11 packet branch using the captured read-only
  * capability probe. The separate stream-mode byte is explicit because its
  * nonzero branch is not reconstructed. AES mode reads the validated EEPROM
- * block and derives a fresh Linux session; copy mode needs no AES session.
- * This performs only read-only control requests and host-side allocation.
+ * block and derives a fresh Linux session using the candidate normal/default
+ * AP key below. The effective HPVR NsDEV.ini profile is unresolved, so this
+ * convenience initializer is offline-only and must not be used for a
+ * physical session until that profile is confirmed. Copy mode needs no AES
+ * session. This performs only read-only control requests and host allocation.
  */
 static inline int
 ub320i_stream_runtime_init_default_from_device_mode(
@@ -253,12 +256,14 @@ ub320i_stream_runtime_init_default_from_device_mode(
 }
 
 /*
- * Explicit AES-path convenience initializer for the normal/default AP-key
- * branch. Unlike the mode-aware initializer above, this does not probe the
- * capability branch; use it only when AES mode is already established. It
- * performs the read-only 0x0C configuration request and derives a fresh
- * random PC/session input.
- * It does not send 0x13, initialize GPIO, submit URBs, or start the channel.
+ * Candidate-only AES-path convenience initializer for the presumed
+ * normal/default AP-key branch. The effective HPVR NsDEV.ini profile has not
+ * been confirmed, so this helper is offline-only and must not be used for a
+ * physical session yet. Unlike the mode-aware initializer above, it does not
+ * probe the capability branch; use it only when AES mode is already
+ * established. It performs the read-only 0x0C configuration request and
+ * derives a fresh random PC/session input. It does not send 0x13, initialize
+ * GPIO, submit URBs, or start the channel.
  */
 static inline int
 ub320i_stream_runtime_init_default_from_device(
