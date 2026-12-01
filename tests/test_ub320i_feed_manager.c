@@ -85,14 +85,34 @@ static void test_transition_failures_are_retryable(void)
 
         mock.stop_result = -ETIMEDOUT;
         assert(ub320i_feed_manager_stop(&manager, &feed) == -ETIMEDOUT);
-        assert(manager.active_count == 1);
-        assert(manager.active[0] == &feed);
+        assert(manager.active_count == 0);
+        assert(manager.active[0] == NULL);
+        assert(manager.stream_started);
         assert(mock.stop_calls == 1);
 
+        /* A new feed adopts the still-running stream without a second start. */
+        {
+                int next_feed;
+
+                assert(ub320i_feed_manager_start(&manager, &next_feed) == 0);
+                assert(manager.active_count == 1);
+                assert(manager.stream_started);
+                assert(mock.start_calls == 2);
+
+                assert(ub320i_feed_manager_stop(&manager, &next_feed) ==
+                       -ETIMEDOUT);
+                assert(manager.active_count == 0);
+                assert(manager.stream_started);
+                assert(mock.stop_calls == 2);
+        }
+
         mock.stop_result = 0;
-        assert(ub320i_feed_manager_stop(&manager, &feed) == 0);
+        assert(ub320i_feed_manager_retry_stop(&manager) == 0);
         assert(manager.active_count == 0);
-        assert(mock.stop_calls == 2);
+        assert(!manager.stream_started);
+        assert(mock.stop_calls == 3);
+        assert(ub320i_feed_manager_retry_stop(&manager) == 0);
+        assert(mock.stop_calls == 3);
 }
 
 static void test_capacity(void)
@@ -133,6 +153,7 @@ static void test_invalid_arguments(void)
         assert(ub320i_feed_manager_start(&manager, NULL) == -EINVAL);
         assert(ub320i_feed_manager_stop(NULL, &feed) == -EINVAL);
         assert(ub320i_feed_manager_stop(&manager, NULL) == -EINVAL);
+        assert(ub320i_feed_manager_retry_stop(NULL) == -EINVAL);
 }
 
 int main(void)
