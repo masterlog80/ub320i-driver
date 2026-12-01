@@ -811,12 +811,14 @@ sub-sequence through injected callbacks. The owner must still complete the
 GPIO/secondary startup and tuner/demodulator initialization first. PID-table
 programming is not represented because its full setup remains unresolved.
 
-1. Initialize the session-derived `0x13` parameter sequence.
-2. Prepare channel zero: request `0x09`, register `0x40` TS-input RMW,
+1. Prepare channel zero: request `0x09`, register `0x40` TS-input RMW,
    filter-word writes to `0x41`/`0x43`, then opaque request `0x0A`.
-3. Start the host bulk reader.
-4. Start channel zero with request `0x06`.
-5. Set filter register `0x40` run bit 3.
+2. Optionally issue opaque request `0x12` when the caller explicitly reports
+   that the type-0x11 capability probe failed; its one-byte response is ignored.
+3. Initialize the 20 session-derived request-`0x13` parameters.
+4. Start the host bulk reader.
+5. Start channel zero with request `0x06`.
+6. Set filter register `0x40` run bit 3.
 
 The kernel-only `ub320i_stream_device` adapter at the end of
 `ub320i_stream_runtime.h` now binds those callbacks to the existing concrete
@@ -832,6 +834,15 @@ and drains asynchronous reader-error cleanup before a new start. A terminal
 reader error queues owner teardown on the system workqueue; that worker sends
 the captured channel-stop operation and then synchronously stops the host
 reader. The reader callback never stops itself.
+
+For normal unregister while USB is live, `destroy()` sends channel stop
+(`0x07`) before quiescing the reader. For physical USB disconnect, use
+`ub320i_dvb_core_unregister_disconnected()`: it first drains in-flight
+frontend tune/status operations, then stops host URBs without sending a
+control request to the vanished device. Feed-stop callbacks become no-ops
+after this terminal transition, allowing DVB core to release feed objects
+safely. If host-reader quiescence fails, the disconnected unregister returns
+the error and retains owner state for retry.
 
 The owner must serialize explicit `start()`, `stop()`, and `destroy()` calls:
 `destroy()` is terminal, must not race an explicit operation, and no new
