@@ -188,10 +188,18 @@ ub320i_dvb_core_register_nodes(struct ub320i_dvb_core *core,
                                struct device *parent,
                                const struct ub320i_transport_io *transport)
 {
+        /*
+         * dvb_register_adapter() reads adapter_nums[] unconditionally (it is
+         * indexed before any NULL check in 6.8), so NULL oopses. All entries
+         * DVB_UNSET means "first free adapter number".
+         */
+        static short adapter_nums[DVB_MAX_ADAPTERS] = {
+                [0 ... (DVB_MAX_ADAPTERS - 1)] = DVB_UNSET
+        };
         int ret;
 
         ret = dvb_register_adapter(&core->adapter, "KWorld UB320-i",
-                                   THIS_MODULE, parent, NULL);
+                                   THIS_MODULE, parent, adapter_nums);
         if (ret < 0)
                 goto err;
         core->adapter_registered = true;
