@@ -84,10 +84,13 @@ session prepared, register the adapter explicitly:
 # Load-time options (configure through your normal modprobe setup).
 # The module parameters default to false.
 cat /sys/bus/usb/devices/DEVICE/state
-printf 'register\n' > /sys/bus/usb/devices/DEVICE/dvb
+printf 'register\n' > /sys/bus/usb/devices/DEVICE/dvb_control
 ```
 
-The `dvb` attribute accepts `register` and `unregister`. Registration itself
+The `dvb_control` attribute accepts `register` and `unregister`. It is
+deliberately not named `dvb`: the DVB core creates a `dvb/` class directory
+under the interface for its device nodes, and a file with that name makes
+registration fail with `-EEXIST`. Registration itself
 only creates the DVB adapter, frontend and demux nodes; it does not start USB
 streaming. A frontend tune request writes the tuner frequency. The first demux
 feed then invokes the managed stream lifecycle: filter preparation, optional
