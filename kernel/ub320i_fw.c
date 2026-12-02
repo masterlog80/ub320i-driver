@@ -494,7 +494,7 @@ static DEVICE_ATTR_WO(ap_key);
  * creates software DVB nodes only; the first tune and demux feed are the
  * points that issue tuner/stream control operations.
  */
-static ssize_t dvb_store(struct device *dev,
+static ssize_t dvb_control_store(struct device *dev,
                          struct device_attribute *attr,
                          const char *buf, size_t count)
 {
@@ -557,7 +557,7 @@ static ssize_t dvb_store(struct device *dev,
 
         return -EINVAL;
 }
-static DEVICE_ATTR_WO(dvb);
+static DEVICE_ATTR_WO(dvb_control);
 
 /*
  * Diagnostic tune/lock control (enable_debug_tune=1 only). Write a UHF
@@ -1093,7 +1093,7 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 				return ret;
 			}
 			context->session_attr_created = true;
-			ret = device_create_file(&intf->dev, &dev_attr_dvb);
+			ret = device_create_file(&intf->dev, &dev_attr_dvb_control);
 			if (ret) {
 				device_remove_file(&intf->dev, &dev_attr_session);
 				context->session_attr_created = false;
@@ -1205,7 +1205,7 @@ static void ub320i_fw_disconnect(struct usb_interface *intf)
 		context->tune_attr_created = false;
 	}
 	if (context && context->dvb_attr_created) {
-		device_remove_file(&intf->dev, &dev_attr_dvb);
+		device_remove_file(&intf->dev, &dev_attr_dvb_control);
 		context->dvb_attr_created = false;
 	}
 	if (context && context->dvb_registered) {
