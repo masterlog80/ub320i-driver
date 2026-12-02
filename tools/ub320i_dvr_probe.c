@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
- * ub320i_dvr_probe: tune one ISDB-T channel, hold a whole-TS demux filter
- * open for N seconds, and report what arrives on dvr0.
+ * ub320i_dvr_probe: tune one ISDB-T channel, hold a demux filter on one PID
+ * (default 0x0000, the PAT) open for N seconds, and report what arrives on
+ * dvr0. The driver's PID filter accepts only 0x0000-0x1fff, so the 0x2000
+ * whole-TS wildcard is rejected with -EINVAL; use a specific PID.
  *
  * Why this exists: dvbv5-scan closes its feed after about a second, but a
  * captured Windows session needed ~3 s between channel start and the first
@@ -13,7 +15,7 @@
  *     start): pat_ok > 0 means the payload is decoded correctly end to end.
  *
  * Build: cc -O2 -Wall -Wextra -o ub320i_dvr_probe tools/ub320i_dvr_probe.c
- * Usage: ub320i_dvr_probe <channel 13-68> [seconds=15] [adapter=0]
+ * Usage: ub320i_dvr_probe <channel 13-68> [seconds=15] [adapter=0] [pid=0]
  *
  * It only reads: no register writes, no driver controls other than the
  * standard DVB tune and demux-filter ioctls.
@@ -126,7 +128,7 @@ static void analyze(struct stats *s, const uint8_t *p)
 
 int main(int argc, char **argv)
 {
-	unsigned int channel, seconds = 15, adapter = 0;
+	unsigned int channel, seconds = 15, adapter = 0, pid = 0;
 	char path[64];
 	int fe, dmx, dvr;
 	struct dmx_pes_filter_params filter;
@@ -138,7 +140,7 @@ int main(int argc, char **argv)
 	int i, shown = 0;
 
 	if (argc < 2) {
-		fprintf(stderr, "usage: %s <channel 13-68> [seconds=15] [adapter=0]\n",
+		fprintf(stderr, "usage: %s <channel 13-68> [seconds=15] [adapter=0] [pid=0]\n",
 			argv[0]);
 		return 2;
 	}
@@ -147,8 +149,12 @@ int main(int argc, char **argv)
 		seconds = (unsigned int)strtoul(argv[2], NULL, 10);
 	if (argc > 3)
 		adapter = (unsigned int)strtoul(argv[3], NULL, 10);
-	if (channel < 13 || channel > 68 || !seconds || seconds > 600) {
-		fprintf(stderr, "channel must be 13-68 and seconds 1-600\n");
+	if (argc > 4)
+		pid = (unsigned int)strtoul(argv[4], NULL, 0);
+	if (channel < 13 || channel > 68 || !seconds || seconds > 600 ||
+	    pid > 0x1fff) {
+		fprintf(stderr,
+			"channel must be 13-68, seconds 1-600, pid 0-0x1fff\n");
 		return 2;
 	}
 
@@ -169,7 +175,7 @@ int main(int argc, char **argv)
 	}
 	ioctl(dmx, DMX_SET_BUFFER_SIZE, 4u << 20);
 	memset(&filter, 0, sizeof(filter));
-	filter.pid = 0x2000; /* whole transport stream */
+	filter.pid = (uint16_t)pid;
 	filter.input = DMX_IN_FRONTEND;
 	filter.output = DMX_OUT_TS_TAP;
 	filter.pes_type = DMX_PES_OTHER;
@@ -191,7 +197,7 @@ int main(int argc, char **argv)
 		perror("DMX_SET_PES_FILTER");
 		return 1;
 	}
-	printf("whole-TS filter started; holding for %u s\n", seconds);
+	printf("filter on PID 0x%04x started; holding for %u s\n", pid, seconds);
 
 	t_end = t_start + seconds * 1000.0;
 	t_sec = t_start + 1000.0;
