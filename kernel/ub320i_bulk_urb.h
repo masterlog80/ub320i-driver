@@ -54,6 +54,24 @@ struct ub320i_bulk_urb_slot {
         u8 index;
 };
 
+/* Diagnostic counters, updated in the completion handler under state_lock. */
+struct ub320i_bulk_urb_stats {
+        u64 urbs;
+        u64 bytes;
+        u64 empty_urbs;
+        u64 errors;
+        int last_error_status;
+        unsigned int first_prefix_len;
+        u8 first_prefix[16];
+};
+
+struct ub320i_bulk_urb_snapshot {
+        struct ub320i_bulk_urb_stats stats;
+        bool started;
+        bool failed;
+        int last_status;
+};
+
 struct ub320i_bulk_urb {
         struct usb_device *udev;
         struct usb_interface *intf;
@@ -79,6 +97,7 @@ struct ub320i_bulk_urb {
         bool stopping;
         bool failed;
         int last_status;
+        struct ub320i_bulk_urb_stats stats;
 };
 
 static inline bool
@@ -263,6 +282,10 @@ static inline void ub320i_bulk_urb_complete(struct urb *urb)
 
         if (urb->status) {
                 spin_lock_irqsave(&stream->state_lock, flags);
+                if (!stream->stopping) {
+                        stream->stats.errors++;
+                        stream->stats.last_error_status = urb->status;
+                }
                 if (!stream->stopping && !stream->failed) {
                         stream->failed = true;
                         stream->last_status = urb->status;
@@ -276,6 +299,10 @@ static inline void ub320i_bulk_urb_complete(struct urb *urb)
 
         if (urb->actual_length > stream->transfer_size) {
                 spin_lock_irqsave(&stream->state_lock, flags);
+                if (!stream->stopping) {
+                        stream->stats.errors++;
+                        stream->stats.last_error_status = -EOVERFLOW;
+                }
                 if (!stream->stopping && !stream->failed) {
                         stream->failed = true;
                         stream->last_status = -EOVERFLOW;
@@ -293,6 +320,17 @@ static inline void ub320i_bulk_urb_complete(struct urb *urb)
 
         spin_lock_irqsave(&stream->state_lock, flags);
         if (!stream->stopping && !stream->failed) {
+                stream->stats.urbs++;
+                stream->stats.bytes += urb->actual_length;
+                if (!urb->actual_length)
+                        stream->stats.empty_urbs++;
+                if (!stream->stats.first_prefix_len &&
+                    urb->actual_length >= sizeof(stream->stats.first_prefix)) {
+                        memcpy(stream->stats.first_prefix, slot->work_buffer,
+                               sizeof(stream->stats.first_prefix));
+                        stream->stats.first_prefix_len =
+                                sizeof(stream->stats.first_prefix);
+                }
                 ret = ub320i_stream_order_complete(
                         &stream->order, &stream->order_slots[slot->index],
                         urb->actual_length);
@@ -425,6 +463,7 @@ ub320i_bulk_urb_start_reader(struct ub320i_bulk_urb *stream)
         stream->failed = false;
         stream->error_notified = false;
         stream->last_status = 0;
+        memset(&stream->stats, 0, sizeof(stream->stats));
         ub320i_stream_order_init(&stream->order);
         spin_unlock_irqrestore(&stream->state_lock, flags);
 
@@ -487,6 +526,25 @@ rollback:
 out_unlock:
         mutex_unlock(&stream->lifecycle_lock);
         return ret;
+}
+
+/* Consistent copy of the diagnostic counters and state flags. */
+static inline void
+ub320i_bulk_urb_stats_snapshot(struct ub320i_bulk_urb *stream,
+                               struct ub320i_bulk_urb_snapshot *out)
+{
+        unsigned long flags;
+
+        memset(out, 0, sizeof(*out));
+        if (!stream || !stream->initialized)
+                return;
+
+        spin_lock_irqsave(&stream->state_lock, flags);
+        out->stats = stream->stats;
+        out->started = stream->started;
+        out->failed = stream->failed;
+        out->last_status = stream->last_status;
+        spin_unlock_irqrestore(&stream->state_lock, flags);
 }
 
 /* Stop re-arming first, then synchronously quiesce every submitted URB. */

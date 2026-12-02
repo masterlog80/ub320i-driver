@@ -236,6 +236,7 @@ struct ub320i_fw_context {
 	bool dvb_registered;
 	bool dvb_attr_created;
 	bool tune_attr_created;
+	bool stats_attr_created;
 	struct ub320i_tune_debug_result tune_result;
 	int firmware_status;
 	unsigned int firmware_attempts;
@@ -558,6 +559,76 @@ static ssize_t dvb_control_store(struct device *dev,
         return -EINVAL;
 }
 static DEVICE_ATTR_WO(dvb_control);
+
+/*
+ * Read-only stream diagnostics (present while DVB is registered). Counters
+ * are racy snapshots of a running stream, which is fine for diagnosis. The
+ * PAT oracle ("pat_ok") is the end-to-end check that decryption is correct.
+ */
+static ssize_t stream_stats_show(struct device *dev,
+				 struct device_attribute *attr, char *buf)
+{
+	struct usb_interface *intf = to_usb_interface(dev);
+	struct ub320i_fw_context *context = usb_get_intfdata(intf);
+	struct ub320i_dvb_core_stats s;
+	int ret;
+
+	(void)attr;
+	if (!context)
+		return -ENODEV;
+
+	mutex_lock(&context->state_lock);
+	if (!context->dvb_registered) {
+		mutex_unlock(&context->state_lock);
+		return sysfs_emit(buf, "dvb-not-registered\n");
+	}
+	ret = ub320i_dvb_core_stats_snapshot(&context->dvb_core, &s);
+	mutex_unlock(&context->state_lock);
+	if (ret)
+		return ret;
+
+	return sysfs_emit(buf,
+		"reader_started=%d transform_mode=%d\n"
+		"feed_starts=%llu feed_stops=%llu feed_start_errors=%llu feed_stop_errors=%llu last_feed_error=%d\n"
+		"urbs=%llu bytes=%llu empty_urbs=%llu urb_errors=%llu last_urb_error=%d bulk_started=%d bulk_failed=%d bulk_last_status=%d\n"
+		"first_urb_prefix=%*phN\n"
+		"framer_records=%llu duplicated_tails=%llu discarded_bytes=%llu resynchronizations=%llu\n"
+		"sink_received=%llu sink_accepted=%llu sink_rejected=%llu consumer_calls=%llu last_parse_error=%d\n"
+		"ts_packets=%llu payload=%llu transport_error=%llu scrambled=%llu continuity_gaps=%llu repeated_cc=%llu\n"
+		"pat_packets=%llu pat_start=%llu pat_ok=%llu pat_bad=%llu\n",
+		s.reader_started, s.transform_mode,
+		(unsigned long long)s.feed_starts,
+		(unsigned long long)s.feed_stops,
+		(unsigned long long)s.feed_start_errors,
+		(unsigned long long)s.feed_stop_errors, s.last_feed_error,
+		(unsigned long long)s.bulk.stats.urbs,
+		(unsigned long long)s.bulk.stats.bytes,
+		(unsigned long long)s.bulk.stats.empty_urbs,
+		(unsigned long long)s.bulk.stats.errors,
+		s.bulk.stats.last_error_status, s.bulk.started, s.bulk.failed,
+		s.bulk.last_status,
+		(int)s.bulk.stats.first_prefix_len, s.bulk.stats.first_prefix,
+		(unsigned long long)s.framer_records,
+		(unsigned long long)s.framer_duplicated_tails,
+		(unsigned long long)s.framer_discarded_bytes,
+		(unsigned long long)s.framer_resynchronizations,
+		(unsigned long long)s.sink.received,
+		(unsigned long long)s.sink.accepted,
+		(unsigned long long)s.sink.rejected,
+		(unsigned long long)s.sink.consumer_calls,
+		s.sink_last_parse_error,
+		(unsigned long long)s.monitor.packets,
+		(unsigned long long)s.monitor.payload_packets,
+		(unsigned long long)s.monitor.transport_error_packets,
+		(unsigned long long)s.monitor.scrambled_packets,
+		(unsigned long long)s.monitor.continuity_gaps,
+		(unsigned long long)s.monitor.repeated_continuity,
+		(unsigned long long)s.pat.pat_packets,
+		(unsigned long long)s.pat.pat_start,
+		(unsigned long long)s.pat.pat_start_ok,
+		(unsigned long long)s.pat.pat_start_bad);
+}
+static DEVICE_ATTR_RO(stream_stats);
 
 /*
  * Diagnostic tune/lock control (enable_debug_tune=1 only). Write a UHF
@@ -1108,6 +1179,12 @@ static int ub320i_fw_probe(struct usb_interface *intf,
 				return ret;
 			}
 			context->dvb_attr_created = true;
+			/* Diagnostics only: failure to create it is not fatal. */
+			if (device_create_file(&intf->dev, &dev_attr_stream_stats))
+				dev_warn(&intf->dev,
+					 "stream_stats control was not created\n");
+			else
+				context->stats_attr_created = true;
 			if (ub320i_enable_debug_tune) {
 				/* Diagnostic only: failure to create it is not fatal. */
 				if (device_create_file(&intf->dev, &dev_attr_tune))
@@ -1198,6 +1275,10 @@ static void ub320i_fw_disconnect(struct usb_interface *intf)
 	if (context && context->firmware_status_attr_created) {
 		device_remove_file(&intf->dev, &dev_attr_firmware_status);
 		context->firmware_status_attr_created = false;
+	}
+	if (context && context->stats_attr_created) {
+		device_remove_file(&intf->dev, &dev_attr_stream_stats);
+		context->stats_attr_created = false;
 	}
 	if (context && context->tune_attr_created) {
 		/* Removal drains any in-flight tune store before teardown. */
