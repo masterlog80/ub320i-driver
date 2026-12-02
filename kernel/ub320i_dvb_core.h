@@ -34,6 +34,7 @@
 
 #include "ub320i_dvb_frontend.h"
 #include "ub320i_dvb_feed_owner.h"
+#include "ub320i_ts_oracle.h"
 #include "ub320i_stream_runtime.h"
 #include "ub320i_keyring.h"
 
@@ -52,6 +53,14 @@ struct ub320i_dvb_core {
         ub320i_dvb_feed_operation_fn feed_stop;
         void *feed_context;
         struct ub320i_dvb_feed_owner feed_owner;
+        /* Diagnostics: feed counters are guarded by control_lock. */
+        u64 feed_starts;
+        u64 feed_stops;
+        u64 feed_start_errors;
+        u64 feed_stop_errors;
+        int last_feed_error;
+        /* Updated by the ordered stream worker only; read racily for stats. */
+        struct ub320i_ts_pat_oracle pat_oracle;
         bool managed_feed_owner;
         bool adapter_registered;
         bool demux_initialized;
@@ -80,7 +89,14 @@ ub320i_dvb_core_start_feed(struct dvb_demux_feed *feed)
                                                        feed->pid);
         else
                 ret = core->feed_start(core->feed_context, feed);
+        core->feed_starts++;
+        if (ret) {
+                core->feed_start_errors++;
+                core->last_feed_error = ret;
+        }
         mutex_unlock(&core->control_lock);
+        dev_info(core->adapter.device, "DVB feed start pid=0x%04x result=%d\n",
+                 feed->pid, ret);
         return ret;
 }
 
@@ -102,7 +118,14 @@ ub320i_dvb_core_stop_feed(struct dvb_demux_feed *feed)
                 ret = ub320i_dvb_feed_owner_stop(&core->feed_owner, feed);
         else
                 ret = core->feed_stop(core->feed_context, feed);
+        core->feed_stops++;
+        if (ret) {
+                core->feed_stop_errors++;
+                core->last_feed_error = ret;
+        }
         mutex_unlock(&core->control_lock);
+        dev_info(core->adapter.device, "DVB feed stop pid=0x%04x result=%d\n",
+                 feed->pid, ret);
         return ret;
 }
 
@@ -116,7 +139,60 @@ ub320i_dvb_core_consume_ts(void *context,
         if (!core || !core->demux_initialized)
                 return;
 
+        ub320i_ts_pat_oracle_observe(&core->pat_oracle, packet);
         dvb_dmx_swfilter_packets(&core->demux, packet, 1);
+}
+
+/* Read-only diagnostic view of the stream path; see the stream_stats attribute. */
+struct ub320i_dvb_core_stats {
+        bool reader_started;
+        int transform_mode;
+        u64 feed_starts;
+        u64 feed_stops;
+        u64 feed_start_errors;
+        u64 feed_stop_errors;
+        int last_feed_error;
+        struct ub320i_bulk_urb_snapshot bulk;
+        u64 framer_records;
+        u64 framer_duplicated_tails;
+        u64 framer_discarded_bytes;
+        u64 framer_resynchronizations;
+        struct ub320i_ts_sink_stats sink;
+        int sink_last_parse_error;
+        struct ub320i_ts_monitor_stats monitor;
+        struct ub320i_ts_pat_oracle pat;
+};
+
+static inline int
+ub320i_dvb_core_stats_snapshot(struct ub320i_dvb_core *core,
+                               struct ub320i_dvb_core_stats *out)
+{
+        if (!core || !out || !core->initialized || !core->stream_initialized)
+                return -ENODEV;
+
+        memset(out, 0, sizeof(*out));
+        mutex_lock(&core->control_lock);
+        out->feed_starts = core->feed_starts;
+        out->feed_stops = core->feed_stops;
+        out->feed_start_errors = core->feed_start_errors;
+        out->feed_stop_errors = core->feed_stop_errors;
+        out->last_feed_error = core->last_feed_error;
+        mutex_unlock(&core->control_lock);
+
+        out->reader_started = core->stream.reader_started;
+        out->transform_mode = (int)core->stream.transform_mode;
+        ub320i_bulk_urb_stats_snapshot(&core->stream.bulk, &out->bulk);
+        out->framer_records = core->stream.crypto.framer.records_emitted;
+        out->framer_duplicated_tails =
+                core->stream.crypto.framer.duplicated_tail_blocks;
+        out->framer_discarded_bytes = core->stream.crypto.framer.discarded_bytes;
+        out->framer_resynchronizations =
+                core->stream.crypto.framer.resynchronizations;
+        out->sink = core->stream.sink.stats;
+        out->sink_last_parse_error = core->stream.sink.last_parse_error;
+        out->monitor = core->stream.sink.monitor.stats;
+        out->pat = core->pat_oracle;
+        return 0;
 }
 
 static inline int
