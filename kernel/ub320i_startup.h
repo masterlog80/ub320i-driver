@@ -277,6 +277,39 @@ ub320i_transport_parameter_write(const struct ub320i_transport_io *io,
 }
 
 /*
+ * Post-start arming: three request-0x13 writes with wValue 0xFFFF, about 16 ms
+ * apart, sent right after the channel start and the run-bit write. The
+ * Windows capture issues exactly this (and a pair of them at the end of each
+ * restart cycle). On hardware, a stream that never produced a single bulk
+ * completion in 90 s began delivering data within seconds of this sequence.
+ * The request reuses the proven 0x13 write: wValue is the parameter, wIndex 0,
+ * wLength 1, reply byte 0x01. What the value means to the chip is not known.
+ */
+#define UB320I_STREAM_ARM_VALUE   0xFFFFu
+#define UB320I_STREAM_ARM_COUNT   3u
+#define UB320I_STREAM_ARM_GAP_MS  16u
+
+static inline int
+ub320i_transport_stream_arm(const struct ub320i_transport_io *io)
+{
+	unsigned int i;
+	int ret;
+
+	if (!io || !io->control_in || !io->delay_ms)
+		return -EINVAL;
+
+	for (i = 0; i < UB320I_STREAM_ARM_COUNT; i++) {
+		if (i)
+			io->delay_ms(io->context, UB320I_STREAM_ARM_GAP_MS);
+		ret = ub320i_transport_parameter_write(io,
+						       UB320I_STREAM_ARM_VALUE);
+		if (ret)
+			return ret;
+	}
+	return 0;
+}
+
+/*
  * Send the 16 dynamic bRequest=0x13 entries and four repeat entries. The
  * first 30 ms delay is present at the captured Windows call site. This helper
  * is intentionally separate from run_startup() because the dynamic array and
