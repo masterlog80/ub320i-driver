@@ -571,7 +571,8 @@ static ssize_t stream_stats_show(struct device *dev,
 	struct usb_interface *intf = to_usb_interface(dev);
 	struct ub320i_fw_context *context = usb_get_intfdata(intf);
 	struct ub320i_dvb_core_stats s;
-	int ret;
+	unsigned int i;
+	int ret, n;
 
 	(void)attr;
 	if (!context)
@@ -587,14 +588,14 @@ static ssize_t stream_stats_show(struct device *dev,
 	if (ret)
 		return ret;
 
-	return sysfs_emit(buf,
+	n = sysfs_emit(buf,
 		"reader_started=%d transform_mode=%d\n"
 		"feed_starts=%llu feed_stops=%llu feed_start_errors=%llu feed_stop_errors=%llu last_feed_error=%d\n"
 		"urbs=%llu bytes=%llu empty_urbs=%llu urb_errors=%llu last_urb_error=%d bulk_started=%d bulk_failed=%d bulk_last_status=%d\n"
 		"first_urb_prefix=%*phN\n"
 		"framer_records=%llu duplicated_tails=%llu discarded_bytes=%llu resynchronizations=%llu\n"
 		"sink_received=%llu sink_accepted=%llu sink_rejected=%llu consumer_calls=%llu last_parse_error=%d\n"
-		"ts_packets=%llu payload=%llu transport_error=%llu scrambled=%llu continuity_gaps=%llu repeated_cc=%llu\n"
+		"ts_packets=%llu payload=%llu adaptation_only=%llu transport_error=%llu scrambled=%llu continuity_gaps=%llu repeated_cc=%llu\n"
 		"pat_packets=%llu pat_start=%llu pat_ok=%llu pat_bad=%llu\n",
 		s.reader_started, s.transform_mode,
 		(unsigned long long)s.feed_starts,
@@ -619,6 +620,7 @@ static ssize_t stream_stats_show(struct device *dev,
 		s.sink_last_parse_error,
 		(unsigned long long)s.monitor.packets,
 		(unsigned long long)s.monitor.payload_packets,
+		(unsigned long long)s.monitor.adaptation_only_packets,
 		(unsigned long long)s.monitor.transport_error_packets,
 		(unsigned long long)s.monitor.scrambled_packets,
 		(unsigned long long)s.monitor.continuity_gaps,
@@ -627,6 +629,27 @@ static ssize_t stream_stats_show(struct device *dev,
 		(unsigned long long)s.pat.pat_start,
 		(unsigned long long)s.pat.pat_start_ok,
 		(unsigned long long)s.pat.pat_start_bad);
+
+	n += sysfs_emit_at(buf, n,
+		"sink_rejected_reasons bad_message=%llu protocol=%llu other=%llu\n",
+		(unsigned long long)s.sink.rejected_bad_message,
+		(unsigned long long)s.sink.rejected_protocol,
+		(unsigned long long)s.sink.rejected_other);
+	if (s.sink.first_rejected_valid)
+		n += sysfs_emit_at(buf, n, "first_rejected=%*phN\n",
+				   (int)UB320I_TS_SINK_SAMPLE_BYTES,
+				   s.sink.first_rejected);
+	for (i = 0; i < s.sink.accepted_samples; i++)
+		n += sysfs_emit_at(buf, n, "accepted_sample%u=%*phN\n", i,
+				   (int)UB320I_TS_SINK_SAMPLE_BYTES,
+				   s.sink.accepted_sample[i]);
+	n += sysfs_emit_at(buf, n, "pids:");
+	for (i = 0; i < s.sink.pid_used; i++)
+		n += sysfs_emit_at(buf, n, " 0x%04x=%llu", s.sink.pid[i].pid,
+				   (unsigned long long)s.sink.pid[i].count);
+	n += sysfs_emit_at(buf, n, " other=%llu\n",
+			   (unsigned long long)s.sink.pid_overflow);
+	return n;
 }
 static DEVICE_ATTR_RO(stream_stats);
 
