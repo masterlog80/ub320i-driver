@@ -693,6 +693,45 @@ static void test_other_errors_keep_full_retry_budget(void)
 	}
 }
 
+/*
+ * Post-start arming is exactly three captured 0x13 writes with wValue 0xFFFF
+ * (wIndex 0, wLength 1), 16 ms apart.
+ */
+static void test_stream_arm_sends_three_captured_requests(void)
+{
+	struct mock_transport mock = { 0 };
+	struct ub320i_transport_io io = mock_io(&mock);
+	unsigned int i;
+
+	assert(ub320i_transport_stream_arm(&io) == 0);
+	assert(mock.request_count == 3);
+	for (i = 0; i < 3; i++) {
+		assert(mock.requests[i].request == 0x13);
+		assert(mock.requests[i].value == 0xffffu);
+		assert(mock.requests[i].index == 0);
+		assert(mock.requests[i].length == 1);
+	}
+	assert(mock.delay_count == 2);
+}
+
+static void test_stream_arm_stops_on_failure(void)
+{
+	struct mock_transport mock = { .fail_all_status = 1 };
+	struct ub320i_transport_io io = mock_io(&mock);
+
+	/* A bad status byte is retried by the 0x13 helper, then reported. */
+	assert(ub320i_transport_stream_arm(&io) == -EREMOTEIO);
+	assert(mock.request_count == UB320I_RETRY_MAX_ATTEMPTS);
+	{
+		struct mock_transport gone = { .return_error = -ENODEV };
+		struct ub320i_transport_io io2 = mock_io(&gone);
+
+		assert(ub320i_transport_stream_arm(&io2) == -ENODEV);
+		assert(gone.request_count == 1 && gone.delay_count == 0);
+	}
+	assert(ub320i_transport_stream_arm(NULL) == -EINVAL);
+}
+
 int main(void)
 {
 	test_callback_predicate_channel_zero_read();
@@ -715,6 +754,8 @@ int main(void)
 	test_gated_write_stops_when_gate_open_fails();
 	test_device_gone_stops_retries();
 	test_other_errors_keep_full_retry_budget();
+	test_stream_arm_sends_three_captured_requests();
+	test_stream_arm_stops_on_failure();
 
 	printf("UB320-i transport tests: PASS\n");
 	return 0;
