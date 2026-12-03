@@ -165,8 +165,34 @@ static void test_validation_and_callback_failure(void)
 	assert(mock.calls == 5);
 }
 
+static void test_xor_transform_covers_payload_only(void)
+{
+	ub320i_stream_u8 record[UB320I_STREAM_RECORD_SIZE];
+	ub320i_stream_u8 original[UB320I_STREAM_RECORD_SIZE];
+	unsigned int i;
+
+	for (i = 0; i < UB320I_STREAM_RECORD_SIZE; i++)
+		original[i] = (ub320i_stream_u8)(i * 7u + 3u);
+	memcpy(record, original, sizeof(record));
+
+	ub320i_stream_transform_type11_xor(record, 0xa4);
+	for (i = 0; i < 4; i++)
+		assert(record[i] == original[i]); /* sync + TS header plain */
+	for (i = 4; i < UB320I_STREAM_RECORD_SIZE; i++)
+		assert(record[i] == (ub320i_stream_u8)(original[i] ^ 0xa4));
+
+	/* Involution: applying the same key again restores the record. */
+	ub320i_stream_transform_type11_xor(record, 0xa4);
+	assert(memcmp(record, original, sizeof(record)) == 0);
+
+	/* A zero key is the identity. */
+	ub320i_stream_transform_type11_xor(record, 0x00);
+	assert(memcmp(record, original, sizeof(record)) == 0);
+}
+
 int main(void)
 {
+	test_xor_transform_covers_payload_only();
 	test_layout_and_overlap_for_two_records();
 	test_exact_in_place_matches_out_of_place();
 	test_validation_and_callback_failure();

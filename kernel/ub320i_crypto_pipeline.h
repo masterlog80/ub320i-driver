@@ -65,6 +65,21 @@ ub320i_crypto_pipeline_apply_aes(
 			&session->packet_aes, record, record, 1);
 }
 
+static inline int
+ub320i_crypto_pipeline_apply_xor(void *context,
+				 ub320i_stream_u8 record[UB320I_STREAM_RECORD_SIZE])
+{
+	const struct ub320i_crypto_session *session = context;
+
+	if (!session || !session->initialized)
+		return -ENOKEY;
+
+	/* The key is the value of the last 0x13 parameter slot (see docs). */
+	ub320i_stream_transform_type11_xor(
+		record, session->parameter_high[UB320I_CRYPTO_PARAMETER_COUNT - 1u]);
+	return 0;
+}
+
 /* Callback used by the framer; the selected branch owns record processing. */
 static inline void
 ub320i_crypto_pipeline_emit_framed(
@@ -79,6 +94,8 @@ ub320i_crypto_pipeline_emit_framed(
 		return;
 	if (pipeline->transform_mode == UB320I_STREAM_TRANSFORM_TYPE11_AES)
 		transform = ub320i_crypto_pipeline_apply_aes;
+	else if (pipeline->transform_mode == UB320I_STREAM_TRANSFORM_TYPE11_XOR)
+		transform = ub320i_crypto_pipeline_apply_xor;
 
 	ret = ub320i_stream_record_process(
 			pipeline->transform_mode, raw, pipeline->transformed,
@@ -111,9 +128,10 @@ ub320i_crypto_pipeline_init(
 	if (!pipeline || !record)
 		return -EINVAL;
 	if (transform_mode != UB320I_STREAM_TRANSFORM_COPY &&
-	    transform_mode != UB320I_STREAM_TRANSFORM_TYPE11_AES)
+	    transform_mode != UB320I_STREAM_TRANSFORM_TYPE11_AES &&
+	    transform_mode != UB320I_STREAM_TRANSFORM_TYPE11_XOR)
 		return -EINVAL;
-	if (transform_mode == UB320I_STREAM_TRANSFORM_TYPE11_AES &&
+	if (transform_mode != UB320I_STREAM_TRANSFORM_COPY &&
 	    (!session || !session->initialized))
 		return -ENOKEY;
 
