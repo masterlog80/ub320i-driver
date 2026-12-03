@@ -29,6 +29,7 @@ typedef uint8_t ub320i_stream_u8;
 #define UB320I_STREAM_AES_BLOCK_SIZE        16u
 #define UB320I_STREAM_AES_BLOCK_STRIDE      15u
 #define UB320I_STREAM_AES_BLOCK_COUNT       12u
+#define UB320I_STREAM_XOR_FIRST_BYTE        4u /* header bytes 1..3 stay plain */
 
 typedef int (*ub320i_stream_encrypt_block_fn)(
 		void *context,
@@ -138,5 +139,21 @@ ub320i_stream_transform_type11_aes(
 		ub320i_stream_aes_encrypt_block, (void *)aes);
 }
 #endif /* __KERNEL__ */
+
+/*
+ * Type-0x11 payload descrambler observed in the committed capture and on
+ * hardware: bytes 4..187 of a (sync-normalized) record are XORed with a single
+ * session byte. The TS header (bytes 0..3) is never scrambled, so PIDs stay
+ * readable; adaptation fields and payloads are.
+ */
+static inline void
+ub320i_stream_transform_type11_xor(ub320i_stream_u8 *record,
+				   ub320i_stream_u8 key)
+{
+	unsigned int i;
+
+	for (i = UB320I_STREAM_XOR_FIRST_BYTE; i < UB320I_STREAM_RECORD_SIZE; i++)
+		record[i] ^= key;
+}
 
 #endif /* UB320I_STREAM_H */

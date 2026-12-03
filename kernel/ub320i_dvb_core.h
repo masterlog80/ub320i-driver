@@ -61,6 +61,7 @@ struct ub320i_dvb_core {
         int last_feed_error;
         /* Updated by the ordered stream worker only; read racily for stats. */
         struct ub320i_ts_pat_oracle pat_oracle;
+        struct ub320i_ts_psi_oracle psi_oracle;
         bool managed_feed_owner;
         bool adapter_registered;
         bool demux_initialized;
@@ -140,6 +141,7 @@ ub320i_dvb_core_consume_ts(void *context,
                 return;
 
         ub320i_ts_pat_oracle_observe(&core->pat_oracle, packet);
+        ub320i_ts_psi_oracle_observe(&core->psi_oracle, packet);
         dvb_dmx_swfilter_packets(&core->demux, packet, 1);
 }
 
@@ -161,6 +163,7 @@ struct ub320i_dvb_core_stats {
         int sink_last_parse_error;
         struct ub320i_ts_monitor_stats monitor;
         struct ub320i_ts_pat_oracle pat;
+        struct ub320i_ts_psi_oracle psi;
 };
 
 static inline int
@@ -192,6 +195,7 @@ ub320i_dvb_core_stats_snapshot(struct ub320i_dvb_core *core,
         out->sink_last_parse_error = core->stream.sink.last_parse_error;
         out->monitor = core->stream.sink.monitor.stats;
         out->pat = core->pat_oracle;
+        out->psi = core->psi_oracle;
         return 0;
 }
 

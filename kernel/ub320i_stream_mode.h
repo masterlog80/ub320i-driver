@@ -27,6 +27,13 @@ typedef uint8_t ub320i_mode_u8;
 enum ub320i_stream_transform_mode {
 	UB320I_STREAM_TRANSFORM_COPY = 0,
 	UB320I_STREAM_TRANSFORM_TYPE11_AES = 1,
+	/*
+	 * Payload bytes 4..187 are XORed with one session byte (the value written
+	 * to the last 0x13 parameter slot). This is what the committed Windows
+	 * capture and the hardware both show; see
+	 * docs/PAYLOAD-XOR-SCRAMBLING-2026-12-03.md.
+	 */
+	UB320I_STREAM_TRANSFORM_TYPE11_XOR = 2,
 };
 
 typedef int (*ub320i_stream_record_transform_fn)(
@@ -55,9 +62,16 @@ ub320i_stream_mode_select(ub320i_mode_u8 device_type,
 	if (alternate_stream_mode)
 		return -EOPNOTSUPP;
 
+	/*
+	 * Capability-false branch: the stream is XOR-scrambled, not AES. The AES
+	 * transform is kept (KAT module, ub320i_stream.h) but no longer selected:
+	 * XORing a capture's payloads with the last parameter byte makes every PSI
+	 * section CRC32 validate; the AES path produced unparseable payloads on
+	 * hardware.
+	 */
 	*mode = capability_probe_succeeded ?
 		UB320I_STREAM_TRANSFORM_COPY :
-		UB320I_STREAM_TRANSFORM_TYPE11_AES;
+		UB320I_STREAM_TRANSFORM_TYPE11_XOR;
 	return 0;
 }
 
@@ -79,10 +93,12 @@ ub320i_stream_record_process(
 		return -EINVAL;
 	if (raw[0] != UB320I_STREAM_MODE_SYNC)
 		return -EBADMSG;
-	if (mode == UB320I_STREAM_TRANSFORM_TYPE11_AES && !transform)
+	if ((mode == UB320I_STREAM_TRANSFORM_TYPE11_AES ||
+	     mode == UB320I_STREAM_TRANSFORM_TYPE11_XOR) && !transform)
 		return -ENOKEY;
 	if (mode != UB320I_STREAM_TRANSFORM_COPY &&
-	    mode != UB320I_STREAM_TRANSFORM_TYPE11_AES)
+	    mode != UB320I_STREAM_TRANSFORM_TYPE11_AES &&
+	    mode != UB320I_STREAM_TRANSFORM_TYPE11_XOR)
 		return -EINVAL;
 
 	memcpy(output, raw, UB320I_STREAM_MODE_RECORD_SIZE);
