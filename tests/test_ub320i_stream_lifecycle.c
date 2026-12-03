@@ -17,6 +17,7 @@ enum mock_event {
 	MOCK_FILTER_RUN_ENABLE,
 	MOCK_CHANNEL_STOP,
 	MOCK_READER_STOP,
+	MOCK_ARM,
 };
 
 struct lifecycle_mock {
@@ -78,6 +79,11 @@ static int mock_filter_run(void *context, bool enabled)
 	return mock_record(context, MOCK_FILTER_RUN_ENABLE);
 }
 
+static int mock_arm(void *context)
+{
+	return mock_record(context, MOCK_ARM);
+}
+
 static int mock_channel_stop(void *context)
 {
 	return mock_record(context, MOCK_CHANNEL_STOP);
@@ -95,6 +101,18 @@ static const struct ub320i_stream_lifecycle_ops mock_ops = {
 	.start_reader = mock_reader_start,
 	.start_channel = mock_channel_start,
 	.enable_filter_run = mock_filter_run,
+	.stop_channel = mock_channel_stop,
+	.stop_reader = mock_reader_stop,
+};
+
+static const struct ub320i_stream_lifecycle_ops mock_ops_with_arm = {
+	.initialize_parameters = mock_parameters,
+	.prepare_filter = mock_filter_prepare,
+	.pre_parameter_control = mock_opaque_12,
+	.start_reader = mock_reader_start,
+	.start_channel = mock_channel_start,
+	.enable_filter_run = mock_filter_run,
+	.arm_stream = mock_arm,
 	.stop_channel = mock_channel_stop,
 	.stop_reader = mock_reader_stop,
 };
@@ -435,9 +453,65 @@ static void test_disconnected_lifecycle_drops_unreachable_device_state(void)
         assert(mock.event_count == 6);
 }
 
+static void test_arm_runs_after_run_bit_and_before_running(void)
+{
+	static const int expected[] = {
+		MOCK_FILTER_PREPARE, MOCK_OPAQUE_12, MOCK_PARAMETERS,
+		MOCK_READER_START, MOCK_CHANNEL_START, MOCK_FILTER_RUN_ENABLE,
+		MOCK_ARM, MOCK_CHANNEL_STOP, MOCK_READER_STOP,
+	};
+	struct lifecycle_mock mock = { 0 };
+	struct ub320i_stream_lifecycle lifecycle;
+
+	assert(ub320i_stream_lifecycle_init(&lifecycle, &mock_ops_with_arm,
+					    &mock) == 0);
+	assert(ub320i_stream_lifecycle_start(&lifecycle) == 0);
+	assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_RUNNING);
+	assert(ub320i_stream_lifecycle_stop(&lifecycle) == 0);
+	assert_events(&mock, expected, sizeof(expected) / sizeof(expected[0]));
+}
+
+static void test_arm_failure_rolls_back_and_latches(void)
+{
+	static const int expected[] = {
+		MOCK_FILTER_PREPARE, MOCK_OPAQUE_12, MOCK_PARAMETERS,
+		MOCK_READER_START, MOCK_CHANNEL_START, MOCK_FILTER_RUN_ENABLE,
+		MOCK_ARM, MOCK_CHANNEL_STOP, MOCK_READER_STOP,
+	};
+	struct lifecycle_mock mock = {
+		.fail_event = MOCK_ARM, .fail_remaining = 1, .fail_error = -EIO,
+	};
+	struct ub320i_stream_lifecycle lifecycle;
+
+	assert(ub320i_stream_lifecycle_init(&lifecycle, &mock_ops_with_arm,
+					    &mock) == 0);
+	assert(ub320i_stream_lifecycle_start(&lifecycle) == -EIO);
+	assert(lifecycle.state == UB320I_STREAM_LIFECYCLE_FAILED);
+	assert(lifecycle.start_failed && lifecycle.last_start_error == -EIO);
+	assert(!lifecycle.reader_started && !lifecycle.channel_started);
+	assert_events(&mock, expected, sizeof(expected) / sizeof(expected[0]));
+	/* A failed start is not silently reusable. */
+	assert(ub320i_stream_lifecycle_start(&lifecycle) != 0);
+}
+
+static void test_ops_without_arm_are_unchanged(void)
+{
+	struct lifecycle_mock mock = { 0 };
+	struct ub320i_stream_lifecycle lifecycle;
+	unsigned int i;
+
+	assert(ub320i_stream_lifecycle_init(&lifecycle, &mock_ops, &mock) == 0);
+	assert(ub320i_stream_lifecycle_start(&lifecycle) == 0);
+	for (i = 0; i < mock.event_count; i++)
+		assert(mock.events[i] != MOCK_ARM);
+}
+
 int main(void)
 {
 	test_successful_start_and_stop_order();
+	test_arm_runs_after_run_bit_and_before_running();
+	test_arm_failure_rolls_back_and_latches();
+	test_ops_without_arm_are_unchanged();
 	test_optional_opaque_12_callback_can_be_omitted();
 	test_opaque_12_failure_prevents_parameter_and_reader_start();
 	test_parameter_failure_has_no_reader_side_effect();

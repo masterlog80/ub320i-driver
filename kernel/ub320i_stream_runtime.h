@@ -447,6 +447,14 @@ ub320i_stream_device_set_filter_run(void *context, bool enabled)
 }
 
 static inline int
+ub320i_stream_device_arm_stream(void *context)
+{
+        struct ub320i_stream_device *device = context;
+
+        return ub320i_transport_stream_arm(device->transport);
+}
+
+static inline int
 ub320i_stream_device_stop_channel(void *context)
 {
         struct ub320i_stream_device *device = context;
@@ -472,6 +480,7 @@ ub320i_stream_device_lifecycle_ops = {
         .start_reader = ub320i_stream_device_start_reader,
         .start_channel = ub320i_stream_device_start_channel,
         .enable_filter_run = ub320i_stream_device_set_filter_run,
+        .arm_stream = ub320i_stream_device_arm_stream,
         .stop_channel = ub320i_stream_device_stop_channel,
         .stop_reader = ub320i_stream_device_stop_reader,
 };

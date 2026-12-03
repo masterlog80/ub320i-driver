@@ -13,7 +13,8 @@
  * initialization before invoking start(); PID-table programming remains
  * unresolved and is not represented. This coordinator models the capture's
  * channel-zero filter preparation -> 0x13 -> reader/channel/run-bit sequence,
- * but not those other prerequisites or unexplained shutdown 0x13=0x00FF.
+ * plus the optional post-start 0x13=0xFFFF arming, but not those other
+ * prerequisites or unexplained shutdown 0x13=0x00FF.
  *
  * The reader-start callback must be all-or-nothing: on error it must leave no
  * submitted URBs or allocated reader resources behind. Stop callbacks must be
@@ -40,6 +41,8 @@ struct ub320i_stream_lifecycle_ops {
 	int (*start_reader)(void *context);
 	int (*start_channel)(void *context);
 	int (*enable_filter_run)(void *context, bool enabled);
+	/* Optional captured post-start 0x13 0xFFFF arming; see ub320i_startup.h. */
+	int (*arm_stream)(void *context);
 	int (*stop_channel)(void *context);
 	int (*stop_reader)(void *context);
 };
@@ -162,6 +165,16 @@ ub320i_stream_lifecycle_start(struct ub320i_stream_lifecycle *lifecycle)
 	ret = lifecycle->ops->enable_filter_run(lifecycle->context, true);
 	if (ret)
 		goto rollback;
+
+	/*
+	 * The capture follows the run-bit write with three 0x13 0xFFFF requests;
+	 * without them no bulk data was ever observed on hardware.
+	 */
+	if (lifecycle->ops->arm_stream) {
+		ret = lifecycle->ops->arm_stream(lifecycle->context);
+		if (ret)
+			goto rollback;
+	}
 
 	lifecycle->state = UB320I_STREAM_LIFECYCLE_RUNNING;
 	return 0;
