@@ -73,7 +73,7 @@ ub320i_stream_runtime_bind(struct ub320i_stream_runtime *runtime,
 
         ret = ub320i_crypto_pipeline_init(&runtime->crypto,
                                           transform_mode,
-                                          transform_mode == UB320I_STREAM_TRANSFORM_TYPE11_AES ?
+                                          transform_mode != UB320I_STREAM_TRANSFORM_COPY ?
                                                   &runtime->session : NULL,
                                           ub320i_ts_sink_record,
                                           &runtime->sink);
@@ -136,7 +136,7 @@ ub320i_stream_runtime_init(struct ub320i_stream_runtime *runtime,
         }
 
         return ub320i_stream_runtime_bind(
-                        runtime, intf, UB320I_STREAM_TRANSFORM_TYPE11_AES,
+                        runtime, intf, UB320I_STREAM_TRANSFORM_TYPE11_XOR,
                         consume, consume_context);
 }
 
@@ -175,7 +175,7 @@ ub320i_stream_runtime_init_random(
         }
 
         return ub320i_stream_runtime_bind(
-                        runtime, intf, UB320I_STREAM_TRANSFORM_TYPE11_AES,
+                        runtime, intf, UB320I_STREAM_TRANSFORM_TYPE11_XOR,
                         consume, consume_context);
 }
 
@@ -202,7 +202,7 @@ ub320i_stream_runtime_init_from_session(
         ub320i_crypto_session_destroy(session);
 
         return ub320i_stream_runtime_bind(
-                        runtime, intf, UB320I_STREAM_TRANSFORM_TYPE11_AES,
+                        runtime, intf, UB320I_STREAM_TRANSFORM_TYPE11_XOR,
                         consume, consume_context);
 }
 
@@ -242,7 +242,8 @@ ub320i_stream_runtime_program_crypto_parameters(
                 return -EINVAL;
         if (runtime->transform_mode == UB320I_STREAM_TRANSFORM_COPY)
                 return 0;
-        if (runtime->transform_mode != UB320I_STREAM_TRANSFORM_TYPE11_AES)
+        if (runtime->transform_mode != UB320I_STREAM_TRANSFORM_TYPE11_AES &&
+            runtime->transform_mode != UB320I_STREAM_TRANSFORM_TYPE11_XOR)
                 return -EINVAL;
         if (!runtime->session.initialized)
                 return -ENOKEY;
