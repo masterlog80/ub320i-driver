@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * ub320i_dvr_probe: tune one ISDB-T channel, hold a demux filter on one PID
- * (default 0x0000, the PAT) open for N seconds, and report what arrives on
- * dvr0. The driver's PID filter accepts only 0x0000-0x1fff, so the 0x2000
+ * (default 0x1fc8, the one-seg PMT) open for N seconds, and report what
+ * arrives on dvr0. The chip's output carries no PAT, so PID 0 stays empty. The driver's PID filter accepts only 0x0000-0x1fff, so the 0x2000
  * whole-TS wildcard is rejected with -EINVAL; use a specific PID.
  *
  * Why this exists: dvbv5-scan closes its feed after about a second, but a
@@ -11,11 +11,11 @@
  *   - when the first byte arrived (ms after the filter started) and the
  *     per-second byte counts,
  *   - TS sync alignment, transport_error/scrambling bits, a PID histogram,
- *   - a PAT check on PID 0 (table_id 0x00 and syntax nibble 0xB at payload
- *     start): pat_ok > 0 means the payload is decoded correctly end to end.
+ *   - an MPEG-2 CRC32 check of every single-packet PSI section: crc_ok > 0
+ *     with crc_bad == 0 means the payload is decoded correctly end to end.
  *
  * Build: cc -O2 -Wall -Wextra -o ub320i_dvr_probe tools/ub320i_dvr_probe.c
- * Usage: ub320i_dvr_probe <channel 13-68> [seconds=15] [adapter=0] [pid=0]
+ * Usage: ub320i_dvr_probe <channel 13-68> [seconds=15] [adapter=0] [pid=0x1fc8]
  *
  * It only reads: no register writes, no driver controls other than the
  * standard DVB tune and demux-filter ioctls.
@@ -89,9 +89,23 @@ static int wait_lock(int fe, int timeout_ms)
 
 struct stats {
 	uint64_t bytes, packets, bad_sync, tei, scrambled;
-	uint64_t pat_start, pat_ok;
+	uint64_t psi_sections, psi_crc_ok, psi_crc_bad;
 	uint64_t pid_count[8192];
 };
+
+static unsigned int crc32_mpeg(const uint8_t *data, unsigned int length)
+{
+	unsigned int crc = 0xffffffffu, i;
+	int bit;
+
+	for (i = 0; i < length; i++) {
+		crc ^= (unsigned int)data[i] << 24;
+		for (bit = 0; bit < 8; bit++)
+			crc = (crc & 0x80000000u) ? (crc << 1) ^ 0x04c11db7u
+						  : (crc << 1);
+	}
+	return crc;
+}
 
 static void analyze(struct stats *s, const uint8_t *p)
 {
@@ -108,7 +122,7 @@ static void analyze(struct stats *s, const uint8_t *p)
 		s->tei++;
 	if (p[3] & 0xc0)
 		s->scrambled++;
-	if (pid != 0 || !(p[1] & 0x40) || !((p[3] >> 4) & 1))
+	if (!(p[1] & 0x40) || !((p[3] >> 4) & 1))
 		return;
 
 	off = 4;
@@ -118,17 +132,22 @@ static void analyze(struct stats *s, const uint8_t *p)
 		if (off >= TS_SIZE)
 			return;
 	}
-	s->pat_start++;
-	ptr = p[off];
-	sec = off + 1u + ptr;
-	if (sec + 1u < TS_SIZE && p[sec] == 0x00 &&
-	    (p[sec + 1] & 0xf0u) == 0xb0u)
-		s->pat_ok++;
+	sec = off + 1u + p[off];
+	if (sec + 3u > TS_SIZE)
+		return;
+	ptr = 3u + (((unsigned int)(p[sec + 1] & 0x0fu) << 8) | p[sec + 2]);
+	if (sec + ptr > TS_SIZE || ptr < 8u)
+		return; /* spans packets: not examined */
+	s->psi_sections++;
+	if (crc32_mpeg(p + sec, ptr) == 0u)
+		s->psi_crc_ok++;
+	else
+		s->psi_crc_bad++;
 }
 
 int main(int argc, char **argv)
 {
-	unsigned int channel, seconds = 15, adapter = 0, pid = 0;
+	unsigned int channel, seconds = 15, adapter = 0, pid = 0x1fc8;
 	char path[64];
 	int fe, dmx, dvr;
 	struct dmx_pes_filter_params filter;
@@ -140,7 +159,7 @@ int main(int argc, char **argv)
 	int i, shown = 0;
 
 	if (argc < 2) {
-		fprintf(stderr, "usage: %s <channel 13-68> [seconds=15] [adapter=0] [pid=0]\n",
+		fprintf(stderr, "usage: %s <channel 13-68> [seconds=15] [adapter=0] [pid=0x1fc8]\n",
 			argv[0]);
 		return 2;
 	}
@@ -260,8 +279,10 @@ int main(int argc, char **argv)
 	       (unsigned long long)s.bytes, (unsigned long long)s.packets,
 	       (unsigned long long)s.bad_sync, (unsigned long long)s.tei,
 	       (unsigned long long)s.scrambled);
-	printf("PAT: payload_starts=%llu looks_valid=%llu\n",
-	       (unsigned long long)s.pat_start, (unsigned long long)s.pat_ok);
+	printf("PSI sections (single-packet): examined=%llu crc_ok=%llu crc_bad=%llu\n",
+	       (unsigned long long)s.psi_sections,
+	       (unsigned long long)s.psi_crc_ok,
+	       (unsigned long long)s.psi_crc_bad);
 	printf("top PIDs:");
 	for (i = 0; i < 6; i++) {
 		unsigned int best = 0, pid;
