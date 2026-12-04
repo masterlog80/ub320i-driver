@@ -1,4 +1,4 @@
-.PHONY: setup probe firmware-plan install-rules clean kernel kernel-clean install test
+.PHONY: setup probe firmware-plan install-rules install-service clean kernel kernel-clean install test
 
 FW_FILE := firmware/ub320i.fw
 
@@ -33,6 +33,21 @@ install-rules:
 	sudo udevadm control --reload-rules
 	sudo udevadm trigger
 	@echo "USB permissions installed. Replug the tuner."
+
+# Install the module, the DVB bring-up service, udev rules and modprobe options.
+# Run with sudo. Put a 16-byte AP key at /etc/ub320i/ap-key.bin (or set
+# UB320I_GENERATE_KEY=1 in /etc/default/ub320i) before plugging the tuner.
+install-service:
+	$(MAKE) -C kernel install
+	install -D -m 0755 scripts/ub320i-dvb-up $(DESTDIR)/usr/local/sbin/ub320i-dvb-up
+	install -D -m 0755 scripts/provision_ap_key.sh $(DESTDIR)/usr/local/lib/ub320i/provision_ap_key.sh
+	install -D -m 0644 systemd/ub320i-dvb.service $(DESTDIR)/etc/systemd/system/ub320i-dvb.service
+	install -D -m 0644 driver/91-ub320i-dvb.rules $(DESTDIR)/etc/udev/rules.d/91-ub320i-dvb.rules
+	install -D -m 0644 driver/ub320i.modprobe.conf $(DESTDIR)/etc/modprobe.d/ub320i.conf
+	test -e $(DESTDIR)/etc/default/ub320i || install -D -m 0644 driver/ub320i.default $(DESTDIR)/etc/default/ub320i
+	install -d -m 0700 $(DESTDIR)/etc/ub320i
+	@if [ -z "$(DESTDIR)" ]; then systemctl daemon-reload && udevadm control --reload-rules; fi
+	@echo "Installed. Plug the tuner; check: systemctl status ub320i-dvb"
 
 clean:
 	rm -f *.ts scan_results.txt
