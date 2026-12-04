@@ -1486,3 +1486,35 @@ requires completed startup, and returns `-EBUSY` while a DVB adapter is
 registered. It does not send request `0x13`, `0x06`/`0x07`, filter, or GPIO
 commands. Interpreting the result needs a real ISDB-T signal on the antenna
 input; it validates nothing about decryption or the TS stream.
+
+## PAT synthesis
+
+The chip never sends a PAT (PID 0); only the PMT on the fixed one-seg PID
+`0x1fc8` arrives. The driver learns the program number from the PMT (single
+packet, CRC32 verified) and injects a one-program PAT into the demux about every
+25 forwarded packets, so `dvbv5-scan`, `dvbv5-zap`, ffmpeg and tvheadend can find
+the service on their own. Injected packets are not counted by the oracles;
+`stream_stats` shows `pmt_seen` and `pat_injected`.
+
+## Autostart (systemd + udev)
+
+```sh
+sudo make install-service          # module, service, udev rule, modprobe options
+sudo install -D -m 0600 /path/to/ap-key.bin /etc/ub320i/ap-key.bin
+# or: echo UB320I_GENERATE_KEY=1 | sudo tee -a /etc/default/ub320i   # random key
+```
+
+When the warm tuner (`1b80:b320`) appears, udev starts `ub320i-dvb.service`, which
+runs `ub320i-dvb-up`: it waits for the module's startup to finish, provisions the
+key into a private session keyring, then writes `load`, `prepare` and `register`
+(all steps are idempotent), and stays alive until the device goes away. It never
+starts the stream; the first demux feed does.
+
+The module options live in `/etc/modprobe.d/ub320i.conf`
+(`enable_startup=1 enable_dvb=1`). Check with `systemctl status ub320i-dvb` and
+`journalctl -u ub320i-dvb`.
+
+Verification status: the script logic is covered by `tests/test_ub320i_dvb_up.sh`
+(fake sysfs); the service and udev rule have **not** yet been exercised on
+hardware. Whether a random AP key works in place of the vendor-derived candidate
+is an open experiment: the chip only ever sees values derived from the key.
