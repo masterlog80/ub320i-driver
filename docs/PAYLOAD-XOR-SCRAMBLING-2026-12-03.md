@@ -54,6 +54,13 @@ is wrong, `psi_crc_ok` stays 0 while `pat`/PID counters still look plausible,
 and the fallback is to derive the key from the stream itself (the first PSI
 payload-start packet has `pointer_field == 0`, so raw byte 4 *is* the key).
 
+## The AP key does not matter to the chip
+A freshly generated random 16-byte AP key (`head -c 16 /dev/urandom`) produced the
+same result as the vendor-derived candidate on hardware: 156/156 PSI sections
+CRC-valid, 0 rejected packets, full video/audio/PMT recording. The chip only ever
+sees the 16 derived parameter values (it has no way to check the AP key), and the
+XOR key is the last of them, so the key file is just a random seed.
+
 ## Other observations
 - The chip's output has **no PAT** (PID 0) in the capture or on hardware; the
   one-seg PMT is on its fixed PID 0x1FC8. `dvbv5-scan` therefore cannot find
