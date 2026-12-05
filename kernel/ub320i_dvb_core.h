@@ -35,6 +35,7 @@
 #include "ub320i_dvb_frontend.h"
 #include "ub320i_dvb_feed_owner.h"
 #include "ub320i_ts_oracle.h"
+#include "ub320i_ts_pat.h"
 #include "ub320i_stream_runtime.h"
 #include "ub320i_keyring.h"
 
@@ -62,6 +63,7 @@ struct ub320i_dvb_core {
         /* Updated by the ordered stream worker only; read racily for stats. */
         struct ub320i_ts_pat_oracle pat_oracle;
         struct ub320i_ts_psi_oracle psi_oracle;
+        struct ub320i_pat_synth pat_synth;
         bool managed_feed_owner;
         bool adapter_registered;
         bool demux_initialized;
@@ -142,7 +144,17 @@ ub320i_dvb_core_consume_ts(void *context,
 
         ub320i_ts_pat_oracle_observe(&core->pat_oracle, packet);
         ub320i_ts_psi_oracle_observe(&core->psi_oracle, packet);
+
+        /* The chip sends no PAT; learn the program from the PMT and inject one. */
+        ub320i_pat_synth_observe(&core->pat_synth, packet);
+        if (ub320i_pat_synth_due(&core->pat_synth)) {
+                u8 pat[UB320I_TS_ORACLE_PACKET_SIZE];
+
+                ub320i_pat_synth_build(&core->pat_synth, pat);
+                dvb_dmx_swfilter_packets(&core->demux, pat, 1);
+        }
         dvb_dmx_swfilter_packets(&core->demux, packet, 1);
+        ub320i_pat_synth_note_forwarded(&core->pat_synth);
 }
 
 /* Read-only diagnostic view of the stream path; see the stream_stats attribute. */
@@ -164,6 +176,8 @@ struct ub320i_dvb_core_stats {
         struct ub320i_ts_monitor_stats monitor;
         struct ub320i_ts_pat_oracle pat;
         struct ub320i_ts_psi_oracle psi;
+        u64 pat_injected;
+        u64 pmt_seen;
 };
 
 static inline int
@@ -196,6 +210,8 @@ ub320i_dvb_core_stats_snapshot(struct ub320i_dvb_core *core,
         out->monitor = core->stream.sink.monitor.stats;
         out->pat = core->pat_oracle;
         out->psi = core->psi_oracle;
+        out->pat_injected = core->pat_synth.injected;
+        out->pmt_seen = core->pat_synth.pmt_seen;
         return 0;
 }
 

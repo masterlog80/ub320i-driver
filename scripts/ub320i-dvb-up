@@ -1,0 +1,156 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# ub320i-dvb-up: bring a UB320-i up as a DVB adapter, then stay running while
+# it exists. Meant to be started by systemd (see systemd/ub320i-dvb.service)
+# when udev sees the warm device (1b80:b320); safe to run by hand as root.
+#
+# Steps, all idempotent: wait for the module's startup to finish, provision the
+# AP key into a private session keyring, write "load" to ap_key, "prepare" to
+# session and "register" to dvb_control. Nothing here touches the stream: the
+# first demux feed (a player, dvbv5-zap, ub320i_capture) starts it.
+#
+# Settings (environment or /etc/default/ub320i):
+#   UB320I_KEY_FILE      16-byte AP key file      (default /etc/ub320i/ap-key.bin)
+#   UB320I_GENERATE_KEY  1 = create a random key file if it does not exist
+#   UB320I_WAIT          seconds to wait for startup (default 90)
+#
+# Usage: ub320i-dvb-up [--once]     (--once exits after bring-up)
+set -u
+
+UB320I_CONF=${UB320I_CONF:-/etc/default/ub320i}
+if [ -r "$UB320I_CONF" ]; then
+    # shellcheck disable=SC1090
+    . "$UB320I_CONF"
+fi
+
+DRIVER_DIR=${UB320I_DRIVER_DIR:-/sys/bus/usb/drivers/ub320i_fw}
+KEY_FILE=${UB320I_KEY_FILE:-/etc/ub320i/ap-key.bin}
+GENERATE_KEY=${UB320I_GENERATE_KEY:-0}
+WAIT_SECONDS=${UB320I_WAIT:-90}
+PROVISION=${UB320I_PROVISION:-/usr/local/lib/ub320i/provision_ap_key.sh}
+NAP=${UB320I_NAP:-sleep}
+
+log() { printf 'ub320i-dvb-up: %s\n' "$*" >&2; }
+nap() { $NAP "$1"; }
+
+# Pieces below are small functions so tests can source this file and replace
+# the ones that touch sysfs (UB320I_SOURCE_ONLY=1).
+find_dev() {
+    for candidate in "$DRIVER_DIR"/*:1.0; do
+        if [ -d "$candidate" ]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+state_get() { # state_get DIR FIELD
+    sed -n "s/^$2=//p" "$1/state" 2>/dev/null | head -n 1
+}
+
+write_attr() { # write_attr DIR NAME VALUE
+    printf '%s\n' "$3" > "$1/$2"
+}
+
+ensure_key_file() {
+    if [ ! -e "$KEY_FILE" ]; then
+        if [ "$GENERATE_KEY" != 1 ]; then
+            log "AP key file $KEY_FILE is missing (set UB320I_GENERATE_KEY=1 to create a random one)"
+            return 1
+        fi
+        key_dir=$(dirname "$KEY_FILE")
+        mkdir -p "$key_dir" && chmod 700 "$key_dir" || return 1
+        ( umask 077 && head -c 16 /dev/urandom > "$KEY_FILE" ) || return 1
+        log "generated a random AP key at $KEY_FILE"
+    fi
+    key_size=$(wc -c < "$KEY_FILE" | tr -d '[:space:]')
+    if [ "$key_size" != 16 ]; then
+        log "AP key file must be exactly 16 bytes (found $key_size)"
+        return 1
+    fi
+}
+
+wait_for_startup() {
+    waited=0
+    while :; do
+        if dev=$(find_dev) && [ "$(state_get "$dev" startup)" = complete ]; then
+            return 0
+        fi
+        if [ "$waited" -ge "$WAIT_SECONDS" ]; then
+            return 1
+        fi
+        nap 1
+        waited=$((waited + 1))
+    done
+}
+
+bring_up() { # bring_up DIR
+    bu_dev=$1
+    if [ "$(state_get "$bu_dev" dvb)" = registered ]; then
+        return 0
+    fi
+    if [ "$(state_get "$bu_dev" ap_key)" != provisioned ]; then
+        if ! "$PROVISION" "$KEY_FILE" > /dev/null; then
+            log "AP key provisioning failed"
+            return 1
+        fi
+        if ! write_attr "$bu_dev" ap_key load; then
+            log "writing 'load' to ap_key failed"
+            return 1
+        fi
+    fi
+    if [ "$(state_get "$bu_dev" session)" = not-prepared ]; then
+        if ! write_attr "$bu_dev" session prepare; then
+            log "session prepare failed (EEPROM config not ready?)"
+            return 1
+        fi
+    fi
+    tries=0
+    while [ "$(state_get "$bu_dev" dvb)" != registered ]; do
+        if [ "$tries" -ge 3 ]; then
+            log "DVB registration did not complete"
+            return 1
+        fi
+        write_attr "$bu_dev" dvb_control register || true
+        tries=$((tries + 1))
+        [ "$(state_get "$bu_dev" dvb)" = registered ] || nap 1
+    done
+}
+
+main() {
+    once=0
+    [ "${1:-}" = --once ] && once=1
+
+    if ! command -v keyctl > /dev/null 2>&1; then
+        log "keyctl is required (install the keyutils package)"
+        exit 1
+    fi
+    ensure_key_file || exit 1
+    if ! wait_for_startup; then
+        log "timed out after ${WAIT_SECONDS}s waiting for the UB320-i to finish startup"
+        exit 1
+    fi
+    bring_up "$dev" || exit 1
+    log "DVB adapter registered"
+    [ "$once" = 1 ] && exit 0
+
+    # Stay alive while the device is present so systemd tracks it.
+    while cur=$(find_dev) && [ "$(state_get "$cur" dvb)" = registered ]; do
+        nap 5
+    done
+    log "UB320-i is gone; exiting"
+    exit 0
+}
+
+if [ "${UB320I_SOURCE_ONLY:-0}" != 1 ]; then
+    # Run under a private session keyring so the key provisioned by the child
+    # script is visible to the sysfs write made by this shell.
+    if [ "${UB320I_IN_SESSION:-0}" != 1 ] && command -v keyctl > /dev/null 2>&1; then
+        UB320I_IN_SESSION=1
+        export UB320I_IN_SESSION
+        exec keyctl session - "$0" "$@"
+    fi
+    main "$@"
+fi

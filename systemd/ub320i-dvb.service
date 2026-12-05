@@ -1,0 +1,13 @@
+[Unit]
+Description=UB320-i ISDB-T tuner: register the DVB adapter
+Documentation=https://github.com/masterlog80/ub320i-driver
+After=systemd-udevd.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/ub320i-dvb-up
+# udev starts this unit when the warm tuner (1b80:b320) appears and the script
+# exits when it goes away. Retry only on failure (e.g. startup not complete).
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=10
