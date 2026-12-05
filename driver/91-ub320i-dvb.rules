@@ -1,3 +1,6 @@
-# Start the DVB bring-up service when the warm UB320-i appears (after the cold
-# bootloader 1738:5211 has been given its firmware and re-enumerated).
+# Start the DVB bring-up service when the UB320-i appears, in either state: the
+# cold bootloader (1738:5211, the module uploads the firmware) or the warm
+# device (1b80:b320). The service loads the module itself, so it does not depend
+# on the USB alias auto-load.
 ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1b80", ATTR{idProduct}=="b320", TAG+="systemd", ENV{SYSTEMD_WANTS}+="ub320i-dvb.service"
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1738", ATTR{idProduct}=="5211", TAG+="systemd", ENV{SYSTEMD_WANTS}+="ub320i-dvb.service"

@@ -30,6 +30,7 @@ GENERATE_KEY=${UB320I_GENERATE_KEY:-0}
 WAIT_SECONDS=${UB320I_WAIT:-90}
 PROVISION=${UB320I_PROVISION:-/usr/local/lib/ub320i/provision_ap_key.sh}
 NAP=${UB320I_NAP:-sleep}
+MODPROBE_ERR=${UB320I_MODPROBE_ERR:-/tmp/ub320i-modprobe.$$}
 
 log() { printf 'ub320i-dvb-up: %s\n' "$*" >&2; }
 nap() { $NAP "$1"; }
@@ -54,6 +55,23 @@ write_attr() { # write_attr DIR NAME VALUE
     printf '%s\n' "$3" > "$1/$2"
 }
 
+# Make sure the module is loaded. udev normally auto-loads it from the USB alias,
+# but a device that was already warm at boot (or a failed auto-load) leaves the
+# driver directory missing; loading it here also covers a cold-plugged tuner,
+# whose firmware upload is done by the module itself.
+load_module() {
+    modprobe ub320i_fw
+}
+
+ensure_module() {
+    [ -d "$DRIVER_DIR" ] && return 0
+    if load_module 2> "$MODPROBE_ERR"; then
+        return 0
+    fi
+    log "modprobe ub320i_fw failed: $(tr '\n' ' ' < "$MODPROBE_ERR")"
+    return 1
+}
+
 ensure_key_file() {
     if [ ! -e "$KEY_FILE" ]; then
         if [ "$GENERATE_KEY" != 1 ]; then
@@ -75,6 +93,10 @@ ensure_key_file() {
 wait_for_startup() {
     waited=0
     while :; do
+        # Retry the module load every 10 s while the driver is not present.
+        if [ ! -d "$DRIVER_DIR" ] && [ $((waited % 10)) -eq 0 ]; then
+            ensure_module || true
+        fi
         if dev=$(find_dev) && [ "$(state_get "$dev" startup)" = complete ]; then
             return 0
         fi

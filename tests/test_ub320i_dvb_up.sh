@@ -65,6 +65,26 @@ set_state not-provisioned not-prepared complete available
 [ "$(state_get "$DEV" startup)" = complete ] || fail "state_get startup"
 [ -z "$(state_get "$DEV" nonexistent)" ] || fail "state_get of a missing field should be empty"
 
+# --- ensure_module / module loading ------------------------------------------
+LOADS=0
+load_module() { LOADS=$((LOADS + 1)); [ "${LOAD_FAIL:-0}" != 1 ]; }
+MODPROBE_ERR=$tmp/modprobe.err
+
+rm -rf "$DRIVER_DIR"; LOADS=0
+ensure_module || fail "ensure_module should succeed when modprobe succeeds"
+[ "$LOADS" = 1 ] || fail "ensure_module should load the module when the driver dir is missing"
+mkdir -p "$DRIVER_DIR"; LOADS=0
+ensure_module || fail "ensure_module with the driver present"
+[ "$LOADS" = 0 ] || fail "ensure_module must not modprobe when the driver is already present"
+rm -rf "$DRIVER_DIR"; LOAD_FAIL=1; LOADS=0
+ensure_module && fail "ensure_module should report a modprobe failure"
+LOAD_FAIL=0
+
+# wait_for_startup retries the load every 10 s while the driver dir is missing
+rm -rf "$DRIVER_DIR"; LOADS=0; WAIT_SECONDS=25
+wait_for_startup && fail "wait_for_startup should time out without a device"
+[ "$LOADS" = 3 ] || fail "expected module-load attempts at 0, 10 and 20 s, got $LOADS"
+
 # --- wait_for_startup --------------------------------------------------------
 WAIT_SECONDS=2
 set_state not-provisioned not-prepared not-complete available
