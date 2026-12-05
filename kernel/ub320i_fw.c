@@ -634,6 +634,9 @@ static ssize_t stream_stats_show(struct device *dev,
 		(unsigned long long)s.psi.sections,
 		(unsigned long long)s.psi.crc_ok,
 		(unsigned long long)s.psi.crc_bad);
+	n += sysfs_emit_at(buf, n, "pmt_seen=%llu pat_injected=%llu\n",
+		(unsigned long long)s.pmt_seen,
+		(unsigned long long)s.pat_injected);
 
 	n += sysfs_emit_at(buf, n,
 		"sink_rejected_reasons bad_message=%llu protocol=%llu other=%llu\n",
