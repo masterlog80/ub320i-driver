@@ -58,6 +58,8 @@ write_attr() {
 reset() { : > "$ACTIONS"; }
 actions() { tr '\n' ';' < "$ACTIONS"; }
 
+[ "${UB320I_GENERATE_KEY:-unset}" = unset ] && [ "$GENERATE_KEY" = 1 ] || fail "key generation must be the default"
+
 # --- find_dev / state_get --------------------------------------------------
 find_dev > /dev/null && fail "find_dev found a device that does not exist"
 set_state not-provisioned not-prepared complete available
@@ -125,7 +127,7 @@ REGISTER_FAIL=0
 
 # --- ensure_key_file -------------------------------------------------------------
 rm -f "$KEY_FILE"; GENERATE_KEY=0
-ensure_key_file && fail "a missing key must be an error unless generation is enabled"
+ensure_key_file && fail "a missing key must be an error when generation is disabled"
 
 GENERATE_KEY=1
 KEY_FILE=$tmp/sub/ub320i/ap-key.bin

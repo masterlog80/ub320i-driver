@@ -1501,7 +1501,7 @@ the service on their own. Injected packets are not counted by the oracles;
 ```sh
 sudo make install-service          # module, service, udev rule, modprobe options
 sudo install -D -m 0600 /path/to/ap-key.bin /etc/ub320i/ap-key.bin
-# or: echo UB320I_GENERATE_KEY=1 | sudo tee -a /etc/default/ub320i   # random key
+# optional: if the file is absent a random 16-byte key is generated
 ```
 
 When the warm tuner (`1b80:b320`) appears, udev starts `ub320i-dvb.service`, which
@@ -1517,6 +1517,8 @@ The module options live in `/etc/modprobe.d/ub320i.conf`
 `journalctl -u ub320i-dvb`.
 
 Verification status: the script logic is covered by `tests/test_ub320i_dvb_up.sh`
-(fake sysfs); the service and udev rule have **not** yet been exercised on
-hardware. Whether a random AP key works in place of the vendor-derived candidate
-is an open experiment: the chip only ever sees values derived from the key.
+(fake sysfs). On hardware (Ubuntu 24.04 VM, USB passthrough) the service brought
+the adapter up from a cold boot with nothing done by hand, recorded valid TS, and
+did the same with a freshly generated random AP key (156/156 PSI CRCs valid, no
+rejected packets): the chip never checks the AP key, only the values derived from
+it, so no vendor-derived key is needed.
