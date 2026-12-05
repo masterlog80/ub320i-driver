@@ -3,8 +3,9 @@
 # 16-byte AP key file (provisioned into a private session keyring at start):
 #UB320I_KEY_FILE=/etc/ub320i/ap-key.bin
 #
-# Create a random 16-byte key if the file does not exist:
-#UB320I_GENERATE_KEY=1
+# A random 16-byte key is created if the file does not exist (default). The chip
+# does not check the key, so any 16 bytes work. Set 0 to require an existing file:
+#UB320I_GENERATE_KEY=0
 #
 # Seconds to wait for the module's startup to complete:
 #UB320I_WAIT=90

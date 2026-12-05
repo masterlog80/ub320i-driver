@@ -12,7 +12,9 @@
 #
 # Settings (environment or /etc/default/ub320i):
 #   UB320I_KEY_FILE      16-byte AP key file      (default /etc/ub320i/ap-key.bin)
-#   UB320I_GENERATE_KEY  1 = create a random key file if it does not exist
+#   UB320I_GENERATE_KEY  1 (default) = create a random key file if it does not
+#                        exist; 0 = require an existing file. The chip does not
+#                        check the key (verified with a random key on hardware).
 #   UB320I_WAIT          seconds to wait for startup (default 90)
 #
 # Usage: ub320i-dvb-up [--once]     (--once exits after bring-up)
@@ -26,7 +28,7 @@ fi
 
 DRIVER_DIR=${UB320I_DRIVER_DIR:-/sys/bus/usb/drivers/ub320i_fw}
 KEY_FILE=${UB320I_KEY_FILE:-/etc/ub320i/ap-key.bin}
-GENERATE_KEY=${UB320I_GENERATE_KEY:-0}
+GENERATE_KEY=${UB320I_GENERATE_KEY:-1}
 WAIT_SECONDS=${UB320I_WAIT:-90}
 PROVISION=${UB320I_PROVISION:-/usr/local/lib/ub320i/provision_ap_key.sh}
 NAP=${UB320I_NAP:-sleep}
@@ -75,7 +77,7 @@ ensure_module() {
 ensure_key_file() {
     if [ ! -e "$KEY_FILE" ]; then
         if [ "$GENERATE_KEY" != 1 ]; then
-            log "AP key file $KEY_FILE is missing (set UB320I_GENERATE_KEY=1 to create a random one)"
+            log "AP key file $KEY_FILE is missing (UB320I_GENERATE_KEY=0 disables creating one)"
             return 1
         fi
         key_dir=$(dirname "$KEY_FILE")
