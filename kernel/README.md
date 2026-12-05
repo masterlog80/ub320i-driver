@@ -1510,6 +1510,8 @@ key into a private session keyring, then writes `load`, `prepare` and `register`
 (all steps are idempotent), and stays alive until the device goes away. It never
 starts the stream; the first demux feed does.
 
+`make install-service` also installs the userspace tools `ub320i_capture` (records a playable TS) and `ub320i_dvr_probe` into `/usr/local/bin` (`make install-tools` alone rebuilds them). Anything built in `/tmp` is gone after a reboot.
+
 The module options live in `/etc/modprobe.d/ub320i.conf`
 (`enable_startup=1 enable_dvb=1`). Check with `systemctl status ub320i-dvb` and
 `journalctl -u ub320i-dvb`.
