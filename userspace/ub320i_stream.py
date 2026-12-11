@@ -18,6 +18,7 @@ pass --detach. Exit codes: 0 ok, 2 usage, 3 startup failed, 4 no lock,
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import queue
 import signal
@@ -74,6 +75,41 @@ class Sink:
             self.fh.flush()
 
 
+class Fail(Exception):
+    def __init__(self, code: int, message: str):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+class StatusFile:
+    """Atomic JSON status for a web UI or health check (no-op without a path)."""
+
+    def __init__(self, path, channel: int):
+        self.path = path
+        self.base = {"channel": channel}
+        self.started = time.time()
+        self.prev = (self.started, 0, 0)
+
+    def write(self, state: str, error=None, **fields) -> None:
+        if self.path is None:
+            return
+        now = time.time()
+        data = dict(self.base, state=state, error=error,
+                    uptime_s=round(now - self.started, 1),
+                    updated_at=round(now, 3), **fields)
+        tmp = Path(str(self.path) + ".tmp")
+        tmp.write_text(json.dumps(data))
+        os.replace(tmp, self.path)
+
+    def rates(self, packets: int, bulk: int):
+        now = time.time()
+        t0, p0, b0 = self.prev
+        dt = max(now - t0, 1e-6)
+        self.prev = (now, packets, bulk)
+        return round((packets - p0) / dt, 1), round((bulk - b0) / dt, 1)
+
+
 def channel_from_args(args) -> int:
     if args.channel is not None:
         return args.channel
@@ -96,6 +132,8 @@ def parser() -> argparse.ArgumentParser:
     ap.add_argument("--raw", action="store_true", help="write every descrambled packet; no PMT filtering or PAT")
     ap.add_argument("--lock-timeout", type=float, default=5.0)
     ap.add_argument("--startup-attempts", type=int, default=2)
+    ap.add_argument("--status-json", type=Path, help="write a JSON status file (state, lock, quality, rates) for a UI/health check")
+    ap.add_argument("--status-interval", type=float, default=1.0, help="seconds between status updates (default 1)")
     ap.add_argument("--dry-run", action="store_true", help="run the sequences against a fake device and print them")
     return ap
 
@@ -136,6 +174,8 @@ def main(argv=None) -> int:
 
     from ub320i.device import UsbDevice, ensure_warm  # needs pyusb
 
+    status = StatusFile(args.status_json, channel)
+    status.write("starting")
     ensure_warm(args.firmware, log=log)
     usb = UsbDevice(detach=args.detach, log=log)
     usb.open()
@@ -160,6 +200,8 @@ def main(argv=None) -> int:
     framer = ts.Framer(on_record)
     started = False
     code = 0
+    error = None
+    last = {"locked": False, "quality": 0, "lock_raw": None}
 
     def drive(seq, on_action=None):
         return p.drive(seq, usb.ctrl_in, time.sleep, on_action)
@@ -170,11 +212,27 @@ def main(argv=None) -> int:
         elif name == "stop_reader":
             usb.stop_reader()
 
+    def packets_out() -> int:
+        return sink.packets
+
+    def snapshot(state: str, err=None) -> None:
+        pmt = recorder.pmt
+        pps, bps = status.rates(packets_out(), usb.bulk_bytes)
+        status.write(
+            state, err, locked=last["locked"], quality=last["quality"],
+            lock_raw=last["lock_raw"], bulk_bytes=usb.bulk_bytes,
+            bulk_bytes_per_s=bps, records=framer.records, resyncs=framer.resyncs,
+            discarded=framer.discarded, packets_out=packets_out(),
+            packets_per_s=pps, pat_packets=recorder.pat_out,
+            dropped=recorder.dropped,
+            program=pmt.program if pmt else None,
+            pcr_pid=pmt.pcr_pid if pmt else None,
+            streams=[{"type": t, "pid": pid} for t, pid in pmt.streams] if pmt else [])
+
     try:
         chip = drive(p.read_chip_id())
         if chip != 0x11:
-            log(f"unexpected chip id {chip!r} (expected 0x11)")
-            return 3
+            raise Fail(3, f"unexpected chip id {chip!r} (expected 0x11)")
         report = None
         for attempt in range(1, args.startup_attempts + 1):
             report = drive(p.startup())
@@ -183,38 +241,48 @@ def main(argv=None) -> int:
                 break
             time.sleep(1.0)
         if not report or not report["ok"]:
-            log("startup failed; replug the tuner or retry")
-            return 3
+            raise Fail(3, "startup failed; replug the tuner or retry")
+        status.write("tuning")
         if not drive(p.tune(channel)):
-            log("tuner writes were rejected")
-            return 4
+            raise Fail(4, "tuner writes were rejected")
         deadline = time.time() + args.lock_timeout
         locked = False
         while time.time() < deadline and not stop["flag"]:
-            if p.has_lock(drive(p.lock_status())):
+            raw = drive(p.lock_status())
+            last["lock_raw"] = raw
+            if p.has_lock(raw):
                 locked = True
+                last["locked"] = True
                 break
             time.sleep(0.1)
         if not locked:
-            log(f"no lock on channel {channel}")
-            return 4
+            raise Fail(4, f"no lock on channel {channel}")
         log(f"locked on channel {channel}; starting the stream")
         try:
             drive(p.stream_start(params), on_action)
         except p.StreamStartError as exc:
-            log(f"stream start failed: {exc}")
-            return 6
+            raise Fail(6, f"stream start failed: {exc}") from exc
         started = True
+        snapshot("streaming")
         t_end = time.time() + args.seconds if args.seconds else None
+        next_status = time.time() + args.status_interval
         while not stop["flag"] and (t_end is None or time.time() < t_end):
             try:
                 framer.push(usb.chunks.get(timeout=0.5))
             except queue.Empty:
                 if usb.gone:
                     raise p.DeviceGone()
+            if time.time() >= next_status:
+                if args.status_json is not None:
+                    last["locked"], last["quality"], last["lock_raw"] = drive(p.quality())
+                snapshot("streaming" if last["locked"] else "no-lock")
+                next_status = time.time() + args.status_interval
+    except Fail as exc:
+        code, error = exc.code, exc.message
+        log(error)
     except p.DeviceGone:
-        log("the tuner disappeared")
-        code = 5
+        code, error = 5, "the tuner disappeared"
+        log(error)
     finally:
         if started and not usb.gone:
             try:
@@ -223,6 +291,7 @@ def main(argv=None) -> int:
                 pass
         usb.close()
         sink.close()
+        snapshot("error" if code else "stopped", error)
         log(f"bulk bytes {usb.bulk_bytes}, records {framer.records}, "
             f"resyncs {framer.resyncs}, discarded {framer.discarded}, "
             f"packets out {recorder.packets_out + recorder.pat_out if not args.raw else sink.packets} "

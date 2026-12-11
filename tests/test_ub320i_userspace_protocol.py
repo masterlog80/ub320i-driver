@@ -207,5 +207,45 @@ assert [r.value for r in gpio][5:10] == [0x0400, 0xF000, 0x0808, 0x0C00, 0xF4F4]
     [hex(r.value) for r in gpio]
 assert 200 in delays
 
+# --- 8. signal quality: tables equal the kernel's C function for every input ---------
+import shutil
+import subprocess
+import tempfile
+
+cc = shutil.which("cc") or shutil.which("gcc")
+if cc:
+    with tempfile.TemporaryDirectory() as tmp:
+        c_src = Path(tmp) / "q.c"
+        c_src.write_text(
+            '#include <stdio.h>\n#include "%s"\nint main(void){for(int a=0;a<2;a++)'
+            'for(unsigned r=0;r<1024;r++)printf("%%d %%u %%u\\n",a,r,'
+            '(unsigned)ub320i_frontend_quality_from_raw(a,r));return 0;}\n'
+            % (ROOT / "kernel" / "ub320i_frontend_status.h"))
+        exe = Path(tmp) / "q"
+        subprocess.run([cc, "-O1", "-std=c11", "-o", str(exe), str(c_src)], check=True)
+        out = subprocess.run([str(exe)], capture_output=True, text=True, check=True).stdout
+    rows = [tuple(map(int, line.split())) for line in out.splitlines()]
+    assert len(rows) == 2048
+    for alt, raw, value in rows:
+        assert p.quality_from_raw(bool(alt), raw) == value, (alt, raw, value)
+
+# the read sequence: lock (EE:32), then EE:20, 21, 22, D8, D9 (kernel order)
+dev = p.FakeDevice()
+res = p.drive(p.quality(), dev, lambda s: None)
+assert tuples(dev.requests) == [(0x02, (reg << 8) | 0xEE, 0, 2)
+                                for reg in (0x32, 0x20, 0x21, 0x22, 0xD8, 0xD9)]
+assert res == (True, 100, 0x0A)                      # raw 0x20 is below the first threshold
+
+dev = p.FakeDevice()
+dev.ee_regs.update({0xD8: 0x00, 0xD9: 0x6F})         # mode 0, raw 0x6f
+assert p.drive(p.quality(), dev, lambda s: None)[1] == p.quality_from_raw(False, 0x6F) != 100
+dev = p.FakeDevice()
+dev.ee_regs.update({0x21: 0x04, 0xD8: 0x01, 0xD9: 0x00})   # alternate mode, raw 0x100
+assert p.drive(p.quality(), dev, lambda s: None)[1] == 0
+
+dev = p.FakeDevice(lock_after=99)                     # never locked: one read, quality 0
+assert p.drive(p.quality(), dev, lambda s: None) == (False, 0, 0x02)
+assert len(dev.requests) == 1
+
 print("UB320-i userspace protocol sequences match the capture: PASS "
       f"(startup {1 + 5 + 10 + 19 + 24} requests, 56 tuner channels, 20 parameters)")
