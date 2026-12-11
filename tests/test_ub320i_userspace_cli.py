@@ -10,6 +10,7 @@ its documented exit code.
 from __future__ import annotations
 
 import importlib.util
+import json
 import queue
 import shutil
 import struct
@@ -129,6 +130,35 @@ with tempfile.TemporaryDirectory() as tmp:
                                capture_output=True, text=True, check=True).stdout
         assert "codec_name=h264|codec_type=video|width=320|height=180" in probe, probe
         assert "codec_name=aac|codec_type=audio" in probe, probe
+
+    # --- status file: states, lock, quality, streams, no leftovers -------------------------
+    status_path = tmp / "status.json"
+    states = []
+    real_write = cli.StatusFile.write
+
+    def spy(self, state, error=None, **fields):
+        states.append(state)
+        return real_write(self, state, error, **fields)
+
+    cli.StatusFile.write = spy
+    assert run_cli("--channel", "22", "--seconds", "1", "--status-json", str(status_path),
+                   "--status-interval", "0.2", "--out", str(tmp / "s.ts")) == 0
+    cli.StatusFile.write = real_write
+    assert states[:3] == ["starting", "tuning", "streaming"] and states[-1] == "stopped"
+    st = json.loads(status_path.read_text())
+    assert st["state"] == "stopped" and st["error"] is None and st["channel"] == 22
+    assert st["locked"] is True and st["quality"] == 100 and st["lock_raw"] == 0x0A
+    assert st["records"] == len(plain) and st["packets_out"] > 1000
+    assert st["program"] == 0x0598 and st["pcr_pid"] == 0x0200
+    assert {"type": 0x1B, "pid": 0x0281} in st["streams"]
+    assert st["resyncs"] == 0 and st["bulk_bytes"] > 0 and st["uptime_s"] >= 0
+    assert not (tmp / "status.json.tmp").exists()
+
+    assert run_cli("--channel", "22", "--seconds", "1", "--lock-timeout", "0.3",
+                   "--status-json", str(status_path), "--out", str(tmp / "s2.ts"),
+                   mode="nolock") == 4
+    st = json.loads(status_path.read_text())
+    assert st["state"] == "error" and "no lock" in st["error"] and st["locked"] is False
 
     # --- different sessions use different keys, the output is still identical --------
     out2 = tmp / "out2.ts"

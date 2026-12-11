@@ -17,6 +17,27 @@ python3 userspace/ub320i_stream.py --channel 24 --dry-run   # print the requests
 Exit codes: 0 ok, 2 usage, 3 startup failed, 4 no lock, 5 device gone, 6 stream
 start failed.
 
+## Status feed and recording check
+`--status-json PATH [--status-interval 1]` keeps an atomically-written JSON file up
+to date for a web UI or health check:
+
+```json
+{"state": "streaming", "error": null, "channel": 24, "uptime_s": 12.0,
+ "locked": true, "lock_raw": 10, "quality": 100,
+ "bulk_bytes": 280000, "bulk_bytes_per_s": 47000.0,
+ "records": 1490, "resyncs": 0, "discarded": 0,
+ "packets_out": 1505, "packets_per_s": 250.0, "pat_packets": 60, "dropped": 5,
+ "program": 1448, "pcr_pid": 257,
+ "streams": [{"type": 27, "pid": 385}, {"type": 15, "pid": 386}]}
+```
+`state` is `starting`, `tuning`, `streaming`, `no-lock`, `stopped` or `error` (with
+`error` set). `quality` is 0-100 from the vendor driver's calibration tables (not
+dB); it is 0 when not locked.
+
+`python3 userspace/ub320i_tscheck.py recording.ts [--json]` verifies a recording
+without ffmpeg: sync bytes, CRC-verified PAT and PMT, per-PID counts, continuity
+gaps and the duration from the PCR. Exit code 0 means structurally sound.
+
 ## What it does
 1. If the tuner is cold (`1738:5211`) it uploads the firmware with `load_firmware.py`.
 2. Reads the chip id (`0x11`), runs the captured startup (GPIO pulse, capability
@@ -41,7 +62,11 @@ Without hardware (all in `make -C tests test`):
 - `test_ub320i_userspace_ts.py`: the framer gives the kernel framer's result on the
   capture (18,856 records); the Python recorder is byte-identical to the C one.
 - `test_ub320i_userspace_cli.py`: the full tool against a simulated device, ffprobe
-  decoding the result, and every exit code.
+  decoding the result, the status file and every exit code.
+- `test_ub320i_userspace_tscheck.py`: the checker passes clean data and flags both
+  injected damage and the one real packet-loss event in the Windows capture.
+- The signal-quality tables are compared with the kernel's C function for all 2,048
+  inputs.
 
 **Not yet verified on hardware.** The kernel driver is the verified reference
 (startup, tuning, streaming, decode, and a cold-boot service). Two things the

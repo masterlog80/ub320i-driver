@@ -290,6 +290,48 @@ def has_lock(raw: Optional[int]) -> bool:
     return raw is not None and (raw & 0x0A) == 0x0A
 
 
+# --------------------------------------------------------------- signal quality
+_Q0_THRESHOLDS = (0x32, 0x37, 0x3B, 0x3E, 0x47, 0x51, 0x55, 0x5D, 0x63, 0x65,
+                  0x6F, 0x74, 0x7D, 0x83, 0x89, 0x92, 0x9A, 0xA1, 0xA5, 0xAD,
+                  0xB1, 0xBA, 0xBD)
+_Q0_VALUES = (0x58, 0x52, 0x4C, 0x46, 0x40, 0x3A, 0x34, 0x2E, 0x28, 0x22, 0x1C,
+              0x16, 0x10, 0x0A, 0x09, 0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02)
+_Q1_THRESHOLDS = (0x21, 0x24, 0x26, 0x28, 0x2A, 0x2C, 0x2D, 0x2E, 0x30, 0x31,
+                  0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3A)
+_Q1_VALUES = (0x58, 0x52, 0x4C, 0x46, 0x40, 0x3A, 0x34, 0x2E, 0x28, 0x22, 0x1C,
+              0x16, 0x10, 0x0A, 0x08, 0x07, 0x06, 0x05)
+
+
+def quality_from_raw(alternate_mode: bool, raw: int) -> int:
+    """0..100 value from the Windows driver's calibration tables (not dB)."""
+    thresholds = _Q1_THRESHOLDS if alternate_mode else _Q0_THRESHOLDS
+    values = _Q1_VALUES if alternate_mode else _Q0_VALUES
+    if raw < thresholds[0]:
+        return 100
+    if raw >= thresholds[-1]:
+        return 0
+    for i, value in enumerate(values):
+        if thresholds[i] <= raw < thresholds[i + 1]:
+            return value
+    return 0
+
+
+def quality() -> Seq:
+    """Returns (locked, quality 0..100, lock_raw); quality is 0 when not locked."""
+    raw = yield from lock_status()
+    if not has_lock(raw):
+        return (False, 0, raw)
+    status = []
+    for reg in (0x20, 0x21, 0x22, 0xD8, 0xD9):
+        data = yield from i2c_read_retry(0xEE, reg)
+        if data is None:
+            return (True, 0, raw)
+        status.append(data[0])
+    alternate = bool(status[1] & 0x04)
+    value = ((status[3] & 0x03) << 8) | status[4]
+    return (True, quality_from_raw(alternate, value), raw)
+
+
 # --------------------------------------------------------------------- stream
 def _status_ok(resp: Optional[bytes]) -> bool:
     return resp is not None and len(resp) >= 1 and resp[0] == 1
@@ -383,6 +425,8 @@ class FakeDevice:
     def __init__(self, lock_after: int = 1):
         self.requests: list[Req] = []
         self.regs = {0x40: 0x04}
+        # EE-register values for the signal-quality reads (D8/D9 = raw measure).
+        self.ee_regs = {0x20: 0x00, 0x21: 0x00, 0x22: 0x00, 0xD8: 0x00, 0xD9: 0x20}
         self.lock_after = lock_after
         self._lock_reads = 0
 
@@ -399,6 +443,8 @@ class FakeDevice:
             if v == 0x32EE:
                 self._lock_reads += 1
                 return bytes([1, 0x0A if self._lock_reads >= self.lock_after else 0x02])
+            if (v & 0xFF) == 0xEE and (v >> 8) in self.ee_regs:
+                return bytes([1, self.ee_regs[v >> 8]])
             return bytes([1] + [0] * (n - 1))
         if r == REQ_BRIDGE_READ:
             return bytes([1, self.regs.get(v & 0xFF, 0)])
