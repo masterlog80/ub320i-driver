@@ -17,6 +17,29 @@ python3 userspace/ub320i_stream.py --channel 24 --dry-run   # print the requests
 Exit codes: 0 ok, 2 usage, 3 startup failed, 4 no lock, 5 device gone, 6 stream
 start failed.
 
+## HTTP server (for a web UI, Kodi, VLC, a proxy)
+`--http-port 8080` (optionally `--http-bind`, `--out none` for no file) serves:
+
+| URL | |
+| --- | --- |
+| `/stream.ts` | live `video/mp2t`; many clients at once; a client that cannot keep up is dropped, and clients see EOF when the stream stops |
+| `/status.json` | the status object below, plus `http_clients` |
+| `/healthz` | `200 streaming` only while actually streaming and fresh (< 5 s); otherwise `503 <state>` |
+
+```sh
+python3 userspace/ub320i_stream.py --channel 24 --http-port 8080 --out none
+ffplay http://127.0.0.1:8080/stream.ts
+curl -s http://127.0.0.1:8080/status.json
+```
+
+## Container / K3S
+`userspace/Dockerfile` builds an image that serves the above (`docker build -f
+userspace/Dockerfile -t ub320i-stream .` from the repo root); `userspace/k8s/ub320i-stream.yaml`
+is an example Deployment + Service for the node that has the tuner (privileged with
+`/dev/bus/usb`, `Recreate` strategy, `/healthz` probes so a vanished tuner or lost lock
+restarts the pod). The kernel driver must not be loaded on that node. The image and
+manifest have not been built or applied here.
+
 ## Status feed and recording check
 `--status-json PATH [--status-interval 1]` keeps an atomically-written JSON file up
 to date for a web UI or health check:
@@ -63,6 +86,8 @@ Without hardware (all in `make -C tests test`):
   capture (18,856 records); the Python recorder is byte-identical to the C one.
 - `test_ub320i_userspace_cli.py`: the full tool against a simulated device, ffprobe
   decoding the result, the status file and every exit code.
+- `test_ub320i_userspace_http.py`: the HTTP front end over real sockets with two
+  simultaneous clients, status, healthz, slow-client dropping, EOF and shutdown.
 - `test_ub320i_userspace_tscheck.py`: the checker passes clean data and flags both
   injected damage and the one real packet-loss event in the Windows capture.
 - The signal-quality tables are compared with the kernel's C function for all 2,048

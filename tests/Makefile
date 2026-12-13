@@ -159,6 +159,7 @@ test: all
 	$(PYTHON) test_ub320i_userspace_protocol.py
 	$(PYTHON) test_ub320i_userspace_ts.py
 	$(PYTHON) test_ub320i_userspace_cli.py
+	$(PYTHON) test_ub320i_userspace_http.py
 	$(PYTHON) test_ub320i_userspace_tscheck.py
 
 clean:
