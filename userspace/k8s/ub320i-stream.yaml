@@ -1,0 +1,59 @@
+# Example: run the UB320-i stream server on the node that has the tuner.
+#   kubectl label node <node-with-tuner> ub320i=true
+#   docker build -f userspace/Dockerfile -t ub320i-stream:latest .   # and make it available to K3S
+# The pod needs raw USB access (privileged + /dev/bus/usb). The kernel driver
+# (ub320i_fw) must not be loaded on that node.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ub320i-stream
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate          # only one pod may hold the tuner
+  selector:
+    matchLabels:
+      app: ub320i-stream
+  template:
+    metadata:
+      labels:
+        app: ub320i-stream
+    spec:
+      nodeSelector:
+        ub320i: "true"
+      containers:
+        - name: ub320i-stream
+          image: ub320i-stream:latest
+          imagePullPolicy: IfNotPresent
+          args: ["--channel", "24"]
+          ports:
+            - containerPort: 8080
+          securityContext:
+            privileged: true
+          volumeMounts:
+            - name: usb
+              mountPath: /dev/bus/usb
+          readinessProbe:
+            httpGet: {path: /healthz, port: 8080}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:      # a lost lock or a vanished tuner restarts the pod (replug-safe)
+            httpGet: {path: /healthz, port: 8080}
+            initialDelaySeconds: 60
+            periodSeconds: 15
+            failureThreshold: 4
+      volumes:
+        - name: usb
+          hostPath:
+            path: /dev/bus/usb
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ub320i-stream
+spec:
+  selector:
+    app: ub320i-stream
+  ports:
+    - port: 8080
+      targetPort: 8080
