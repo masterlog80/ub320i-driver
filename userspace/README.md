@@ -17,7 +17,31 @@ python3 userspace/ub320i_stream.py --channel 24 --dry-run   # print the requests
 Exit codes: 0 ok, 2 usage, 3 startup failed, 4 no lock, 5 device gone, 6 stream
 start failed.
 
-## HTTP server (for a web UI, Kodi, VLC, a proxy)
+## Tuner service (for a web UI, a proxy, Kodi, VLC): `ub320i_daemon.py`
+Holds the USB device, runs the hardware startup **once**, then tunes and streams on
+request, so clients can scan and switch channels without restarting anything:
+
+| URL | |
+| --- | --- |
+| `/probe?channel=N` | tune and report `{channel, locked, quality, lock_raw}` (no stream); 400 for a bad channel |
+| `/stream.ts?channel=N` | live TS with **every PID** (NIT/SDT/EIT/...) plus a synthesized PAT; `&mode=av` keeps only PAT/PMT/PCR/elementary streams. 503 `{"error": "no lock on channel N"}` without signal |
+| `/status.json` | state (`init`/`idle`/`streaming`/`error`), channel, lock, quality, rates, streams, `http_clients` |
+| `/healthz` | 200 while the tuner is ready (idle or streaming), else 503 |
+
+One channel at a time: a request for a different channel while clients are watching
+gets `409 {"error": "busy", "channel": N}`; with no clients the stream stops after
+`--idle-timeout` seconds (default 5) and any channel can be requested. If the startup
+failed once, the next request re-runs it; if the tuner disappears the process exits
+with code 5 (so a supervisor restarts it), 3 if startup keeps failing.
+
+```sh
+sudo python3 userspace/ub320i_daemon.py --http-port 8080
+curl 'http://127.0.0.1:8080/probe?channel=24'
+ffplay 'http://127.0.0.1:8080/stream.ts?channel=24'
+```
+
+## Single-channel HTTP mode (`ub320i_stream.py --http-port`)
+For one fixed channel without the service:
 `--http-port 8080` (optionally `--http-bind`, `--out none` for no file) serves:
 
 | URL | |
@@ -33,7 +57,7 @@ curl -s http://127.0.0.1:8080/status.json
 ```
 
 ## Container / K3S
-`userspace/Dockerfile` builds an image that serves the above (`docker build -f
+`userspace/Dockerfile` builds an image that runs the tuner service (`ub320i_daemon.py`) (`docker build -f
 userspace/Dockerfile -t ub320i-stream .` from the repo root); `userspace/k8s/ub320i-stream.yaml`
 is an example Deployment + Service for the node that has the tuner (privileged with
 `/dev/bus/usb`, `Recreate` strategy, `/healthz` probes so a vanished tuner or lost lock
@@ -86,6 +110,9 @@ Without hardware (all in `make -C tests test`):
   capture (18,856 records); the Python recorder is byte-identical to the C one.
 - `test_ub320i_userspace_cli.py`: the full tool against a simulated device, ffprobe
   decoding the result, the status file and every exit code.
+- `test_ub320i_userspace_daemon.py`: the service over real sockets: startup once, probe, per-channel
+  lock, two clients (full and av), busy/retune, idle stop, EOF, device loss, self-healing startup and
+  the launcher's exit codes.
 - `test_ub320i_userspace_http.py`: the HTTP front end over real sockets with two
   simultaneous clients, status, healthz, slow-client dropping, EOF and shutdown.
 - `test_ub320i_userspace_tscheck.py`: the checker passes clean data and flags both

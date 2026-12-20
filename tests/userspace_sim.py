@@ -34,6 +34,7 @@ PLAIN = [ts.descramble(r, 0x39) for r in _records[:6000]]   # before the capture
 class SimDevice:
     mode = "ok"        # ok | nolock | badstartup | gone | badstart
     pace = 0.0         # seconds between bulk chunks (0 = all at once)
+    nolock_channels: set = set()   # channels with no signal
     instances: list = []
 
     def __init__(self, detach=False, log=print):
@@ -47,6 +48,10 @@ class SimDevice:
         self.reader_stopped = False
         self.closed = False
         self.requests = []
+        self.tuner_regs = {}
+        self.tuned_channel = None
+        self.tuned_history = []
+        self._gen = 0
         SimDevice.instances.append(self)
 
     def open(self):
@@ -59,7 +64,15 @@ class SimDevice:
             raise p.DeviceGone()
         if SimDevice.mode == "badstartup" and req.request == p.REQ_I2C_WRITE:
             return bytes([0] * req.length)
-        if SimDevice.mode == "nolock" and req.request == p.REQ_I2C_READ and req.value == 0x32EE:
+        if req.request == p.REQ_I2C_WRITE and (req.value & 0xFF) == 0xC0:
+            self.tuner_regs[(req.value >> 8) & 0xFF] = req.index & 0xFF
+        if req.request == p.REQ_I2C_WRITE and req.value == 0x01EE and req.index == 0x0002 \
+                and {6, 7} <= set(self.tuner_regs):
+            divider = (self.tuner_regs[6] << 8) | self.tuner_regs[7]
+            self.tuned_channel = (divider - 0x67A0) // 336 + 13
+            self.tuned_history.append(self.tuned_channel)
+        if req.request == p.REQ_I2C_READ and req.value == 0x32EE and (
+                SimDevice.mode == "nolock" or self.tuned_channel in SimDevice.nolock_channels):
             return bytes([1, 0x02])
         if SimDevice.mode == "badstart" and req.request == p.REQ_CHANNEL_START:
             return bytes([0])
@@ -69,12 +82,15 @@ class SimDevice:
 
     def start_reader(self):
         self.reader_started = True
+        self.reader_stopped = False
+        self._gen += 1
+        gen = self._gen
         stream = b"".join(b"\xC7" + q[1:4] + bytes(b ^ self.key for b in q[4:]) for q in PLAIN)
         blocks = [stream[i:i + 4096] for i in range(0, len(stream), 4096)]
 
         def feed():
             for block in blocks:
-                if self.reader_stopped:
+                if self.reader_stopped or self._gen != gen:
                     return
                 self.bulk_bytes += len(block)
                 self.chunks.put(block)
@@ -88,6 +104,7 @@ class SimDevice:
 
     def stop_reader(self):
         self.reader_stopped = True
+        self._gen += 1
 
     def close(self):
         self.closed = True

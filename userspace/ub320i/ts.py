@@ -192,9 +192,12 @@ class Recorder:
     """Pass PMT/PCR/ES packets through with a synthesized PAT, once the PMT is known."""
 
     def __init__(self, write: Callable[[bytes], None],
-                 on_pmt: Optional[Callable[[PmtInfo], None]] = None):
+                 on_pmt: Optional[Callable[[PmtInfo], None]] = None,
+                 keep_all: bool = False):
         self.write = write
         self.on_pmt = on_pmt
+        self.keep_all = keep_all     # pass every PID (NIT/SDT/EIT...) after the PMT is known
+        self.real_pat = False        # the chip sent its own PAT: stop synthesizing
         self.pmt: Optional[PmtInfo] = None
         self.keep: set = set()
         self.pat_cc = 0
@@ -204,6 +207,8 @@ class Recorder:
         self.dropped = 0
 
     def _emit_pat(self) -> None:
+        if self.real_pat:
+            return
         self.write(build_pat_packet(self.pmt.program, PMT_PID, 1, self.pat_cc))
         self.pat_cc = (self.pat_cc + 1) & 0x0F
         self.pat_out += 1
@@ -218,6 +223,12 @@ class Recorder:
         if pkt[0] != 0x47:
             return
         pid = ts_pid(pkt)
+        if pid == 0:
+            # Never seen from this chip, but if it sends a PAT it is passed straight
+            # through (before or after the PMT) and the synthesizer stays quiet.
+            self.real_pat = True
+            self._emit(pkt)
+            return
         if self.pmt is None:
             info = parse_pmt_packet(pkt) if pid == PMT_PID else None
             if info is None:
@@ -230,7 +241,7 @@ class Recorder:
             self._emit_pat()
             self._emit(pkt)
             return
-        if pid not in self.keep:
+        if pid != 0 and not self.keep_all and pid not in self.keep:
             self.dropped += 1
             return
         if self.since_pat >= PAT_INTERVAL:
