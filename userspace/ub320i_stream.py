@@ -21,6 +21,7 @@ import argparse
 import json
 import os
 import queue
+import select
 import signal
 import socket
 import sys
@@ -32,44 +33,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ub320i import protocol as p  # noqa: E402
 from ub320i import ts  # noqa: E402
+from ub320i.hub import Hub  # noqa: E402
 
 
 def log(msg: str) -> None:
     print(msg, file=sys.stderr, flush=True)
-
-
-class Hub:
-    """Fan-out of TS blocks to HTTP clients; a client that cannot keep up is dropped."""
-
-    def __init__(self):
-        self._lock = threading.Lock()
-        self._clients: set = set()
-
-    def subscribe(self) -> "queue.Queue[bytes]":
-        q: "queue.Queue[bytes]" = queue.Queue(maxsize=1024)
-        q.slow = False  # type: ignore[attr-defined]
-        with self._lock:
-            self._clients.add(q)
-        return q
-
-    def unsubscribe(self, q) -> None:
-        with self._lock:
-            self._clients.discard(q)
-
-    def publish(self, block: bytes) -> None:
-        with self._lock:
-            clients = list(self._clients)
-        for q in clients:
-            try:
-                q.put_nowait(block)
-            except queue.Full:
-                q.slow = True
-                self.unsubscribe(q)
-
-    @property
-    def clients(self) -> int:
-        with self._lock:
-            return len(self._clients)
 
 
 def start_http(host: str, port: int, hub: Hub, status: "StatusFile"):
@@ -88,6 +56,15 @@ def start_http(host: str, port: int, hub: Hub, status: "StatusFile"):
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(body)
+
+        def _client_closed(self) -> bool:
+            try:
+                readable, _, _ = select.select([self.connection], [], [], 0)
+                if readable:
+                    return self.connection.recv(1, socket.MSG_PEEK) == b""
+            except (OSError, ValueError):
+                return True
+            return False
 
         def do_GET(self):  # noqa: N802
             path = self.path.split("?", 1)[0]
@@ -113,7 +90,11 @@ def start_http(host: str, port: int, hub: Hub, status: "StatusFile"):
                         except queue.Empty:
                             if status.snapshot().get("state") in ("stopped", "error"):
                                 break
+                            if self._client_closed():
+                                break
                             continue
+                        if block is None:
+                            break
                         self.wfile.write(block)
                 except (BrokenPipeError, ConnectionResetError):
                     pass
