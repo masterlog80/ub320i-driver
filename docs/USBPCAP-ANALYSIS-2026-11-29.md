@@ -2,7 +2,7 @@
 
 ## Source and scope
 
-This report summarizes the user-supplied `ub320i-full-session.pcapng`. The original capture is not stored in this repository because it includes traffic from other devices on the captured USB root hub.
+This report summarizes the user-supplied `ub320i-full-session.pcapng`. `capture/ub320i-full-session.pcapng` holds only the tuner's packets (filtered with `scripts/ub320i_strip_capture.py`); the size and packet counts below describe the unfiltered original, which is not published.
 
 - Capture interface: `USBPcap1`
 - Capture host metadata: 64-bit Windows 11 23H2, build 22631

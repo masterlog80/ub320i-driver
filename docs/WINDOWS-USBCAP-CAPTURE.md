@@ -36,7 +36,11 @@ The capture is intended to establish actual USB setup packets, I²C transactions
 11. Stop preview, close the application, then stop Wireshark.
 12. Save the unfiltered capture as `ub320i-full-session.pcapng`.
 
-Do not filter the capture before saving. Preserve the original file; filtered exports can be made separately.
+Do not filter the capture before saving, and keep the original private: a root-hub capture also records the keyboard, mouse and other devices on that bus. Before committing or sharing it, filter it to the tuner's USB addresses:
+
+```sh
+python3 scripts/ub320i_strip_capture.py raw.pcapng ub320i-full-session.pcapng 7 8
+```
 
 ## Event log
 
