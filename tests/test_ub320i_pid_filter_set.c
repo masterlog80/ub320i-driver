@@ -72,7 +72,9 @@ static void test_capacity_and_invalid_inputs(void)
         assert(ub320i_pid_filter_set_init(&set) == 0);
         assert(ub320i_pid_filter_set_add(NULL, &feeds[0], 1) == -EINVAL);
         assert(ub320i_pid_filter_set_add(&set, NULL, 1) == -EINVAL);
-        assert(ub320i_pid_filter_set_add(&set, &feeds[0], 0x2000) == -EINVAL);
+        assert(ub320i_pid_filter_set_add(&set, &feeds[0], 0x2001) == -EINVAL);
+        assert(ub320i_pid_filter_set_add(&set, &feeds[0], 0x2000) == 0);
+        assert(ub320i_pid_filter_set_remove(&set, &feeds[0]) == 0);
         for (i = 0; i < UB320I_PID_FILTER_SET_CAPACITY; i++)
                 assert(ub320i_pid_filter_set_add(&set, &feeds[i], i) == 0);
         assert(ub320i_pid_filter_set_add(&set, &feeds[0], 99) == -EEXIST);

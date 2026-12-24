@@ -36,7 +36,7 @@ spec:
             httpGet: {path: /healthz, port: 8080}
             initialDelaySeconds: 10
             periodSeconds: 10
-          livenessProbe:      # a lost lock or a vanished tuner restarts the pod (replug-safe)
+          livenessProbe:      # a vanished tuner or failed startup restarts the pod
             httpGet: {path: /healthz, port: 8080}
             initialDelaySeconds: 60
             periodSeconds: 15
