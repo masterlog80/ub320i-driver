@@ -60,7 +60,7 @@ curl -s http://127.0.0.1:8080/status.json
 `userspace/Dockerfile` builds an image that runs the tuner service (`ub320i_daemon.py`) (`docker build -f
 userspace/Dockerfile -t ub320i-stream .` from the repo root); `userspace/k8s/ub320i-stream.yaml`
 is an example Deployment + Service for the node that has the tuner (privileged with
-`/dev/bus/usb`, `Recreate` strategy, `/healthz` probes so a vanished tuner or lost lock
+`/dev/bus/usb`, `Recreate` strategy, `/healthz` probes so a vanished tuner or failed startup
 restarts the pod). The kernel driver must not be loaded on that node. The image and
 manifest have not been built or applied here.
 

@@ -106,7 +106,7 @@ static void test_pid_zero_and_invalid_pid(void)
 
         assert(ub320i_dvb_feed_owner_init(&o, &mock_ops, &m) == 0);
         assert(ub320i_dvb_feed_owner_start(&o, &a, 0) == 0);
-        assert(ub320i_dvb_feed_owner_start(&o, &b, 0x2000) == -EINVAL);
+        assert(ub320i_dvb_feed_owner_start(&o, &b, 0x2001) == -EINVAL);
         assert(o.pid_set.count == 1 && o.manager.active_count == 1);
         assert(ub320i_dvb_feed_owner_snapshot_pids(
                        &o, pids, 2, &count, NULL) == 0);

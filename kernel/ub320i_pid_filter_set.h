@@ -9,6 +9,8 @@
  * to an empty hardware table, unused hardware slots, wildcard values, or
  * hardware filter enable/disable state. In particular PID 0 and PID 0x1fff
  * are retained as ordinary valid 13-bit PID values; neither is a sentinel.
+ * 0x2000 is the DVB demux's "all PIDs" feed (dvbv5-zap -P, full-TS recording);
+ * the software demux implements it.
  *
  * The owner must serialize add/remove/snapshot operations.
  */
@@ -30,7 +32,7 @@ typedef uint32_t ub320i_pid_set_u32;
 #endif
 
 #define UB320I_PID_FILTER_SET_CAPACITY 32u
-#define UB320I_PID_FILTER_VALUE_MAX    0x1fffu
+#define UB320I_PID_FILTER_VALUE_MAX    0x2000u /* DVB whole-TS feed */
 
 struct ub320i_pid_filter_entry {
         const void *feed;
