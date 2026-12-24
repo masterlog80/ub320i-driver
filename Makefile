@@ -3,11 +3,8 @@
 FW_FILE := firmware/ub320i.fw
 
 setup:
-	@echo "Install PyUSB: python3 -m pip install pyusb"
-	@echo "Inspect USB descriptors: make probe"
-	@echo "Preview firmware plan: make firmware-plan"
-	@echo "No tuner, scan, or stream command is currently implemented."
-	@echo "The previous operational prototypes are archived under research/legacy/."
+	@echo "See README.md. Kernel driver: sudo make install-service"
+	@echo "Userspace driver: sudo python3 userspace/ub320i_daemon.py"
 
 probe:
 	python3 ub320i_probe.py
