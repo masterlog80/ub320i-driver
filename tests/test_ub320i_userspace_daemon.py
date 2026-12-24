@@ -163,6 +163,20 @@ assert sum(1 for r in usb.requests if r.request == p.REQ_GPIO) == gpio_at_init  
 blocks = sum(1 for r in usb.requests if r.request == p.REQ_PARAMETER and r.value != 0xFFFF)
 assert blocks == 2 * 20, blocks                              # two complete 0x13 parameter blocks
 
+# ===================== 5b. channel zap: hang up, ask for another channel at once =====
+sim.SimDevice.pace = 0.05                       # slow data, as on real hardware
+r3.close(); c3.close()
+assert wait_for(lambda: daemon.state == "idle")
+previous = 22
+for channel in (22, 24, 22, 24):
+    status, res = get_json(port, f"/probe?channel={channel}")
+    assert status == 200, (status, res)
+    cz, rz = get(port, f"/stream.ts?channel={channel}")
+    assert rz.status == 200, (channel, rz.status, rz.read())
+    assert read_packets(rz, 7)
+    rz.close(); cz.close()                      # no pause before the next channel
+sim.SimDevice.pace = 0.005
+
 # ===================== 6. clients see EOF when the daemon shuts down ===================
 daemon.shutdown()
 end = time.time() + 6
