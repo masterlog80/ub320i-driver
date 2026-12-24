@@ -32,6 +32,9 @@ from . import ts
 from .hub import Hub
 
 
+HANDOVER_S = 1.0      # how long a retune waits for departing clients
+
+
 class DaemonError(Exception):
     def __init__(self, http_status: int, message: str, **extra):
         super().__init__(message)
@@ -164,9 +167,7 @@ class TunerDaemon:
             if self._streaming and channel == self.channel:
                 return self._probe_result(channel)
             if self._streaming:
-                if self.hub.clients > 0:
-                    raise Busy(self.channel)
-                self._stop_stream()
+                self._release_stream()
             self._ensure_ready()
             self._tune_wait_lock(channel, self.lock_timeout if timeout is None else timeout)
             self.state = "idle"
@@ -177,14 +178,25 @@ class TunerDaemon:
                 "lock_raw": self.lock_raw}
 
     # ---------------------------------------------------------------- stream
+    def _release_stream(self) -> None:
+        """Stop the stream for a retune; Busy if someone is still watching.
+
+        A client that just hung up is only noticed at the next data block, so
+        allow a moment: channel zapping is "close, then ask for the next one".
+        """
+        deadline = time.time() + HANDOVER_S
+        while self.hub.clients > 0:
+            if time.time() >= deadline:
+                raise Busy(self.channel)
+            time.sleep(0.02)
+        self._stop_stream()
+
     def subscribe(self, channel):
         """Start (or join) the stream on ``channel``; returns a client queue."""
         channel = self._check_channel(channel)
         with self._ctl:
             if self._streaming and channel != self.channel:
-                if self.hub.clients > 0:
-                    raise Busy(self.channel)
-                self._stop_stream()
+                self._release_stream()
             if not self._streaming:
                 self._ensure_ready()
                 if not self._tune_wait_lock(channel, self.lock_timeout):
@@ -396,10 +408,12 @@ def make_server(daemon: TunerDaemon, host: str, port: int) -> ThreadingHTTPServe
                 self.end_headers()
                 while not q.slow:
                     try:
-                        block = q.get(timeout=1.0)
+                        block = q.get(timeout=0.2)
                     except queue.Empty:
-                        if self._client_closed():
-                            break
+                        block = b""
+                    if self._client_closed():
+                        break
+                    if block == b"":
                         continue
                     if block is None:
                         break

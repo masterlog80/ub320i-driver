@@ -29,7 +29,8 @@ request, so clients can scan and switch channels without restarting anything:
 | `/healthz` | 200 while the tuner is ready (idle or streaming), else 503 |
 
 One channel at a time: a request for a different channel while clients are watching
-gets `409 {"error": "busy", "channel": N}`; with no clients the stream stops after
+gets `409 {"error": "busy", "channel": N}` (after waiting 1 s for departing clients, so
+changing channel by closing and reopening works); with no clients the stream stops after
 `--idle-timeout` seconds (default 5) and any channel can be requested. If the startup
 failed once, the next request re-runs it; if the tuner disappears the process exits
 with code 5 (so a supervisor restarts it), 3 if startup keeps failing.
