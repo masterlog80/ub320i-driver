@@ -33,7 +33,9 @@ gets `409 {"error": "busy", "channel": N}` (after waiting 1 s for departing clie
 changing channel by closing and reopening works); with no clients the stream stops after
 `--idle-timeout` seconds (default 5) and any channel can be requested. If the startup
 failed once, the next request re-runs it; if the tuner disappears the process exits
-with code 5 (so a supervisor restarts it), 3 if startup keeps failing.
+with code 5 (so a supervisor restarts it), 3 if startup keeps failing. A stream that delivers no
+data for 10 s is closed (clients see EOF and can reconnect); 50 bulk read errors in a row count
+as a lost tuner.
 
 ```sh
 sudo python3 userspace/ub320i_daemon.py --http-port 8080

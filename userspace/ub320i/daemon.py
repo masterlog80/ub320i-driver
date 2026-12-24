@@ -52,7 +52,7 @@ class Busy(Exception):
 class TunerDaemon:
     def __init__(self, usb, log=print, sleep=time.sleep, startup_attempts: int = 3,
                  lock_timeout: float = 5.0, idle_timeout: float = 5.0,
-                 status_interval: float = 1.0):
+                 status_interval: float = 1.0, stall_timeout: float = 10.0):
         self.usb = usb
         self.log = log
         self.sleep = sleep
@@ -60,6 +60,8 @@ class TunerDaemon:
         self.lock_timeout = lock_timeout
         self.idle_timeout = idle_timeout
         self.status_interval = status_interval
+        self.stall_timeout = stall_timeout
+        self._last_data = 0.0
 
         self.hub = Hub()
         self.fatal = threading.Event()
@@ -248,6 +250,7 @@ class TunerDaemon:
         self._streaming = True
         self.state, self.error = "streaming", None
         self.streams_started += 1
+        self._last_data = time.time()
         self._rate = (time.time(), 0, 0)
         self._pump = threading.Thread(target=self._pump_loop, daemon=True)
         self._pump.start()
@@ -262,6 +265,7 @@ class TunerDaemon:
                     self._fatal("the tuner disappeared")
                     return
                 continue
+            self._last_data = time.time()
             framer.push(chunk)
 
     def _stop_stream(self) -> None:
@@ -295,7 +299,11 @@ class TunerDaemon:
                         return
                     if self.state in ("idle", "streaming") and self.channel is not None:
                         self.locked, self.quality, self.lock_raw = self._drive(p.quality())
-                    if self._streaming:
+                    if self._streaming and time.time() - self._last_data > self.stall_timeout:
+                        self.error = f"stream stalled: no data for {self.stall_timeout:g} s"
+                        self.log(self.error)
+                        self._stop_stream()         # clients get EOF and can reconnect
+                    elif self._streaming:
                         if self.hub.clients == 0:
                             self._idle_since = self._idle_since or time.time()
                             if time.time() - self._idle_since >= self.idle_timeout:

@@ -125,6 +125,7 @@ class UsbDevice:
 
     def _read_loop(self) -> None:
         usb_core, _ = _usb()
+        failures = 0                    # consecutive; bulk_errors keeps the total
         while not self._stop.is_set():
             try:
                 data = self.dev.read(BULK_IN, BULK_SIZE, timeout=READ_TIMEOUT_MS)
@@ -135,9 +136,12 @@ class UsbDevice:
                     self.gone = True
                     return
                 self.bulk_errors += 1
-                if self.bulk_errors > 50:
+                failures += 1
+                if failures > 50:       # unusable: let the service restart
+                    self.gone = True
                     return
                 continue
+            failures = 0
             if len(data):
                 self.bulk_bytes += len(data)
                 try:
