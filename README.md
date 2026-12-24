@@ -114,6 +114,6 @@ make test
 
 ## Legal
 
-Source code: GPL-2.0-or-later (see [LICENSE](LICENSE)). This project is not affiliated with
-KWorld or ASICEN. The firmware and the vendor driver archive under `firmware/` and `driver/`
-belong to their owners and are not covered by that licence. Use at your own risk.
+Source files are marked GPL-2.0-or-later in their headers; the repository's [LICENSE](LICENSE) file
+is MIT. This project is not affiliated with KWorld or ASICEN. The firmware and the vendor driver archive under `firmware/` and `driver/`
+belong to their owners and are not covered by either licence. Use at your own risk.
