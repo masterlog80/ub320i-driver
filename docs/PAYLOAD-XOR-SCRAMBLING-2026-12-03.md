@@ -63,7 +63,8 @@ XOR key is the last of them, so the key file is just a random seed.
 
 ## Other observations
 - The chip's output has **no PAT** (PID 0) in the capture or on hardware; the
-  one-seg PMT is on its fixed PID 0x1FC8. `dvbv5-scan` therefore cannot find
-  services by itself; a consumer must use the fixed PIDs or the driver would
-  have to synthesize a PAT.
+  one-seg PMT is on its fixed PID 0x1FC8. Without a PAT, `dvbv5-scan` cannot find
+  services by itself, so both drivers learn the program number from the PMT and
+  synthesize a PAT (kernel: `kernel/ub320i_ts_pat.h`; userspace: `ub320i/ts.py`).
+  With that, `dvbv5-scan` finds the service on hardware.
 - This supersedes the earlier assumption that this branch decrypts with AES.
