@@ -41,9 +41,29 @@ class USBError(Exception):
     errno = 5
 
 
+class Timeout(USBError):
+    errno = 110                                # ETIMEDOUT: no data yet, not a failure
+
+
+class RecordingEvent(threading.Event):
+    """A stop event that records every pause the read loop asks for (and does not sleep)."""
+
+    def __init__(self):
+        super().__init__()
+        self.waits = []
+
+    def wait(self, timeout=None):
+        self.waits.append(timeout)
+        return self.is_set()
+
+
 def read_with(pattern):
-    """Run the real read loop over a scripted device; returns the UsbDevice."""
+    """Run the real read loop over a scripted device; returns the UsbDevice.
+
+    pattern items: True = data, False = a read error, "timeout" = a read timeout.
+    """
     usb = device.UsbDevice(log=lambda m: None)
+    usb._stop = RecordingEvent()
     script = iter(pattern)
 
     def read(*_args, **_kwargs):
@@ -51,6 +71,8 @@ def read_with(pattern):
         if ok is None:
             usb._stop.set()
             return b""
+        if ok == "timeout":
+            raise Timeout()
         if not ok:
             raise USBError()
         return b"x"
@@ -63,5 +85,18 @@ def read_with(pattern):
 device._usb = lambda: (types.SimpleNamespace(USBError=USBError), None)
 assert not read_with(([False] * 40 + [True]) * 3).gone      # 120 errors, never 50 in a row
 assert read_with([False] * 60).gone
+
+# ===== 3. a pause between failed reads: a brief hiccup is ridden out, not fatal at once ====
+usb = read_with([False] * 60)
+waits = usb._stop.waits
+assert usb.gone and len(waits) == 50, len(waits)          # the 51st failure gives up, no pause
+assert all(w == device.READ_ERROR_PAUSE_S for w in waits)
+assert sum(waits) >= 0.9, sum(waits)                      # ~1 s of patience, not microseconds
+
+usb = read_with([False] * 30 + [True] + [False] * 30)     # a success resets the count
+assert not usb.gone and len(usb._stop.waits) == 60
+
+usb = read_with(["timeout"] * 80 + [False] * 5)           # timeouts: no failure count, no pause
+assert not usb.gone and len(usb._stop.waits) == 5 and usb.bulk_errors == 5
 
 print("userspace stall handling: stalled stream ends, persistent bulk errors are fatal: PASS")
