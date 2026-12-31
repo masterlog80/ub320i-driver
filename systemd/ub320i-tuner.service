@@ -1,0 +1,21 @@
+[Unit]
+Description=UB320-i ISDB-T tuner service (userspace driver, HTTP)
+Documentation=https://github.com/masterlog80/ub320i-driver
+After=network.target
+# The kernel-module driver (ub320i-dvb) and this one cannot share the tuner.
+Conflicts=ub320i-dvb.service
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/default/ub320i-tuner
+# If the kernel module grabbed the tuner (it auto-loads on plug-in), release it first.
+ExecStartPre=-/sbin/rmmod ub320i_fw
+ExecStart=/usr/bin/python3 /opt/ub320i/userspace/ub320i_daemon.py $UB320I_TUNER_ARGS
+# The daemon exits 5 when the tuner disappears and 3 when startup keeps failing; also
+# while no tuner is plugged in. Always retry: a replug or a glitch recovers by itself.
+Restart=always
+RestartSec=10
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

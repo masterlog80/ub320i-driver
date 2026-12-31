@@ -108,6 +108,22 @@ docker run -d --name ub320i --restart unless-stopped --privileged \
 docker logs ub320i             # "ready: http://0.0.0.0:8080/"
 ```
 
+### Or run as a systemd service (no Docker)
+
+```sh
+sudo apt install python3-usb git
+git clone https://github.com/masterlog80/ub320i-driver.git
+cd ub320i-driver
+sudo make install-userspace
+sudo systemctl enable --now ub320i-tuner
+journalctl -u ub320i-tuner -f           # "ready: http://0.0.0.0:8080/"
+```
+
+It starts at boot and restarts itself, including when the tuner is unplugged and plugged back in
+(while no tuner is attached it logs a "not found" line every 10 seconds). Settings, such as the
+address it listens on, are in `/etc/default/ub320i-tuner`. It cannot run together with the kernel
+module's service (A): starting one stops the other.
+
 ### Check
 
 ```sh
@@ -141,7 +157,8 @@ sudo usermod -aG video $USER   # then log out and in
 ### Uninstall
 
 ```sh
-docker rm -f ub320i && docker rmi ub320i-stream     # nothing else is installed
+docker rm -f ub320i && docker rmi ub320i-stream     # Docker: nothing else is installed
+sudo make uninstall-userspace                       # systemd service (keeps /etc/default/ub320i-tuner)
 ```
 
 ## Troubleshooting
@@ -151,7 +168,7 @@ docker rm -f ub320i && docker rmi ub320i-stream     # nothing else is installed
 | `lsusb` shows neither `1738:5211` nor `1b80:b320` | Try another USB port, without a hub. In a VM, pass the USB *port* through, not the device ID: the ID changes from `1738:5211` to `1b80:b320` when the firmware loads (Proxmox: `host=1-6`, using your own port path). |
 | B: "the kernel driver (ub320i_fw) is bound" | `sudo systemctl stop ub320i-dvb; sudo rmmod ub320i_fw`, or pass `--detach`. |
 | `"locked": false` | Check the antenna and try other channels (13-62); which ones work depends on where you are. |
-| Startup failed / service in state `error` | Unplug and replug the tuner and retry. The service restarts itself in Docker. |
+| Startup failed / service in state `error` | Unplug and replug the tuner and retry. Docker and the systemd service restart themselves. |
 | A: `Unknown symbol` or `dvb_core` missing | Install `linux-modules-extra-$(uname -r)`, then `sudo modprobe dvb_core`. |
 | A: `Key was rejected by service` | Secure Boot is on; turn it off or sign the module. |
 | Permission denied | Use `sudo`, or see "Without sudo". |

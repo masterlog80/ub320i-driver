@@ -1,0 +1,4 @@
+# Arguments for the ub320i-tuner service (see: ub320i_daemon.py --help).
+# The HTTP API has no authentication: on a network you do not fully trust, listen on one
+# address only, for example:  UB320I_TUNER_ARGS="--http-port 8080 --http-bind 192.168.1.10"
+UB320I_TUNER_ARGS="--http-port 8080"

@@ -18,6 +18,7 @@ BULK_IN = 0x81
 BULK_SIZE = 4096
 CONTROL_TIMEOUT_MS = 2000
 READ_TIMEOUT_MS = 500
+READ_ERROR_PAUSE_S = 0.02   # between failed reads: 50 in a row then take ~1 s, not microseconds
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -140,6 +141,9 @@ class UsbDevice:
                 if failures > 50:       # unusable: let the service restart
                     self.gone = True
                     return
+                # Pause so a brief USB hiccup (a reset, a babble) can pass before we give up;
+                # Event.wait keeps shutdown prompt.
+                self._stop.wait(READ_ERROR_PAUSE_S)
                 continue
             failures = 0
             if len(data):

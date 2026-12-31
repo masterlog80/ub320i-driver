@@ -1,4 +1,4 @@
-.PHONY: setup probe firmware-plan install-rules install-service install-service-files install-kernel uninstall-service uninstall-service-files install-tools clean kernel kernel-clean install test
+.PHONY: setup probe firmware-plan install-rules install-service install-service-files install-kernel uninstall-service uninstall-service-files install-userspace uninstall-userspace install-tools clean kernel kernel-clean install test
 
 FW_FILE := firmware/ub320i.fw
 
@@ -76,6 +76,27 @@ uninstall-service-files:
 	rm -f $(DESTDIR)/etc/modprobe.d/ub320i.conf
 	@if [ -z "$(DESTDIR)" ]; then systemctl daemon-reload; udevadm control --reload-rules; fi
 	@echo "Removed. Kept /etc/default/ub320i and /etc/ub320i (settings and key)."
+
+# Userspace driver as a systemd service (no kernel module, no Docker). Run with sudo, then:
+#   sudo systemctl enable --now ub320i-tuner
+install-userspace:
+	install -d $(DESTDIR)/opt/ub320i/userspace/ub320i $(DESTDIR)/opt/ub320i/firmware
+	install -m 0644 userspace/ub320i/*.py $(DESTDIR)/opt/ub320i/userspace/ub320i/
+	install -m 0755 userspace/ub320i_daemon.py $(DESTDIR)/opt/ub320i/userspace/ub320i_daemon.py
+	install -m 0644 load_firmware.py $(DESTDIR)/opt/ub320i/load_firmware.py
+	install -m 0644 firmware/ub320i.fw $(DESTDIR)/opt/ub320i/firmware/ub320i.fw
+	install -D -m 0644 systemd/ub320i-tuner.service $(DESTDIR)/etc/systemd/system/ub320i-tuner.service
+	test -e $(DESTDIR)/etc/default/ub320i-tuner || install -D -m 0644 driver/ub320i-tuner.default $(DESTDIR)/etc/default/ub320i-tuner
+	@if [ -z "$(DESTDIR)" ]; then systemctl daemon-reload; fi
+	@echo "Installed. Start it with: sudo systemctl enable --now ub320i-tuner"
+
+# Keeps /etc/default/ub320i-tuner (your settings).
+uninstall-userspace:
+	@if [ -z "$(DESTDIR)" ]; then systemctl disable --now ub320i-tuner 2>/dev/null || true; fi
+	rm -rf $(DESTDIR)/opt/ub320i
+	rm -f $(DESTDIR)/etc/systemd/system/ub320i-tuner.service
+	@if [ -z "$(DESTDIR)" ]; then systemctl daemon-reload; fi
+	@echo "Removed. Kept /etc/default/ub320i-tuner."
 
 clean:
 	rm -f *.ts scan_results.txt
