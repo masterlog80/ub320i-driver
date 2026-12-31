@@ -2,7 +2,7 @@
 """Long-running UB320-i tuner service.
 
 Holds the USB device, runs the hardware startup once, and then tunes and streams
-on request over HTTP, so a client (for example oneseg-proxy) can scan channels and
+on request over HTTP, so a client (for example a web UI) can scan channels and
 watch them without restarting anything:
 
   GET /probe?channel=N        tune, report lock and quality (no stream)

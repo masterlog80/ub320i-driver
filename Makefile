@@ -1,4 +1,4 @@
-.PHONY: setup probe firmware-plan install-rules install-service install-tools clean kernel kernel-clean install test
+.PHONY: setup probe firmware-plan install-rules install-service install-service-files install-kernel uninstall-service uninstall-service-files install-tools clean kernel kernel-clean install test
 
 FW_FILE := firmware/ub320i.fw
 
@@ -40,11 +40,15 @@ install-tools:
 	$(CC) -O2 -Wall -Wextra -o $(DESTDIR)/usr/local/bin/ub320i_dvr_probe tools/ub320i_dvr_probe.c
 
 # Install the module, the DVB bring-up service, udev rules and modprobe options.
-# Run with sudo. Put a 16-byte AP key at /etc/ub320i/ap-key.bin (or set
-# UB320I_GENERATE_KEY=1 in /etc/default/ub320i) before plugging the tuner.
-install-service:
+# Run with sudo. A random 16-byte AP key is generated on first use (see
+# /etc/default/ub320i); put your own at /etc/ub320i/ap-key.bin to override.
+install-service: install-kernel install-service-files
+
+install-kernel:
 	$(MAKE) -C kernel install
-	$(MAKE) install-tools
+
+# Everything except the kernel module (also what the staged-install test runs).
+install-service-files: install-tools
 	install -D -m 0755 scripts/ub320i-dvb-up $(DESTDIR)/usr/local/sbin/ub320i-dvb-up
 	install -D -m 0755 scripts/provision_ap_key.sh $(DESTDIR)/usr/local/lib/ub320i/provision_ap_key.sh
 	install -D -m 0644 systemd/ub320i-dvb.service $(DESTDIR)/etc/systemd/system/ub320i-dvb.service
@@ -54,6 +58,24 @@ install-service:
 	install -d -m 0700 $(DESTDIR)/etc/ub320i
 	@if [ -z "$(DESTDIR)" ]; then systemctl daemon-reload && udevadm control --reload-rules; fi
 	@echo "Installed. Plug the tuner; check: systemctl status ub320i-dvb"
+
+# Remove what install-service installed. Your settings (/etc/default/ub320i) and the
+# generated key (/etc/ub320i) are kept; delete them by hand if you want them gone.
+uninstall-service:
+	@if [ -z "$(DESTDIR)" ]; then systemctl stop ub320i-dvb 2>/dev/null || true; rmmod ub320i_fw 2>/dev/null || true; fi
+	$(MAKE) uninstall-service-files
+	$(MAKE) -C kernel uninstall
+
+uninstall-service-files:
+	rm -f $(DESTDIR)/usr/local/bin/ub320i_capture $(DESTDIR)/usr/local/bin/ub320i_dvr_probe
+	rm -f $(DESTDIR)/usr/local/sbin/ub320i-dvb-up
+	rm -f $(DESTDIR)/usr/local/lib/ub320i/provision_ap_key.sh
+	-rmdir $(DESTDIR)/usr/local/lib/ub320i 2>/dev/null
+	rm -f $(DESTDIR)/etc/systemd/system/ub320i-dvb.service
+	rm -f $(DESTDIR)/etc/udev/rules.d/91-ub320i-dvb.rules
+	rm -f $(DESTDIR)/etc/modprobe.d/ub320i.conf
+	@if [ -z "$(DESTDIR)" ]; then systemctl daemon-reload; udevadm control --reload-rules; fi
+	@echo "Removed. Kept /etc/default/ub320i and /etc/ub320i (settings and key)."
 
 clean:
 	rm -f *.ts scan_results.txt
