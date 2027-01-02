@@ -108,6 +108,18 @@ docker run -d --name ub320i --restart unless-stopped --privileged \
 docker logs ub320i             # "ready: http://0.0.0.0:8080/"
 ```
 
+To keep the image in your own registry (so your K3s nodes or other machines can pull it), build a
+multi-architecture image and push it:
+
+```sh
+docker run --privileged --rm tonistiigi/binfmt --install all        # once: lets this machine build for other CPUs
+REGISTRY=registry.example.lan:5000 scripts/docker-image.sh push      # add INSECURE_REGISTRY=1 for plain HTTP
+```
+
+Defaults: image `ub320i-stream`, platforms `linux/arm64,linux/amd64`, tag from `git describe`
+(see the comments in [scripts/docker-image.sh](scripts/docker-image.sh) to change them). The image
+contains the firmware (see Legal), so use a registry you control.
+
 ### Or run as a systemd service (no Docker)
 
 ```sh
