@@ -151,6 +151,8 @@ test: all
 	sh test_provision_ap_key.sh
 	sh test_ub320i_dvb_up.sh
 	sh test_install_layout.sh
+	sh test_docker_image_script.sh
+	sh test_no_personal_data.sh
 	$(PYTHON) test_ub320i_bulk_capture.py
 	$(PYTHON) test_ub320i_ts.py
 	$(PYTHON) test_ub320i_control_order.py
@@ -165,6 +167,7 @@ test: all
 	$(PYTHON) test_ub320i_userspace_stall.py
 	$(PYTHON) test_ub320i_userspace_tscheck.py
 	$(PYTHON) test_readme_commands.py
+	$(PYTHON) test_personal_data_guard.py
 
 clean:
 	rm -f test_ub320i_firmware test_ub320i_protocol test_ub320i_transport test_ub320i_startup test_ub320i_crypto test_ub320i_stream test_ub320i_bulk_framer test_ub320i_bulk_framer_capture test_ub320i_bridge test_ub320i_tuner test_ub320i_stream_queue test_ub320i_stream_order test_ub320i_frontend_status test_ub320i_bulk_pipeline test_ub320i_stream_lifecycle test_ub320i_pid_property test_ub320i_pid_list_property test_ub320i_pid_filter_set test_ub320i_callback_recovery test_ub320i_callback_executor test_ub320i_callback_buffer test_ub320i_callback_channel test_ub320i_callback_handler test_ub320i_ts_packet test_ub320i_ts_monitor test_ub320i_ts_sink test_ub320i_feed_manager test_ub320i_dvb_feed_owner test_ub320i_stream_mode test_ub320i_dvb_gate test_ub320i_tune_debug test_ub320i_ts_oracle test_ub320i_xor_capture test_ub320i_ts_util test_ub320i_ts_pat
